@@ -5,6 +5,8 @@
 «changed» — только с записью в `docs/decisions.md`. Наполняется в фазе 1
 (реверс-инжиниринг); якоря C# сверены с диском 05.12.2026 (скилл `parity-map`).
 
+> **Независимо сверено** (ревьюер, свежий контекст, read-only, 2026-12-05): 10/10 высоковлиятельных якорей подтверждены дословно/по строкам; ~60 доп. якорей — без расхождений. Внесены 4 точечные правки: порт 8190 — 5 мест кода (было «3»); BuildJob-вызов — QueueOps.SetVoice:66; txt-скрипты — voices\scripts\; демон — 120/150 с простоя (Program.cs:141).
+
 | # | Пункт | Источник C# | Статус | Тест | Заметка |
 |---|-------|-------------|--------|------|---------|
 | 1 | Рецепты: photo/video/voice/3d/lesson; переписчик (refine); урок с extraFile | recipes.json, app/prompts | ожидает (фаза 1) | — | контракт промптов: голые имена, резолв в app\prompts |
@@ -41,13 +43,13 @@
 
 ### Ключевые уточнения фазы 1 (расхождения с ТЗ / ранними допущениями)
 
-- Порт C# = 8190 (Dashboard.cs:66), не 8191. 8191 — целевой порт Rust-рантайма (cutover позже). 8190 захардкожен в 3 местах (Dashboard.cs:66, SameOrigin:413, Mcp.cs:134) — в Rust вынести в одну константу.
+- Порт C# = 8190 (Dashboard.cs:66), не 8191. 8191 — целевой порт Rust-рантайма (cutover позже). 8190 захардкожен в 5 местах кода (Dashboard.cs:66, SameOrigin:413, Mcp.cs:134, Program.cs:1415, SelfTest.cs:80; + 2 комментария: Dashboard.cs:60, Program.cs:1401) — в Rust вынести в одну константу, покрыть все 5.
 - Команды `ui` в C# нет — окно = аргументы по умолчанию (Gui()). Неизвестная команда / пустой argv → молча окно, exit 0 (ошибки «unknown command» нет). Rust-заглушка `ui`→exit 1 — расхождение (решить в фазе 2).
 - В MCP нет `prompt_file` — только `text_file` (→ payload.textFile, Mcp.cs:191). prompt_file — только CLI (--prompt-file → payload.promptFile, Program.cs:1358). <parity> п.7 упоминает оба — факт C#: один text_file.
 - Перечитывание входных файлов при ▶ — только film (Program.cs:378). Мастер-промт п.2 предупреждал «иначе паритет будет шире C#» — подтверждено: у остальных kind файлы читаются один раз на постановке.
 - Error-карточка за отсутствующий файл — при Load/перезапуске (Queue.cs:106); на клике ▶ film откатывается на старый текст из payload.
 - PID-лока нет — лок = привязка порта (Program.cs:51); второй экземпляр открывает окно существующего. Mutex Local\AiStudio.ComfyStart — только для ComfyUI (Comfy.cs:48).
-- C#-демон самозакрывается через ~120 с простоя (Gui, Program.cs:135-173; ждущие ▶ не runnable, Queue.cs:183). «Демон живёт до остановки владельца» (START.bat фазы 0) — поведение Rust, НЕ паритет C#.
+- C#-демон самозакрывается по простою: 120 с (окно ни разу не подключалось) / 150 с (подключалось), Program.cs:141 (Gui 135-173); ждущие ▶ не runnable (Queue.cs:183). «Демон живёт до остановки владельца» (START.bat фазы 0) — поведение Rust, НЕ паритет C#.
 - ▶ только владелец — без личностей: localhost + POST + same-origin (Dashboard.cs:129/132/412-413); SameOrigin пропускает запросы БЕЗ Origin (MCP/CLI). Агент/CLI только ставят в очередь (enqueue=true: Mcp.cs:188; Program.cs:190 b.Remove("start"); решение 19.10.2026).
 - Имена вкладок UI ≠ ТЗ: compare «Выбрать» (не «Сравнить»), library «Результаты» (не «Галерея»); «Что работает» — секция в Система; «Настройки» не вкладка. PAGES: make/queue/compare/voices/library/system (+алиасы services/models→system, history→library).
 - LicenseOk шире Apache/MIT (7 условий) — при порте НЕ сужать (<parity> п.4).
@@ -57,7 +59,7 @@
 - Коды возврата CLI (паритет п.9): без аргументов→0 (окно); неизвестная→0 (окно); make: справка/нет рецепта→2, ошибка→1 («ERROR …»), отмена→130 («CANCELLED»), успех→0 («QUEUED …»); free/stop/ps/mcp→0; selftest/plugins→0/1; lab/lesson-preview→0/1/2. free и stop — синонимы (всегда 0).
 - Дословные CLI-сообщения (п.9): «QUEUED {id} — ждёт ▶ в окне AI Studio (вкладка «Очередь», группа «{group}»)» (без --wait, 1422); «QUEUED {id} — задача в очереди окна AI Studio (раздел «Очередь»)» (с --wait, 1425); «WAITING ждёт ▶ в окне AI Studio»; «PAUSED на паузе — ▶ в окне AI Studio»; «FILE путь» (1448); «ERROR окно AI Studio закрылось» (1435); «ERROR задачу убрали из очереди» (1437); selftest: «ВСЁ OK» / «ВСЁ OK (N пропущено)» / «ПРОБЛЕМ: {failed}» (SelfTest.cs:112).
 - MCP-инструменты (13): generate, queue_status, pc_health, whats_running, recent_files, free_pc, cancel, review_create, voices_list, voices_add, tts_prepare, dict_add, review_result. generate success: «В очереди: id {id}, группа «{group}» — ждёт ▶ владельца во вкладке «Очередь». Ход — queue_status(id).». Демон не поднялся: «AI Studio не запустилась — проверь D:\AI\app\bin\aistudio.exe». Неизвестный метод → -32601.
-- BuildJob — единая точка входа (Program.cs:204-332): вызывается из Enqueue (188), JobQueue.Load (56), QueueOps.Bulk (50), RunItem (378); проверки песочницы/лицензий не дублируются в CLI/HTTP/MCP. Песочница InProject (216-225): GetFullPath + ResolveLinkTarget(true) (симлинк/junction → конечная цель, НЕ компоненты пути); допустимы s.AiRoot (D:\AI) + folder/outputRoot проектов; b["image"] намеренно вне песочницы (Р30).
+- BuildJob — единая точка входа (Program.cs:204-332): вызывается из Enqueue (188), JobQueue.Load (56), QueueOps.SetVoice (66), RunItem (378); проверки песочницы/лицензий не дублируются в CLI/HTTP/MCP. Песочница InProject (216-225): GetFullPath + ResolveLinkTarget(true) (симлинк/junction → конечная цель, НЕ компоненты пути); допустимы s.AiRoot (D:\AI) + folder/outputRoot проектов; b["image"] намеренно вне песочницы (Р30).
 - Рецепты (п.1): Kind=Images|Videos|Audio|3d|Text; Engine=comfy|tts|film|mesh|none. Промпты — голые имена; резолв Projects.PromptPath (Projects.cs:98-104): promptsDir проекта → иначе app\prompts\<GetFileName>; плагин — от папки плагина (Recipes.cs:159-166). Урок читает промпт напрямую из app\prompts (Lesson.cs:153), минуя projectsDir/{{BRAND}} — ловушка. Переписчик (refine): Program.cs:404-441, режимы local|raw|auto|claude (Claude CLI если ReadyAsync, иначе Ollama s.LlmModel); clean.md → бриф → промпт.
 
 ## index.html (frontend) — аудит завершён 2026-12-05 (5-й из 8)
@@ -119,7 +121,7 @@
 | recipes.json | 237 | 11 рецептов; JSON с // комментариями (нужен json_comments) | studio-core | 1,4 |
 | workflows\ (6) | ~42 КБ | ComfyUI API-формат (ноды/линки; кастомные ноды 3d/ltx) | studio-core (serde_json) | 1 |
 | prompts\ (10) | ~27 КБ | markdown, {{плейсхолдеры}} ({{BRAND}} в 7; lesson {{MIN}}/{{MAX}}/{{MAXWORDS}}) | std fs | 1 |
-| voices\ (21 txt) | ~84 КБ | txt-скрипты (датасеты/compare); json-профилей <id>.json сейчас 0 — схема в Voices.cs | studio-core | 1 |
+| voices\scripts\ (21 txt) | ~84 КБ | txt-скрипты: dataset-01–06, clone-40s, compare\01–08, compare15\01–06; json-профилей <id>.json сейчас 0 — схема в Voices.cs | studio-core | 1 |
 | queue\ (json+.bak) | 2×64 Б | состояние очереди; сейчас 0 задач; Auto не сериализуется | studio-queue | 2 |
 | reviews\ (7) | ~147 КБ | карточки вкуса (pairs/items) → источник .agents/taste-profile.json | studio-core | 5 |
 
