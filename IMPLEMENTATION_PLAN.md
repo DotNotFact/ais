@@ -73,9 +73,14 @@ remote нет). Daemon --no-window НЕ реализован (заглушка �
       rust-reviewer «правки (1)» (CHANGELOG); усиление по правилу улучшения (+3 краевых
       теста, Ctrl+C задокументирован); verify GREEN (exit 0); commit f8f69d6. PID-лок
       со стороны демона — фаза 3 (make/ps).
-- [ ] 2.2 Портативный exe из чистой папки: build release → копировать exe в чистый temp (без D:\AI,
+- [x] 2.2 Портативный exe из чистой папки: build release → копировать exe в чистый temp (без D:\AI,
       без репозитория) → selftest + --no-window → внешних зависимостей нет; чинить, если нужны D:\AI/репо.
       — ai_hours_min: 6, ai_hours_max: 12
+      — выполнено 2026-12-05: exe ПОРТАТЕЛЕН (DoD C.7 выполнен); независимая проверка тимлида:
+      чистая папка (%TEMP%, вне D:\AI/репо) → selftest «ВСЁ OK» (exit 0) + --no-window :8191
+      Listen + HTTP 200 + 0 сирот. Размер 176 КБ (вырос после 2.1 → тема 2.5); зависимость
+      VCRUNTIME140.dll (VC++ Redist; UNKNOWN на голой Windows); crt-static отложен (размер).
+      Код не менялся; усиление не применимо (верификация независимая и полная).
 - [ ] 2.3 START/STOP по контракту: тест с daemon — START.bat (поднял демон, PID-файл, :8191 Listen) +
       STOP.bat (убил, 0 сирот, порт свободен); E2E через Start-Process -Wait -PassThru; чинить контракт.
       — ai_hours_min: 6, ai_hours_max: 12
