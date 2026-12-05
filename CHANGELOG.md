@@ -73,3 +73,10 @@
   gpui-kit-скиллов — `docs/README.md`; долги: гейт cargo-deny (до первой внешней
   зависимости) и проверка Cargo.lock v4 на старом тулчейне — `TODO.md` + REPORT.md U4.
 - `docs/known-bugs.md` / `docs/parity-map.md`: без изменений итерации 0 (parity — фаза 1).
+- Фаза 2 (каркас, задача 2.3): `START.bat` — запуск демона получил `-WindowStyle Hidden`
+  (Start-Process): консольное окно демона больше не висит всё время его жизни (паритет C#
+  WindowStyle=Hidden, Dashboard.cs:624 / Mcp.cs:325; бинарь — консольная PE-подсистема, окно
+  создаётся скрытым, IsWindowVisible=False). Контракт START/STOP проверен end-to-end: PID-файл
+  (верный PID), :8191 Listen, HTTP 200, 0 сирот (вкл. conhost), порт свободен, PID-файл удалён;
+  перезапуск при TIME_WAIT-сокетах успешен (AddrInUse не всплыл; SO_REUSEADDR демон не получил —
+  решение тимлида, сломал бы порт-лок на Windows). Rust-код не менялся.

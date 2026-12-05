@@ -12,7 +12,7 @@ rem 2) build (log: logs\build.log, per windows11_contract)
 if not exist logs mkdir logs
 call cargo build --release > logs\build.log 2>&1 || (echo [ERR] build - see logs\build.log & pause & exit /b 1)
 rem 3) start daemon, PID -> harness\service.pid (phase 2: daemon --no-window; now the exe is a phase-0 skeleton)
-powershell -NoProfile -Command "$p=Start-Process .\target\release\aistudio-rs.exe -ArgumentList '--no-window' -PassThru; Set-Content harness\service.pid $p.Id"
+powershell -NoProfile -Command "$p=Start-Process .\target\release\aistudio-rs.exe -ArgumentList '--no-window' -WindowStyle Hidden -PassThru; Set-Content harness\service.pid $p.Id"
 rem 4) wait for the port
 powershell -NoProfile -Command "for($i=0;$i -lt 40;$i++){ if(Get-NetTCPConnection -LocalPort 8191 -State Listen -EA SilentlyContinue){exit 0}; Start-Sleep -Milliseconds 500 }; exit 1" || (echo [ERR] daemon not up on :8191, data\logs & pause & exit /b 1)
 start "" http://127.0.0.1:8191
