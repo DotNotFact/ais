@@ -27,5 +27,11 @@
 - 2026-12-05 | Установка C++ workload VS 18 Enterprise (link.exe + Windows SDK) выполнена
   по согласованию с владельцем (UAC подтверждён) — блокировало cargo build | итерация 0 |
   owner + агент (статус — REPORT.md)
+- 2026-12-05 | VS 18: актуальный ID C++ workload основного продукта —
+  `Microsoft.VisualStudio.Workload.NativeDesktop` (v18.12, «Desktop development with C++»);
+  `Microsoft.VisualStudio.Workload.VCTools` в каталоге — устаревшая запись 18.9 (только
+  Build Tools), `modify --add VCTools` падает «Cannot find package in product graph».
+  Fact для чистых машин: ставить NativeDesktop + --includeRecommended | итерация 0, логи
+  установщика (%TEMP%\dd_installer_*.log) | агент (технический факт)
 - 2026-12-05 | License проекта: рабочая гипотеза MIT OR Apache-2.0; финальное решение —
   владелец на фазе 10 | агент (ASSUMPTION) | TODO.md

@@ -1,18 +1,23 @@
 # TODO — studio-rs (закрытое — исход сюда, не удалять молча)
 
 ## Ближайшие шаги (итерация 0 → фаза 1)
-- [ ] 0.14 Официальный скилл gpui-kit: `npx skills add longbridge/gpui-kit` (локально,
-      `DISABLE_TELEMETRY=1`); при отсутствии сети — UNKNOWN в REPORT.md + свой минимум.
+- [x] 0.14 Официальный скилл gpui-kit: `npx skills add longbridge/gpui-kit` (локально,
+      `DISABLE_TELEMETRY=1`) — выполнено 2026-12-05: `gpui-kit` + `gpui-kit-design-guides`
+      в `.agents/skills/` (+ копия `.claude/skills/`), `skills-lock.json`; бан-паттерны чисто;
+      SKILL.md прочитаны целиком; детали — REPORT.md §4.
 - [ ] 0.15 Независимое ревью фазы 0 (code-reviewer + rust-reviewer, свежий контекст).
-- [ ] Установить C++ workload VS (link.exe + Windows SDK) — блокирует `cargo build`;
-      статус установки — в REPORT.md (итерация 0, 2026-12-05).
+- [x] Установить C++ workload VS (link.exe + Windows SDK) — выполнено 2026-12-05:
+      workload `NativeDesktop` (v18.12) + --includeRecommended → MSVC 14.52.37025
+      (link.exe) + Win11 SDK 26100; probe build cargo exit 0; детали — REPORT.md §2.
 - [ ] Фаза 1: аудит 27 C#-файлов + index.html + recipes/workflows → parity-map (скелет готов).
 
 ## Известные долги (не забыть)
 - [ ] Полный selftest: порт SelfTest.cs 55 КБ (parity 8) — сейчас заглушка фазы 0.
 - [ ] START.bat: демон `--no-window` (фаза 2) — сейчас ожидание порта 8191 завершится ошибкой.
 - [ ] Nursery-линты clippy: отдельная lint-задача (инж. стандарт 4).
-- [ ] Пиксельные headless-диффы gpui-kit: проверить растеризацию; иначе требование снято.
+- [x] Пиксельные headless-диффы gpui-kit: проверено (фаза 0, по докам скилла) — API
+      растеризации/пиксель-диффов нет; headless-тесты = семантические утверждения
+      (state/focus/bounds/AccessKit). Требование снято (инж. стандарт 5); запись — REPORT.md §5.
 - [ ] License проекта (MIT OR Apache-2.0 — гипотеза): решение владельца на фазе 10.
 - [ ] `docs/deferred.md` — создать при первой эскалации красных прогонов (review_loops п.8).
 - [ ] Порт 8190 → 8191 cutover (после заморозки C#-приложения).

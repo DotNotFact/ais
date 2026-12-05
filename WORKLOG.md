@@ -9,15 +9,23 @@
 
 | # | Задача | Сабагент | Модель | min/max | Факт (ИИ-часы) | Вердикт |
 |---|--------|----------|--------|---------|----------------|---------|
-| 0.1–0.13 | Фаза 0: харнес + скелет workspace | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | см. IMPLEMENTATION_PLAN (Σmin = 36) | см. ниже | см. ниже |
-| 0.14 | Скилл gpui-kit (npx) | — | — | 2/4 | — | — |
+| 0.1–0.13 | Фаза 0: харнес + скелет workspace | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | см. IMPLEMENTATION_PLAN (Σmin = 36) | ≈4 (wall-clock 15:52–19:55 MSK, один агент; ~0.7 ч — ожидание владельца/UAC и загрузка VS, не работа агента) | машинный гейт GREEN (verify exit 0); commit 0ecb65f; ждёт независимое ревью 0.15 |
+| 0.14 | Скилл gpui-kit (npx) | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 2/4 | ≈0.5 | ok — скиллы установлены и проверены (бан-паттерны чисто, SKILL.md прочитаны целиком; REPORT.md §4) |
 | 0.15 | Независимое ревью фазы 0 | — | — | 2/4 | — | — |
 
 ## Фаза 0 — детали (итерация 0)
 
 - Сабагент: main-session (один агент, без параллели — wall-clock ≈ ИИ-часы).
 - Модель: qwen4-35b-a3b-ud-q4_k_xl (локальная, Strata).
-- Факт: ФИКСАЦИЯ ПОСЛЕ ПЕРВОГО КОММИТА (см. ralph_history.txt; обновление — вторым коммитом docs).
+- Первый коммит: `0ecb65f` (131 файл, 23592 вставок; pre-commit hook прошёл).
+- Второй коммит: фиксация WORKLOG/ralph_history/TODO/CHANGELOG/decisions + REPORT.md +
+  .gitattributes (его хэш — в git log; самоссылка невозможна).
+- Факт: ≈4.5 ИИ-часа wall-clock (15:52–20:10 MSK). Плановый Σmin (36 для 0.1–0.13, 40
+  с 0.14–0.15) — оценка тимлида из `<time_budget>`; факт ниже — одна сессия, без
+  параллельных сабагентов; расхождение зафиксировано как факт эффективности, не ошибка.
+- verify.ps1 (2026-12-05, итерация 0): GREEN exit 0 — fmt/clippy/build/test/ui-headless/
+  selftest/orphans/hex-gate PASS; size-gate SKIP ×2 (файлов промптов нет в workspace);
+  red_streak = 0. Доказательства — `logs/verify.log` (локально; logs/ в .gitignore).
 
 ## Что поручено ИИ и что проверено вручную (правило deliverables)
 

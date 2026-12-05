@@ -23,6 +23,20 @@
 - Доки: `docs/` (README-индекс, decisions, known-bugs, parity-map-скелет, STYLE,
   ARCHITECTURE), `README.md`, `CHANGELOG.md`, `TODO.md`, `IMPLEMENTATION_PLAN.md`,
   `WORKLOG.md`, `PROMPTS.md`, `ralph_history.txt`, `REPORT.md`.
+- Официальные скиллы gpui-kit (вендор longbridge): `gpui-kit` (SKILL.md + 22 reference-файла:
+  coding-guides, conventions, каталог компонентов, headless-тесты `#[gpui_kit::test]`) и
+  `gpui-kit-design-guides` — в `.agents/skills/` (+ копия в `.claude/skills/`), `skills-lock.json`;
+  установка локальная (scope project), `DISABLE_TELEMETRY=1`; бан-паттерны (curl|sh,
+  Invoke-Expression, TLS-bypass, .env) — чисто; SKILL.md прочитаны целиком (правило отбора PDF).
+- `.gitattributes`: нормализация переводов строк (репозиторий — LF; `.bat` — CRLF для cmd.exe;
+  sh-хуки и код — LF). Защита от CRLF в `.githooks/pre-commit` и от багов cmd.exe с UTF-8.
 
 ### Изменено
-- —
+- `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
+  русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`
+  (наблюдение итерации 0: обрезки команд и мусор в stderr); логика и команды не изменены,
+  файлы теперь чистый ASCII.
+- `IMPLEMENTATION_PLAN.md` / `WORKLOG.md`: исправлена арифметика Σmin фазы 0
+  (0.1–0.13 = 36, всего с 0.14–0.15 = 40; в черновике было 38/42).
+- `docs/decisions.md`: + факт ID C++ workload VS 18 (`NativeDesktop`, не устаревший `VCTools`).
+- `docs/known-bugs.md` / `docs/parity-map.md`: без изменений итерации 0 (parity — фаза 1).

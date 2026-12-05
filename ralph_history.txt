@@ -9,6 +9,13 @@ AGENTS.md (≤80 строк) + CLAUDE.md; 6 скиллов (.agents/skills) + re
 harness/verify.ps1 + hydrate.ps1 + pre-commit.ps1; START.bat/STOP.bat (порт 8191);
 скелет workspace: 8 крейтов + бинарь aistudio-rs (selftest — честная заглушка фазы 0);
 scoped-правила по крейтам; доки (decisions/known-bugs/parity-map/CHANGELOG/TODO/README);
-файлы плана (IMPLEMENTATION_PLAN/WORKLOG/PROMPTS/REPORT) | commit: ФИКСАЦИЯ ПОСЛЕ КОММИТА |
-Дальше: 0.14 (скилл gpui-kit), 0.15 (независимое ревью), затем фаза 1 (реверс-инжиниринг:
-аудит 27 C#-файлов + index.html + recipes → docs/parity-map.md).
+файлы плана (IMPLEMENTATION_PLAN/WORKLOG/PROMPTS/REPORT) | commit: 0ecb65f (131 файл,
+23592 вставок; pre-commit hook прошёл) |
+Дополнительно в итерации: 0.14 — официальные скиллы gpui-kit + gpui-kit-design-guides
+(npx skills, локально, DISABLE_TELEMETRY=1, skills-lock.json; бан-паттерны чисто);
+тулчейн: C++ workload VS 18 NativeDesktop (VCTools устарел — см. decisions.md) →
+link.exe 14.52.37025 + SDK 26100, probe build OK; verify.ps1 GREEN exit 0
+(PASS ×8, SKIP ×2 size-gate; red_streak 0).
+Дальше: 0.15 (независимое ревью — вердикт code-reviewer обязателен для «готово»),
+затем фаза 1 (реверс-инжиниринг: аудит 27 C#-файлов + index.html + recipes →
+docs/parity-map.md).

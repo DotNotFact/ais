@@ -1,0 +1,15 @@
+# Переводы строк: в репозитории хранится LF; рабочая копия — LF для кода/доков,
+# CRLF для .bat (нативный для cmd.exe).
+# Причина (итерация 0): cmd.exe нестабильно парсит batch в UTF-8 без BOM при chcp 65001
+# (наблюдены обрезки команд), а CRLF в sh-хуках (.githooks/pre-commit) ломает sh.
+* text=auto
+*.rs   text eol=lf
+*.md   text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.lock text eol=lf
+*.txt  text eol=lf
+*.ps1  text eol=lf
+*.sh   text eol=lf
+.githooks/* text eol=lf
+*.bat  text eol=crlf
