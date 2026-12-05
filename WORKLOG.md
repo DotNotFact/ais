@@ -12,6 +12,7 @@
 | 0.1–0.13 | Фаза 0: харнес + скелет workspace | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | см. IMPLEMENTATION_PLAN (Σmin = 36) | ≈3.8 (wall-clock 15:52–19:38 MSK, один агент; из них ~1 ч — ожидание владельца/UAC и загрузка VS, не работа агента) | машинный гейт GREEN (verify exit 0); commit 0ecb65f; ждёт независимое ревью 0.15 |
 | 0.14 | Скилл gpui-kit (npx) | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 2/4 | ≈0.5 | ok — скиллы установлены и проверены (бан-паттерны чисто, SKILL.md прочитаны целиком; REPORT.md §4) |
 | 0.15 | Независимое ревью фазы 0 | 2 ревьюера (code-reviewer + rust-reviewer) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 2/4 | ≈0.3 (два параллельных read-only ревьюера, wall-clock ~10 мин) | code-reviewer «правки (2)» → исправлено → «ок»; rust-reviewer «ок» (3 nit исправлены/записаны, 1 UNKNOWN — REPORT U4); детали — REPORT.md §9 |
+| 1.1–1.5 | Фаза 1: реверс-инжиниринг → parity-map + selftest-checklist | main-session + 8 read-only сабагентов-аудиторов | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 22/44 | ≈6–8 (оценка; поштучный wall-clock аудиторов не фиксировался — UNKNOWN) | parity-map.md (158 строк) + selftest-checklist.md (125 проверок) произведены — commit 6bc3b3c; движки и D:\AI\app не тронуты; ждёт приёмки владельца |
 
 ## Фаза 0 — детали (итерация 0)
 
@@ -32,6 +33,32 @@
   третьему лицу description студийных скиллов; rust-reviewer — «ок» (3 nit:
   стиль main.rs, .cargo/ в .gitignore, cargo-deny на будущее; 1 UNKNOWN: Cargo.lock v4).
   Все правки — в закрывающем коммите итерации 0; вердикты и решения тимлида — REPORT.md §9.
+
+## Фаза 1 — детали (итерация 1)
+
+- Сабагенты: 8 read-only аудиторов (параллельно, две волны): SelfTest.cs; Program.cs;
+  Dashboard+Mcp; Recipes/Queue/QueueOps/Lesson/Film; index.html; данные (recipes/workflows/
+  prompts/voices/queue/reviews); support (Reviews/Gallery/Lab/Projects/Settings/Telemetry/
+  Dict/Refine/Shell); движки (Comfy/Ollama/Procs/Health). Синтез: main-session.
+- Модель: qwen4-35b-a3b-ud-q4_k_xl (локальная).
+- Факт: ≈6–8 ИИ-часов (оценка; поштучный wall-clock аудиторов не фиксировался — UNKNOWN).
+  Wall-clock фазы ≈19:58–21:45 MSK; аудиторы шли параллельно и суммируются по правилу
+  WORKLOG, не делятся.
+- Deliverables: docs/parity-map.md (158 строк: 10 пунктов C.6, подтверждённые якоря,
+  index.html, инвентарь 27 C#-файлов + 7 источников данных → крейты, расхождения) +
+  docs/selftest-checklist.md (125 проверок, якорь 497 сверен) — commit 6bc3b3c;
+  журналы — в закрывающем коммите итерации 1.
+- Границы: движки НЕ запускались; D:\AI\app — только чтение; verify.ps1 не перезапускался
+  (доковый коммит; pre-commit hook fmt/clippy/build зелёный).
+- Ключевые находки (детали в parity-map.md): порт 8190 захардкожен ×3; команды `ui` в C# нет;
+  у MCP нет prompt_file; ▶-reload только film; LicenseOk — 7 условий («свой» = StartsWith);
+  Queue.Save атомарный (.tmp→Replace+.bak); PID-лока нет (привязка порта, демон самозакрывается
+  ~120 с простоя); порога VRAM 14.4 в C# НЕТ (только Live.Gate SemaphoreSlim(1,1) + выгрузка);
+  z-image cfg=1 vs матрица 1.7; TTS-сплит calm/whisper/intense отсутствует; у Procs нет
+  Job Objects/PID/watchdog; .agents/taste-profile.json ещё не существует; recipes.json
+  начинается с // комментариев (нужен json_comments/json5).
+- Дальше: фаза 2 (studio-core) — после приёмки владельцем; «готово» не объявляется
+  (машинный гейт доковой фазы — ревью, не verify).
 
 ## Что поручено ИИ и что проверено вручную (правило deliverables)
 

@@ -40,14 +40,15 @@
 
 ## Фаза 1 — Реверс-инжиниринг (бюджет фазы: 120–240 ИИ-часов; DoD C.7 «1 Реверс»)
 
-- [ ] 1.1 Аудит 27 C#-файлов `D:\AI\app\src` (556 КБ, 7,6K строк) по-узкому (Grep; монолиты
-      Program.cs/SelfTest.cs/Dashboard.cs не читать подряд) — read-only сабагенты можно параллелить
-- [ ] 1.2 Аудит `D:\AI\app\web\index.html` (286 КБ) — по секциям
-- [ ] 1.3 Разбор recipes.json / app/workflows / app/prompts / app/voices / app/queue/queue.json / app/reviews
-- [ ] 1.4 SelfTest.cs (55 КБ) → чек-лист проверок с привязкой к модулям studio-core/media/cli
-- [ ] 1.5 `docs/parity-map.md` — скелет со всеми файлами + 10 пунктами <parity> (формат C.6)
+- [x] 1.1 Аудит 27 C#-файлов `D:\AI\app\src` (556 КБ, 7,6K строк) по-узкому (Grep; монолиты
+      Program.cs/SelfTest.cs/Dashboard.cs не читать подряд) — read-only сабагенты можно параллелить — ai_hours_min: 8, ai_hours_max: 16 (8 параллельных read-only аудиторов)
+- [x] 1.2 Аудит `D:\AI\app\web\index.html` (286 КБ) — по секциям — ai_hours_min: 4, ai_hours_max: 8
+- [x] 1.3 Разбор recipes.json / app/workflows / app/prompts / app/voices / app/queue/queue.json / app/reviews — ai_hours_min: 3, ai_hours_max: 6
+- [x] 1.4 SelfTest.cs (55 КБ) → чек-лист проверок с привязкой к модулям studio-core/media/cli
+      → `docs/selftest-checklist.md` — ai_hours_min: 4, ai_hours_max: 8
+- [x] 1.5 `docs/parity-map.md` — инвентарь всех 27 файлов + index.html + recipes/workflows + 10 пунктов <parity> (формат C.6) — ai_hours_min: 3, ai_hours_max: 6
 
-(ai_hours по подзададам выдаёт тимлид при декомпозиции — time_budget правило 1.)
+Декомпозиция фазы 1 (тимлид, time_budget правило 1): min = 22 ИИ-часа (задачи 1.1-1.5), max = 44 - в бюджете фазы (120-240). Аудит: 8 параллельных read-only сабагентов; синтез (parity-map + selftest-checklist): main-session. Движки и папку D:\AI\app не трогать.
 
 ## Фазы 2–12
 

@@ -31,6 +31,17 @@
 - `.gitattributes`: нормализация переводов строк (репозиторий — LF; `.bat` — CRLF для cmd.exe;
   sh-хуки и код — LF). Защита от CRLF в `.githooks/pre-commit` и от багов cmd.exe с UTF-8.
 
+- Фаза 1 (реверс-инжиниринг, DoD C.7 «1 Реверс»): `docs/parity-map.md` — полный инвентарь всех
+  27 C#-файлов `D:\AI\app\src` + `web/index.html` + 7 источников данных (recipes/workflows/prompts/
+  voices/queue/reviews/settings) → Rust-крейты; 10 пунктов `<parity>` (формат C.6); подтверждённые
+  якоря (песочница Recipes.cs:244–268, LicenseOk — 7 условий, атомарный Queue.Save, коды возврата,
+  MCP — 13 инструментов, имена вкладок); 15 уточнений-расхождений (порт 8190, нет команды `ui`,
+  у MCP нет prompt_file, ▶-reload только film, демон самозакрывается); раздел «Расхождения»
+  (порог VRAM 14,4 в C# отсутствует, z-image cfg=1 vs 1,7, TTS без emotion-сплита, Procs без
+  Job Objects, thumb-cache захардкожен, taste-profile.json не существует).
+  `docs/selftest-checklist.md` — 125 проверок из SelfTest.cs (55 КБ) с привязкой к
+  studio-core/media/cli (якорь SelfTest.cs:497 сверен).
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

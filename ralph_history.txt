@@ -24,3 +24,17 @@ Cargo.lock v4 — REPORT U4). Вердикты и решения тимлида 
 машинный гейт GREEN + вердикты ревьюеров.
 Дальше: фаза 1 (реверс-инжиниринг: аудит 27 C#-файлов + index.html + recipes →
 docs/parity-map.md).
+
+iter 1 | 2026-12-05 | Фаза 1 (реверс-инжиниринг, DoD C.7 «1 Реверс»): 8 read-only
+сабагентов-аудиторов (параллельно, две волны; движки НЕ запускались, D:\AI\app только
+чтение): SelfTest.cs → docs/selftest-checklist.md (125 проверок); Program.cs / Dashboard+Mcp /
+Recipes+Queue / index.html / данные / support / движки → docs/parity-map.md (158 строк):
+инвентарь 27 C#-файлов + index.html + 7 источников данных → Rust-крейты, 10 пунктов <parity>
+(C.6), подтверждённые якоря (песочница, LicenseOk, атомарный queue.json, коды возврата, MCP),
+15+ уточнений-расхождений (порт 8190, нет команды ui, нет prompt_file у MCP, ▶-reload только
+film, демон самозакрывается), раздел «Расхождения» (VRAM 14,4 в C# нет, z-image cfg=1 vs 1,7,
+TTS без emotion-сплита, Procs без Job Objects); REPORT.md §9 — исправлен якорь (131–132 —
+это --no-window, не коды возврата); IMPLEMENTATION_PLAN — задачи 1.1–1.5 отмечены [x] |
+commit: 6bc3b3c (deliverables) + журналы в этом закрывающем коммите |
+Дальше: фаза 2 (studio-core: recipes/queue/sandbox/LicenseOk по parity-map) — после приёмки
+владельцем.
