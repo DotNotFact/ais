@@ -87,3 +87,10 @@
   ветка master, fmt --check → clippy -D warnings → build --release → test --workspace; без
   секретов/сторонних actions; тулчейн — rust-toolchain.toml (rustup образа runner). Трактовка
   «CI зелёный» в DoD фазы 2 — локальный гейт verify.ps1 (выносит владелец). Rust-код не менялся.
+- Фаза 2 (каркас, задача 2.5): размер exe оптимизирован + записан. `Cargo.toml`
+  `[profile.release]`: добавлены `panic = "abort"` + `strip = true` (к уже имевшимся
+  `opt-level="s"` / `lto=true` / `codegen-units=1`). exe 176 640 Б (172,5 КБ) → 163 328 Б
+  (159,5 КБ), −7,5% (весь выигрыш — `panic="abort"`; `strip` на msvc — no-op, оставлен по
+  цитате мастер-промта стр. 337). `opt-level="z"` отклонён (замер −2 КБ; мастер-промт фиксирует
+  "s"). Запись — REPORT.md §10. Численного бюджета exe в мастер-промте нет (UNKNOWN U5).
+  verify.ps1 GREEN (exit 0). Rust-код не менялся.

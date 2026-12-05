@@ -103,8 +103,15 @@ remote нет). Daemon --no-window НЕ реализован (заглушка �
       гейт verify.ps1 (выносит владелец). Rust не менялся; усиление не применимо. Находка (не
       чинили — harness фиксирован): verify.ps1 SKIP size-gate не инкрементирует счётчик пропусков
       — долг в TODO.md.
-- [ ] 2.5 Оптимизация размера exe записана: замер (target/release), profile.release (+ рассмотреть
+- [x] 2.5 Оптимизация размера exe записана: замер (target/release), profile.release (+ рассмотреть
       strip/panic="abort"), запись в REPORT.md/docs; size-gate зелёный. — ai_hours_min: 4, ai_hours_max: 8
+      — выполнено 2026-12-06: exe 176 640 Б (172,5 КБ) → 163 328 Б (159,5 КБ), −7,5%.
+      [profile.release]: + panic="abort" (весь выигрыш) + strip=true (на msvc no-op — 0 Б,
+      оставлен по цитате мастер-промта стр. 337); opt-level="z" отклонён (замер −2 КБ; стр. 337
+      фиксирует "s"). Запись — REPORT.md §10. Численного бюджета exe в мастер-промте нет
+      (UNKNOWN U5; perf-auditor фиксирует порог до фазы 4+). Уточнение: size-gate verify.ps1 —
+      гейт строк промптов, не размера exe. verify.ps1 GREEN (exit 0; независимый прогон тимлида).
+      Rust-код не менялся; усиление не применимо (профиль оптимален в рамках задачи).
 - [ ] 2.6 Финальный гейт: verify.ps1 зелёный N подряд + cargo build 0/0; запись DoD фазы 2 в
       WORKLOG/REPORT (SKIP ≠ PASS для живого железа). — ai_hours_min: 2, ai_hours_max: 4
 
