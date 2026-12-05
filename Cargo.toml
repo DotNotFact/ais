@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/studio-core",
+    "crates/studio-queue",
+    "crates/studio-media",
+    "crates/studio-proc",
+    "crates/studio-api",
+    "crates/studio-theme",
+    "crates/studio-ui",
+    "crates/studio-cli",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+
+# Инженерные стандарты 4: clippy pedantic, -D warnings (verify.ps1).
+# Nursery — отдельная lint-задача позже (stable-ограничения), см. TODO.md.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+# Портативный exe: размер важнее пиковой скорости (windows11_contract мастер-промта).
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

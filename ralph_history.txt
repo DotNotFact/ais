@@ -1,0 +1,14 @@
+# ralph_history — история итераций studio-rs
+# Формат: iter | дата | что сделано | commit | что дальше
+# Правило: новая итерация = свежий процесс/окно, одна задача, план на диске
+# (review_loops п.4); перед правками — верифицировать, что уже есть.
+
+iter 0 | 2026-12-05 | Фаза 0 (harness_bootstrap пп.1–11 + DoD C.7 «0 Харнес»): git init;
+AGENTS.md (≤80 строк) + CLAUDE.md; 6 скиллов (.agents/skills) + references pixel-motion;
+10 агентов (.claude/agents); хуки pre-commit (.githooks) + Stop (.claude/hooks);
+harness/verify.ps1 + hydrate.ps1 + pre-commit.ps1; START.bat/STOP.bat (порт 8191);
+скелет workspace: 8 крейтов + бинарь aistudio-rs (selftest — честная заглушка фазы 0);
+scoped-правила по крейтам; доки (decisions/known-bugs/parity-map/CHANGELOG/TODO/README);
+файлы плана (IMPLEMENTATION_PLAN/WORKLOG/PROMPTS/REPORT) | commit: ФИКСАЦИЯ ПОСЛЕ КОММИТА |
+Дальше: 0.14 (скилл gpui-kit), 0.15 (независимое ревью), затем фаза 1 (реверс-инжиниринг:
+аудит 27 C#-файлов + index.html + recipes → docs/parity-map.md).

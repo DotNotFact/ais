@@ -1,0 +1,63 @@
+# IMPLEMENTATION_PLAN — studio-rs
+
+Формат: задачи с чекбоксами `[ ]`; у каждой — `ai_hours_min/max` (time_budget мастер-промта,
+правила тимлида 1–6: разбивка анализ/навигация/подход/код/самопроверка/ревью ×N/скрытые баги/
+улучшение/доки). Факт-часы — `WORKLOG.md`. Бюджет проекта: min 2600 / max 5200 ИИ-часов
+(таблица фаз — `<time_budget>`; DoD фаз — Приложение C.7).
+
+Правило улучшения: `время_улучшения = max(1, ai_hours_min − факт_решения)` тратится в этом же коде.
+
+---
+
+## Фаза 0 — Харнес и репозиторий (бюджет фазы: 40–80 ИИ-часов; DoD C.7 «0 Харнес»)
+
+- [x] 0.1 Репозиторий: git init, .gitignore, core.hooksPath (hb п.1) — ai_hours_min: 1, ai_hours_max: 2
+- [x] 0.2 AGENTS.md ≤ 80 строк (hb п.2) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.3 CLAUDE.md: первая строка @AGENTS.md + маршрутизация (hb п.3) — ai_hours_min: 1, ai_hours_max: 2
+- [x] 0.4 Скиллы `.agents/skills`: 6 локальных (pixel-style, pixel-motion + references,
+      rust-testing, windows-proc, engine-adapters, parity-map) (hb п.4) — ai_hours_min: 6, ai_hours_max: 12
+- [x] 0.5 Агенты `.claude/agents`: 10 шт с frontmatter и вердиктами (hb п.5) — ai_hours_min: 4, ai_hours_max: 8
+- [x] 0.6 Хуки: pre-commit (fmt+clippy+build) + Stop-хук (verify) (hb п.6) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.7 `harness/verify.ps1` (hb п.7, C.1: гейты + size-gate + счётчик красных прогонов) — ai_hours_min: 3, ai_hours_max: 6
+- [x] 0.8 START.bat / STOP.bat (hb п.8, C.3, Win11-контракт, порт 8191) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.9 Файлы плана и журналов: IMPLEMENTATION_PLAN, WORKLOG, PROMPTS, ralph_history (hb п.9) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.10 `harness/hydrate.ps1` → repo_snapshot.md (hb п.10, C.2) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.11 Scoped-правила по крейтам: AGENTS.md в каждом из 8 крейтов (hb п.11) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.12 Скелет workspace: Cargo.toml + 8 крейтов + бинарь aistudio-rs.exe (DoD: verify зелёный на скелете) — ai_hours_min: 6, ai_hours_max: 12
+- [x] 0.13 Доки: docs/ (README, decisions, known-bugs, parity-map, STYLE, ARCHITECTURE), CHANGELOG, TODO, REPORT — ai_hours_min: 3, ai_hours_max: 6
+- [x] 0.14 Официальный скилл gpui-kit: `npx skills add longbridge/gpui-kit` (локально, DISABLE_TELEMETRY=1);
+      при отсутствии сети — записать UNKNOWN и написать свой минимум (hb п.4) — ai_hours_min: 2, ai_hours_max: 4
+      — выполнено: установлены `gpui-kit` + `gpui-kit-design-guides` в `.agents/skills/` (+ копия в `.claude/skills/`),
+      skills-lock.json, скоуп project; бан-паттерны (curl|sh, Invoke-Expression, TLS-bypass, .env) — чисто;
+      оба SKILL.md прочитаны целиком; неиспользуемые vendor-каталоги (.kiro/.qoder/.trae) удалены.
+- [ ] 0.15 Независимое ревью фазы 0 (code-reviewer + rust-reviewer, свежий контекст, read-only) — ai_hours_min: 2, ai_hours_max: 4
+
+Примечание: сумма min задач фазы 0 (0.1–0.15) ≈ 40 ИИ-часа — нижняя граница бюджета фазы (40–80);
+разница между фактом этой сессии и min закрывается правилом улучшения и циклами ревью (0.15).
+
+## Фаза 1 — Реверс-инжиниринг (бюджет фазы: 120–240 ИИ-часов; DoD C.7 «1 Реверс»)
+
+- [ ] 1.1 Аудит 27 C#-файлов `D:\AI\app\src` (556 КБ, 7,6K строк) по-узкому (Grep; монолиты
+      Program.cs/SelfTest.cs/Dashboard.cs не читать подряд) — read-only сабагенты можно параллелить
+- [ ] 1.2 Аудит `D:\AI\app\web\index.html` (286 КБ) — по секциям
+- [ ] 1.3 Разбор recipes.json / app/workflows / app/prompts / app/voices / app/queue/queue.json / app/reviews
+- [ ] 1.4 SelfTest.cs (55 КБ) → чек-лист проверок с привязкой к модулям studio-core/media/cli
+- [ ] 1.5 `docs/parity-map.md` — скелет со всеми файлами + 10 пунктами <parity> (формат C.6)
+
+(ai_hours по подзададам выдаёт тимлид при декомпозиции — time_budget правило 1.)
+
+## Фазы 2–12
+
+Смотреть `<time_budget>` (min/max по фазам) и C.7 (DoD). Задачи декомпозируются тимлидом
+перед выдачей; порядок — `<order_of_work>` (вертикальный срез как можно раньше).
+Живое железо владельца (фазы 4 — движки, 10 — cutover): в чистом окружении пункты DoD
+помечать SKIP с причиной «отложено до cutover» (SKIP ≠ PASS); движки без владельца не запускать.
+
+## Отложенное / неизвестное
+
+- Пиксельные headless-диффы gpui-kit: проверено на фазе 0 — в доках скилла
+  растеризации/пиксель-диффов нет; headless-тесты = семантические утверждения
+  (state/focus/bounds/AccessKit, `#[gpui_kit::test]`, `TestAppContext`,
+  `TestWindowExt`). Требование снято (инж. стандарт 5); запись — REPORT.md.
+- Nursery-линты clippy: отдельная lint-задача (инж. стандарт 4) — сейчас только pedantic.
+- `docs/deferred.md` — создаётся при первой эскалации красных прогонов (review_loops п.8).

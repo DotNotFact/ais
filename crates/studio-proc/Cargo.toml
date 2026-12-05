@@ -1,0 +1,9 @@
+[package]
+name = "studio-proc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Процессы: Job Objects watchdog, 0 сирот, Get-CimInstance, PID-файл"
+
+[lints]
+workspace = true

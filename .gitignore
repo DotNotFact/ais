@@ -1,0 +1,21 @@
+# сборка
+target/
+
+# рантайм-данные (портативный режим: data\ рядом с exe)
+data/
+
+# логи (verify пишет logs\verify.log, red_streak.json)
+logs/
+
+# отладочные символы
+*.pdb
+
+# кэши инструментов
+rls/
+.cargo/
+
+# рантайм-состояние демона
+harness/service.pid
+
+# сгенерированный снапшот гидратации (воспроизводится harness/hydrate.ps1)
+harness/repo_snapshot.md

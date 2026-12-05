@@ -1,0 +1,6 @@
+#!/bin/sh
+# pre-commit: fmt + clippy + build (harness_bootstrap п.6).
+# Красное не коммитим; полный приёмочный гейт — verify.ps1 (Stop-хук).
+# Активация: git config core.hooksPath .githooks (выполнено при инициализации репозитория).
+root="$(git rev-parse --show-toplevel)" || exit 1
+pwsh -NoProfile -File "$root/harness/pre-commit.ps1" || exit 1

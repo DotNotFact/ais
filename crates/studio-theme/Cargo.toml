@@ -1,0 +1,9 @@
+[package]
+name = "studio-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Стилевой файл: токены (theme/pixel.json), палитры light/dark, шаблоны блоков, пиксель-примитивы"
+
+[lints]
+workspace = true

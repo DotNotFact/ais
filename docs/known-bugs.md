@@ -1,0 +1,18 @@
+# Известные риски и баги studio-rs (docs/known-bugs.md)
+
+Формат: [Open]/[Closed] описание | где | обход | статус. Закрытое — зачёркивание + исход
+в `TODO.md`. Находки без файл:строка или воспроизведения не фиксируются.
+
+- [Open] `cargo build` без C++ workload VS падает «linker link.exe not found» | тулчейн
+  машины владельца (VS 18 Enterprise без компонента C++) | установка
+  `Microsoft.VisualStudio.Workload.VCTools` (итерация 0, см. decisions.md) | статус — REPORT.md
+- [Open] START.bat до фазы 2: демон `--no-window` не реализован — ожидание порта 8191
+  завершится ошибкой «daemon not up» | START.bat шаг 4 | ожидаемо для фазы 0; демон — фаза 2 |
+- [Open] selftest — заглушка фазы 0 (печатает ВСЁ OK без реальных проверок) |
+  `crates/studio-cli/src/main.rs` | полный порт SelfTest.cs 55 КБ — фаза 8 (parity 8) |
+- [Open] Наследие C#: R30 — image-канал вне песочницы намеренно | `D:\AI\app\src` |
+  не «чинить» молча; при порте — задокументировать поведение, не улучшать | parity-map
+- [Open] `python` в PATH — заглушка WindowsApps (урок C#-сессии) | любые скрипты |
+  использовать полный путь к python | skills/rust-testing
+- [Open] pipe в sandbox-окружении может давать EPERM (не баг приложения) | MCP e2e |
+  файловый редирект `cmd /c "exe < in.json > out.txt"` | skills/rust-testing

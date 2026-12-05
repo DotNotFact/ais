@@ -1,0 +1,6 @@
+# windows11_contract: stable ≥ 1.85 (edition 2024); целевой таргет — msvc (портативный exe).
+# rustup НЕ даёт linker: для msvc нужен link.exe из VS Build Tools (проверяет START.bat).
+[toolchain]
+channel = "stable"
+targets = ["x86_64-pc-windows-msvc"]
+components = ["rustfmt", "clippy"]

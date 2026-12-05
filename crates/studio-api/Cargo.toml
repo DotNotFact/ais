@@ -1,0 +1,9 @@
+[package]
+name = "studio-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "HTTP 127.0.0.1 (порт из конфига), MCP stdio-мост, ACP JSON-RPC 2.0"
+
+[lints]
+workspace = true

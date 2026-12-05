@@ -1,0 +1,9 @@
+[package]
+name = "studio-queue"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Очередь studio-rs: queue.json-совместимый формат, группы, атомарная запись, error-карточки"
+
+[lints]
+workspace = true
