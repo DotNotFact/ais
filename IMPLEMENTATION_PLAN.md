@@ -50,7 +50,49 @@
 
 Декомпозиция фазы 1 (тимлид, time_budget правило 1): min = 22 ИИ-часа (задачи 1.1-1.5), max = 44 - в бюджете фазы (120-240). Аудит: 8 параллельных read-only сабагентов; синтез (parity-map + selftest-checklist): main-session. Движки и папку D:\AI\app не трогать.
 
-## Фазы 2–12
+## Фаза 2 — Rust-каркас и портативный exe (бюджет фазы: 80–160 ИИ-часов; DoD C.7 «2 Каркас»)
+
+DoD C.7 «2 Каркас»: cargo build 0/0; портативный exe стартует из чистой папки; все применимые
+checks verification_gate зелёные (пропуски логируются); START/STOP работают по контракту;
+daemon (--no-window) жив; CI зелёный; оптимизация размера exe записана.
+
+Состояние (фаза 0): 8 крейтов; бинарь aistudio-rs (скелет: selftest работает, make/ps/mcp/ui → exit 1);
+START/STOP.bat написаны под контракт --no-window (порт 8191, PID harness\service.pid, 0 сирот);
+verify.ps1 GREEN; profile.release (opt-level "s"/lto/cgou=1, exe ~121 КБ). CI нет (.github нет,
+remote нет). Daemon --no-window НЕ реализован (заглушка флаг не распознаёт — START уронит процесс).
+
+Задачи (декомпозиция тимлида, time_budget правила 1–4; тимлид не пишет код — правило 5):
+
+- [x] 2.1 Daemon-режим `--no-window` (studio-cli): bind TCP 127.0.0.1:8191 (Listen); один инстанс
+      (порт + PID-лок); keep-alive (жив до STOP — решение фазы 0, НЕ самозакрытие C#); чистое
+      завершение (порт освобождён, 0 сирот); порт занят → выход с сообщением. Минимальный HTTP-ответ
+      допустим (полный API — фаза 7). Паритет C#: --no-window (Dashboard.cs:624, Mcp.cs:325), но демон
+      персистентный. — ai_hours_min: 16, ai_hours_max: 32
+      — выполнено 2026-12-05: демон --no-window (bind :8191, один инстанс порт-локом,
+      персистентный до STOP, минимальный HTTP 200); 9 тестов; ревью code-reviewer «ок» +
+      rust-reviewer «правки (1)» (CHANGELOG); усиление по правилу улучшения (+3 краевых
+      теста, Ctrl+C задокументирован); verify GREEN (exit 0); commit f8f69d6. PID-лок
+      со стороны демона — фаза 3 (make/ps).
+- [ ] 2.2 Портативный exe из чистой папки: build release → копировать exe в чистый temp (без D:\AI,
+      без репозитория) → selftest + --no-window → внешних зависимостей нет; чинить, если нужны D:\AI/репо.
+      — ai_hours_min: 6, ai_hours_max: 12
+- [ ] 2.3 START/STOP по контракту: тест с daemon — START.bat (поднял демон, PID-файл, :8191 Listen) +
+      STOP.bat (убил, 0 сирот, порт свободен); E2E через Start-Process -Wait -PassThru; чинить контракт.
+      — ai_hours_min: 6, ai_hours_max: 12
+- [ ] 2.4 CI: verify.ps1 = локальный CI-гейт (Stop-хук) зелёный; создать .github/workflows/ci.yml
+      (fmt/clippy/build/test) на будущее (remote); трактовку «CI зелёный» (локальный гейт) — владельцу.
+      — ai_hours_min: 8, ai_hours_max: 16
+- [ ] 2.5 Оптимизация размера exe записана: замер (target/release), profile.release (+ рассмотреть
+      strip/panic="abort"), запись в REPORT.md/docs; size-gate зелёный. — ai_hours_min: 4, ai_hours_max: 8
+- [ ] 2.6 Финальный гейт: verify.ps1 зелёный N подряд + cargo build 0/0; запись DoD фазы 2 в
+      WORKLOG/REPORT (SKIP ≠ PASS для живого железа). — ai_hours_min: 2, ai_hours_max: 4
+
+Декомпозиция: Σmin 42 / Σmax 84 — в бюджете фазы (80–160; фаза 0 уже построила скелет, остаток < полной
+оценки фазы). Порядок: 2.1 (daemon) → 2.2/2.3 (портативность/START-STOP, зависят от daemon) →
+2.4/2.5 (CI/размер, параллельно) → 2.6 (гейт). Ревью: code-reviewer/rust-reviewer (изолированно,
+read-only); verify-гейт; правило улучшения (3).
+
+## Фазы 3–12
 
 Смотреть `<time_budget>` (min/max по фазам) и C.7 (DoD). Задачи декомпозируются тимлидом
 перед выдачей; порядок — `<order_of_work>` (вертикальный срез как можно раньше).

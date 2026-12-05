@@ -46,3 +46,32 @@ read-only, изолирован от автора): 10/10 высоковлият
 «3»; +Program.cs:1415, +SelfTest.cs:80); BuildJob-вызов — QueueOps.SetVoice:66 (Bulk 13–50
 прокидывает build-делегат); txt-скрипты — voices\scripts\; демон — 120 с (окно не подключалось)
 / 150 с (подключалось), Program.cs:141. В шапке parity-map — заметка «Независимо сверено».
+
+iter 2 | 2026-12-05 | Фаза 2 (Rust-каркас и портативный exe, DoD C.7 «2 Каркас»). Владелец принял
+фазу 1 («Принять — начать фазу 2») и выбрал скоуп «Фаза 2 по плану — каркас» (тимлид исправил свой
+неточный ярлык в прошлом варианте: по мастер-промту <time_budget>/C.7 фаза 2 = каркас/портативный
+exe/CI/размер/START-STOP/daemon, домен studio-core = фаза 3). Оценка состояния (hydrate →
+repo_snapshot.md 115 строк; прочитаны main.rs / Cargo.toml / START.bat / STOP.bat; .github нет,
+remote нет): база каркаса фазы 0 — 8 крейтов, бинарь aistudio-rs (selftest работает, make/ps/mcp/ui
+→ exit 1), START/STOP.bat под контракт --no-window (:8191 Listen, PID harness\service.pid,
+stale-PID guard, 0 сирот), verify.ps1 GREEN, profile.release (opt-level "s"/lto/cgou=1, exe ~121 КБ);
+daemon --no-window не реализован (заглушка флаг не распознаёт — START уронит процесс). Декомпозиция
+фазы 2 (6 задач, Σmin 42 / Σmax 84 — в бюджете 80/160; фаза 0 уже построила базу): 2.1 daemon
+--no-window 16/32; 2.2 портативность из чистой папки 6/12; 2.3 START/STOP 6/12; 2.4 CI 8/16;
+2.5 размер 4/8; 2.6 финальный гейт 2/4. План на диске — IMPLEMENTATION_PLAN.md (секция «Фаза 2»).
+| commit: журналы декомпозиции — в закрывающем коммите (хэш — в git log) |
+Дальше: задача 2.1 (daemon --no-window, studio-cli) → сабагент; затем ревью (code-reviewer /
+rust-reviewer, изолированно read-only) + verify-гейт.
+
+iter 3 | 2026-12-05 | Задача 2.1 (фаза 2 «каркас», DoD C.7 «2 Каркас»): демон --no-window
+(studio-cli) — сабагент-автор (249e6494): TCP-листенер 127.0.0.1:8191 (Listen), один инстанс
+(порт-лок; занятый порт → сообщение + exit 1), персистентный accept-цикл (std::net, жив до
+STOP — решение фазы 0, НЕ самозакрытие C# 120/150 с), чистое завершение (0 сирот), минимальный
+HTTP 200 (заглушка; полный API — фаза 7); флаг --no-window в любой позиции. Ревью (изолированно,
+read-only): code-reviewer «ок» (требования 1–7 + контракт START/STOP), rust-reviewer «правки (1)»
+(CHANGELOG). Усиление по правилу улучшения (+3 краевых теста — всего 9; Ctrl+C задокументирован).
+verify.ps1 GREEN (exit 0, 9/9). Расхождения с C#: демон персистентный, порт 8191 (C# 8190 —
+целевой Rust-рантайм). | commit: f8f69d6 (deliverables: демон + CHANGELOG + parity-map) +
+журналы в этом закрывающем коммите |
+Дальше: задача 2.2 (портативный exe из чистой папки) / 2.3 (START/STOP по контракту — починить
+START.bat без -WindowStyle Hidden + учесть TIME_WAIT flaky).

@@ -12,7 +12,8 @@
 | 0.1–0.13 | Фаза 0: харнес + скелет workspace | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | см. IMPLEMENTATION_PLAN (Σmin = 36) | ≈3.8 (wall-clock 15:52–19:38 MSK, один агент; из них ~1 ч — ожидание владельца/UAC и загрузка VS, не работа агента) | машинный гейт GREEN (verify exit 0); commit 0ecb65f; ждёт независимое ревью 0.15 |
 | 0.14 | Скилл gpui-kit (npx) | main-session (Strata) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 2/4 | ≈0.5 | ok — скиллы установлены и проверены (бан-паттерны чисто, SKILL.md прочитаны целиком; REPORT.md §4) |
 | 0.15 | Независимое ревью фазы 0 | 2 ревьюера (code-reviewer + rust-reviewer) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 2/4 | ≈0.3 (два параллельных read-only ревьюера, wall-clock ~10 мин) | code-reviewer «правки (2)» → исправлено → «ок»; rust-reviewer «ок» (3 nit исправлены/записаны, 1 UNKNOWN — REPORT U4); детали — REPORT.md §9 |
-| 1.1–1.5 | Фаза 1: реверс-инжиниринг → parity-map + selftest-checklist | main-session + 8 read-only сабагентов-аудиторов | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 22/44 | ≈6–8 (оценка; поштучный wall-clock аудиторов не фиксировался — UNKNOWN) | parity-map.md (158 строк) + selftest-checklist.md (125 проверок) произведены — commit 6bc3b3c; движки и D:\AI\app не тронуты; ждёт приёмки владельца |
+| 1.1–1.5 | Фаза 1: реверс-инжиниринг → parity-map + selftest-checklist | main-session + 8 read-only сабагентов-аудиторов | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 22/44 | ≈6–8 (оценка; поштучный wall-clock аудиторов не фиксировался — UNKNOWN) | parity-map.md (158 строк) + selftest-checklist.md (125 проверок) произведены — commit 6bc3b3c; движки и D:\AI\app не тронуты; принята владельцем 2026-12-05 |
+| 2.1 | Демон --no-window (studio-cli): bind :8191, один инстанс, персистентный, HTTP-200 заглушка | сабагент-автор (249e6494) + 2 ревьюера (изолированно, read-only) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 16/32 | ≈11 (оценка: автор ≈8 + усиление ≈3 + ревью ≈0.3; поштучный wall-clock не фиксировался — UNKNOWN) | code-reviewer «ок», rust-reviewer «правки (1)» (CHANGELOG); усиление +3 краевых теста; verify GREEN (exit 0, 9/9); commit f8f69d6 |
 
 ## Фаза 0 — детали (итерация 0)
 
@@ -57,8 +58,40 @@
   z-image cfg=1 vs матрица 1.7; TTS-сплит calm/whisper/intense отсутствует; у Procs нет
   Job Objects/PID/watchdog; .agents/taste-profile.json ещё не существует; recipes.json
   начинается с // комментариев (нужен json_comments/json5).
-- Дальше: фаза 2 (studio-core) — после приёмки владельцем; «готово» не объявляется
+- Дальше: фаза 2 (каркас: portable exe + daemon --no-window + CI + size; studio-core = фаза 3) — начата 2026-12-05 (фаза 1 принята); «готово» не объявляется
   (машинный гейт доковой фазы — ревью, не verify).
+
+## Фаза 2 — детали (итерации 2–3)
+
+- Итерация 2 (2026-12-05): декомпозиция фазы 2 (тимлид) — 6 задач 2.1–2.6, Σmin 42 / Σmax 84
+  (бюджет фазы 80/160); план на диске — IMPLEMENTATION_PLAN.md (секция «Фаза 2»). Владелец
+  принял фазу 1 + выбрал «Фаза 2 по плану — каркас» (PROMPTS.md №4).
+- Итерация 3 (2026-12-05): задача 2.1 — демон --no-window (studio-cli). Сабагент-автор
+  (249e6494, qwen4-35b-a3b-ud-q4_k_xl локальная): bind TCP 127.0.0.1:8191, один инстанс
+  (порт-лок; занятый порт → сообщение + exit 1), персистентный accept-цикл (std::net, жив
+  до STOP — решение фазы 0, НЕ самозакрытие C# 120/150 с), чистое завершение (0 сирот),
+  минимальный HTTP 200 (заглушка; полный API — фаза 7); флаг в любой позиции.
+- Ревью (изолированно, read-only): code-reviewer «ок» (требования 1–7 + контракт START/STOP,
+  BLOCKER/MAJOR нет); rust-reviewer «правки (1)» (CHANGELOG — запись фазы 2/2.1, в коммите
+  f8f69d6). NIT: TIME_WAIT (std не ставит SO_REUSEADDR на Windows) — учтено в 2.3; Cargo.toml
+  newline — исправлен; порт-лок без PID-файла демона — принято (паритет C#, PID-файл пишет
+  START.bat; PID-лок демона — фаза 3).
+- Усиление по правилу улучшения (автор ≈8 ИИ-часов < min 16 → время_улучшения на тот же код):
+  +3 краевых теста (битый HTTP/мусор/все 256 байт; read-timeout молчащего клиента; 4
+  конкурентных соединения) — всего 9; Ctrl+C задокументирован комментарием у run_daemon
+  (FFI SetConsoleCtrlHandler сознательно не добавлен — оверинжиниринг); починены doc_markdown
+  + байтовый литерал с кириллицей (невалиден в Rust).
+- Верификация (тимлид, независимо): verify.ps1 exit 0 GREEN — fmt/clippy/build/test (9/9
+  studio-cli)/ui-headless/selftest («ВСЁ OK»)/orphans/hex-gate PASS; SKIP size-gate ×2
+  (файлов промптов нет в workspace — залогировано, не-pass). E2E smoke (logs/): :8191 Listen,
+  HTTP 200, второй инстанс exit 1, taskkill → порт свободен + 0 сирот, перезапуск ok.
+- Коммит: f8f69d6 (feat(cli): daemon + доки CHANGELOG/parity-map в том же коммите); журналы
+  — в закрывающем коммите итерации (хэш — в git log; самоссылка невозможна).
+- Находки для 2.3: START.bat:15 поднимает exe без -WindowStyle Hidden → окно консоли висит
+  всё время жизни демона (C# имел Hidden, Dashboard.cs:624) — чинить контракт; TIME_WAIT —
+  тест START→STOP→START может быть flaky (AddrInUse до ~2 мин), учесть.
+- Границы: движки НЕ запускались; D:\AI\app не тронут; журналы автора не тронуты (только
+  код: main.rs/Cargo.toml/Cargo.lock).
 
 ## Что поручено ИИ и что проверено вручную (правило deliverables)
 
