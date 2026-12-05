@@ -16,6 +16,7 @@
 | 2.1 | Демон --no-window (studio-cli): bind :8191, один инстанс, персистентный, HTTP-200 заглушка | сабагент-автор (249e6494) + 2 ревьюера (изолированно, read-only) | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 16/32 | ≈11 (оценка: автор ≈8 + усиление ≈3 + ревью ≈0.3; поштучный wall-clock не фиксировался — UNKNOWN) | code-reviewer «ок», rust-reviewer «правки (1)» (CHANGELOG); усиление +3 краевых теста; verify GREEN (exit 0, 9/9); commit f8f69d6 |
 | 2.2 | Портативный exe из чистой папки: сборка + запуск из чистого temp | сабагент-автор (24681ae8) + независимая проверка тимлида | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 6/12 | ≈0.3 (оценка: автор ~7 мин wall-clock; UNKNOWN) | exe ПОРТАТЕЛЕН (DoD): selftest + --no-window из чистой папки, без зависимостей от репо/D:\AI; 176 КБ; VCRUNTIME140.dll (VC++ Redist); код не менялся |
 | 2.3 | START/STOP по контракту: фикс окна консоли демона + тест жизненного цикла | сабагент-автор (646c1137) + независимая проверка тимлида | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 6/12 | ≈0.5 (оценка: автор ~20–25 мин + проверка тимлида; UNKNOWN) | START/STOP по контракту; фикс START.bat:15 (-WindowStyle Hidden) — окно консоли скрыто (IsWindowVisible=False); E2E 4× + перезапуск при TIME_WAIT ok; Rust не менялся |
+| 2.4 | CI: verify.ps1 зелёный + .github/workflows/ci.yml (спящий актив) | сабагент-автор (bddbe862) + независимая проверка тимлида | qwen4-35b-a3b-ud-q4_k_xl (локальная) | 8/16 | ≈0.15 (оценка: автор ~3 мин + проверка тимлида; UNKNOWN) | verify.ps1 GREEN (exit 0): fmt/clippy/build/test 9-9/ui-headless/selftest/orphans/hex-gate PASS, size-gate SKIP ×2; ci.yml создан (windows-latest, fmt→clippy→build→test); Rust не менялся |
 
 ## Фаза 0 — детали (итерация 0)
 
@@ -63,7 +64,7 @@
 - Дальше: фаза 2 (каркас: portable exe + daemon --no-window + CI + size; studio-core = фаза 3) — начата 2026-12-05 (фаза 1 принята); «готово» не объявляется
   (машинный гейт доковой фазы — ревью, не verify).
 
-## Фаза 2 — детали (итерации 2–5)
+## Фаза 2 — детали (итерации 2–6)
 
 - Итерация 2 (2026-12-05): декомпозиция фазы 2 (тимлид) — 6 задач 2.1–2.6, Σmin 42 / Σmax 84
   (бюджет фазы 80/160); план на диске — IMPLEMENTATION_PLAN.md (секция «Фаза 2»). Владелец
@@ -115,6 +116,19 @@
   :8191 (HTTP-заглушка 200 «чтобы браузер не висел») — за сессию в браузере владельца осталось
   3 тестовые вкладки; паритет C# браузер НЕ открывает (нативное окно Gui(), Dashboard.cs:624) —
   уместность открытия браузера в фазе 2 (UI будет GPUI-нативным, фазы 5–6) — решение владельца.
+- Итерация 6 (2026-12-06): задача 2.4 — CI. Сабагент-автор (bddbe862): verify.ps1 GREEN
+  (exit 0, 0 красных прогонов, red_streak 0): fmt/clippy/build/test (9/9 studio-cli)/ui-headless/
+  selftest («ВСЁ OK»)/orphans/hex-gate PASS; size-gate SKIP ×2 (файлов промптов нет в workspace —
+  залогировано, SKIP ≠ PASS). Создан .github/workflows/ci.yml с нуля (.github/ в репозитории не
+  было): windows-latest, ветка master, fmt --check → clippy -D warnings → build --release →
+  test --workspace; permissions contents:read + concurrency + workflow_dispatch; тулчейн через
+  rustup образа runner + rust-toolchain.toml (без сторонних actions); предупреждение о Cargo.lock
+  v4 в комментарии (долг «CI со старым тулчейном» — TODO). Независимая проверка тимлида:
+  verify.ps1 перезапущен (GREEN exit 0) + ci.yml прочитан. Трактовка «CI зелёный» в DoD фазы 2 —
+  локальный гейт verify.ps1 (remote нет; выносит владелец). Rust не менялся; усиление не
+  применимо (автор ≈0.05 ч; артефакт создан, чинить нечего). Находка (не чинили — harness
+  фиксирован): verify.ps1 ветка SKIP size-gate не инкрементирует счётчик пропусков (итог
+  «пропущено 0» при двух SKIP) — долг в TODO.md.
 
 ## Что поручено ИИ и что проверено вручную (правило deliverables)
 

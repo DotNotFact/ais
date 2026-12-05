@@ -1,0 +1,53 @@
+# Задача 2.4 фазы 2 — «спящий» CI-актив на будущее (remote ещё нет).
+# Локальный CI-гейт — harness\verify.ps1 (Stop-хук); трактовку «CI зелёный»
+# выносит владелец. Репозиторий никуда не пушится: workflow не запускается,
+# пока не появится remote; без секретов и нестандартной сети — только официальный
+# actions/checkout и rustup из образа runner.
+#
+# Тулчейн закрепляет rust-toolchain.toml (channel = stable, components
+# rustfmt+clippy, target x86_64-pc-windows-msvc): rustup на runner при первом
+# вызове cargo ставит недостающие компоненты из этого файла.
+# ВНИМАНИЕ (TODO, находка rust-reviewer 0.15 / REPORT.md U4): Cargo.lock — формат v4,
+# его не читают cargo ≤ 1.83; при закреплении старого тулчейна сначала проверить,
+# что Cargo.lock читается, иначе fmt/clippy/build/test упадут на первом шаге.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch: # ручной запуск — проверка «спящего» актива после появления remote
+
+permissions:
+  contents: read # минимум прав; секреты не нужны
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: fmt / clippy / build / test (windows-x86_64)
+    runs-on: windows-latest
+    # Шаги идут последовательно и гейтят друг друга (падение шага = красный CI),
+    # порядок — как в AGENTS.md «Команды (точные)» и в harness\verify.ps1.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Test (workspace)
+        run: cargo test --workspace

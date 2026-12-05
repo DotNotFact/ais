@@ -101,3 +101,18 @@ HTTP 200); паритет C# браузер не открывает (натив�
 GPUI-нативный, фазы 5–6) — решение владельца. | commit: START.bat (фикс окна) + CHANGELOG +
 журналы (хэш — в git log) |
 Дальше: задача 2.4 (CI: .github/workflows/ci.yml) / 2.5 (размер exe: 176 КБ, crt-static).
+
+iter 6 | 2026-12-06 | Задача 2.4 (фаза 2 «каркас», DoD C.7 «2 Каркас»): CI — сабагент-автор
+(bddbe862): verify.ps1 GREEN (exit 0, 0 красных прогонов, red_streak 0): fmt/clippy/build/test
+(9/9 studio-cli)/ui-headless/selftest («ВСЁ OK»)/orphans/hex-gate PASS; size-gate SKIP ×2 (нет
+файлов промптов в workspace — залогировано, SKIP ≠ PASS). Создан .github/workflows/ci.yml с нуля
+(.github/ в репозитории не было): windows-latest, ветка master, fmt --check → clippy -D warnings
+→ build --release → test --workspace; permissions contents:read + concurrency + workflow_dispatch;
+тулчейн через rustup образа runner + rust-toolchain.toml (без сторонних actions); предупреждение
+о Cargo.lock v4 в комментарии (долг «CI со старым тулчейном» — TODO). Независимая проверка
+тимлида: verify.ps1 перезапущен (GREEN exit 0) + ci.yml прочитан. Трактовка «CI зелёный» в DoD —
+локальный гейт verify.ps1 (remote нет; выносит владелец). Rust не менялся; усиление не применимо
+(автор ≈0.05 ч; артефакт создан, чинить нечего). Находка (не чинили — harness фиксирован):
+verify.ps1 ветка SKIP size-gate не инкрементирует счётчик пропусков (итог «пропущено 0» при двух
+SKIP) — долг в TODO.md. | commit: ci.yml + журналы (хэш — в git log) |
+Дальше: задача 2.5 (размер exe: 176 КБ, crt-static) / 2.6 (финальный гейт фазы 2).

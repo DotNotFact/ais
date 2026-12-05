@@ -80,3 +80,10 @@
   (верный PID), :8191 Listen, HTTP 200, 0 сирот (вкл. conhost), порт свободен, PID-файл удалён;
   перезапуск при TIME_WAIT-сокетах успешен (AddrInUse не всплыл; SO_REUSEADDR демон не получил —
   решение тимлида, сломал бы порт-лок на Windows). Rust-код не менялся.
+- Фаза 2 (каркас, задача 2.4): CI. Локальный гейт `harness\verify.ps1` GREEN (exit 0): fmt/
+  clippy/build/test (9/9 studio-cli)/ui-headless/selftest («ВСЁ OK»)/orphans/hex-gate PASS;
+  size-gate SKIP ×2 (файлов промптов нет в workspace — залогировано, SKIP ≠ PASS); red_streak 0.
+  Создан `.github/workflows/ci.yml` — «спящий» актив на будущее (remote нет): windows-latest,
+  ветка master, fmt --check → clippy -D warnings → build --release → test --workspace; без
+  секретов/сторонних actions; тулчейн — rust-toolchain.toml (rustup образа runner). Трактовка
+  «CI зелёный» в DoD фазы 2 — локальный гейт verify.ps1 (выносит владелец). Rust-код не менялся.

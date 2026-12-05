@@ -91,9 +91,18 @@ remote нет). Daemon --no-window НЕ реализован (заглушка �
       удалён; E2E сабагента 4× + перезапуск при TIME_WAIT — успешен (SO_REUSEADDR не добавлен —
       решение тимлида). Rust не менялся; усиление не применимо (точечный фикс). Наблюдение:
       START.bat:18 открывает браузер — решение владельца.
-- [ ] 2.4 CI: verify.ps1 = локальный CI-гейт (Stop-хук) зелёный; создать .github/workflows/ci.yml
+- [x] 2.4 CI: verify.ps1 = локальный CI-гейт (Stop-хук) зелёный; создать .github/workflows/ci.yml
       (fmt/clippy/build/test) на будущее (remote); трактовку «CI зелёный» (локальный гейт) — владельцу.
       — ai_hours_min: 8, ai_hours_max: 16
+      — выполнено 2026-12-06: verify.ps1 GREEN (exit 0; независимая проверка тимлида): fmt/
+      clippy/build/test (9/9 studio-cli)/ui-headless/selftest/orphans/hex-gate PASS; size-gate
+      SKIP ×2 (нет файлов промптов в workspace — залогировано, SKIP ≠ PASS); red_streak 0.
+      Создан .github/workflows/ci.yml («спящий» актив, remote нет): windows-latest, ветка master,
+      fmt --check → clippy -D warnings → build --release → test --workspace; без секретов/
+      сторонних actions; тулчейн — rust-toolchain.toml. Трактовка «CI зелёный» в DoD = локальный
+      гейт verify.ps1 (выносит владелец). Rust не менялся; усиление не применимо. Находка (не
+      чинили — harness фиксирован): verify.ps1 SKIP size-gate не инкрементирует счётчик пропусков
+      — долг в TODO.md.
 - [ ] 2.5 Оптимизация размера exe записана: замер (target/release), profile.release (+ рассмотреть
       strip/panic="abort"), запись в REPORT.md/docs; size-gate зелёный. — ai_hours_min: 4, ai_hours_max: 8
 - [ ] 2.6 Финальный гейт: verify.ps1 зелёный N подряд + cargo build 0/0; запись DoD фазы 2 в
