@@ -1,6 +1,6 @@
 ---
 name: rust-testing
-description: Тесты studio-rs: unit, integration, headless UI (gpui-kit: ввод → state → focus → layout → AccessKit), property-based, E2E CLI/MCP. Применять при написании или ревью тестов в любом крейте.
+description: Тесты studio-rs: unit, integration, headless UI (gpui-kit: ввод → state → focus → layout → AccessKit), property-based, E2E CLI/MCP. Применяется при написании или ревью тестов в любом крейте.
 ---
 
 # Rust testing — studio-rs

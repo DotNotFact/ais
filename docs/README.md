@@ -15,6 +15,9 @@
 
 ## Связанные артефакты харнеса
 - Правила: `../AGENTS.md` (корень) + `AGENTS.md` внутри каждого крейта (scoped).
-- Скиллы: `../.agents/skills/<name>/SKILL.md`.
+- Скиллы: `../.agents/skills/<name>/SKILL.md`. Официальные gpui-kit-скиллы имеют две
+  копии (`.agents/skills` — канон студии; `.claude/skills` — для Claude Code): обновлять
+  `npx skills update` (CLI синхронизирует обе), вручную копии не править (наблюдение
+  ревью 0.15 — риск расхождения).
 - Агенты: `../.claude/agents/<name>.md`.
 - План и факт: `../IMPLEMENTATION_PLAN.md`, `../WORKLOG.md`, `../ralph_history.txt`.

@@ -1,6 +1,6 @@
 ---
 name: parity-map
-description: Как сверять Rust-порт с C# AI Studio: статусы ported/partial/changed, тест на каждый пункт, якорные строки C#. Применять при порте любой функциональности и при ревью паритета.
+description: Как сверять Rust-порт с C# AI Studio: статусы ported/partial/changed, тест на каждый пункт, якорные строки C#. Применяется при порте любой функциональности и при ревью паритета.
 ---
 
 # Parity map — studio-rs

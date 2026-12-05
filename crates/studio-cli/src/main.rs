@@ -32,8 +32,7 @@ fn main() -> ExitCode {
             println!("ВСЁ OK");
             ExitCode::SUCCESS
         }
-        Some("make" | "ps" | "mcp" | "ui") => {
-            let cmd = args.first().map(String::as_str).unwrap_or_default();
+        Some(cmd @ ("make" | "ps" | "mcp" | "ui")) => {
             eprintln!("команда `{cmd}` появится в одной из фаз 2–8 (см. IMPLEMENTATION_PLAN.md)");
             ExitCode::FAILURE
         }

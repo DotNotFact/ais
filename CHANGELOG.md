@@ -39,4 +39,11 @@
 - `IMPLEMENTATION_PLAN.md` / `WORKLOG.md`: исправлена арифметика Σmin фазы 0
   (0.1–0.13 = 36, всего с 0.14–0.15 = 40; в черновике было 38/42).
 - `docs/decisions.md`: + факт ID C++ workload VS 18 (`NativeDesktop`, не устаревший `VCTools`).
+- Правки по независимому ревью фазы 0 (итерация 0, 0.15): `crates/studio-cli/src/main.rs` —
+  привязка `cmd @ ("make" | "ps" | "mcp" | "ui")` вместо избыточного
+  `.map(String::as_str).unwrap_or_default()`; `.gitignore` — `.cargo/*` +
+  `!.cargo/config.toml` (конфиг крейтов отслеживается); description студийных скиллов —
+  третье лицо («Применяется при…», стандарт agentskills.io); RULE синхронизации двух копий
+  gpui-kit-скиллов — `docs/README.md`; долги: гейт cargo-deny (до первой внешней
+  зависимости) и проверка Cargo.lock v4 на старом тулчейне — `TODO.md` + REPORT.md U4.
 - `docs/known-bugs.md` / `docs/parity-map.md`: без изменений итерации 0 (parity — фаза 1).

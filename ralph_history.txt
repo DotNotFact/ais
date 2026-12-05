@@ -16,6 +16,11 @@ scoped-правила по крейтам; доки (decisions/known-bugs/parity
 тулчейн: C++ workload VS 18 NativeDesktop (VCTools устарел — см. decisions.md) →
 link.exe 14.52.37025 + SDK 26100, probe build OK; verify.ps1 GREEN exit 0
 (PASS ×8, SKIP ×2 size-gate; red_streak 0).
-Дальше: 0.15 (независимое ревью — вердикт code-reviewer обязателен для «готово»),
-затем фаза 1 (реверс-инжиниринг: аудит 27 C#-файлов + index.html + recipes →
+0.15 проведено (два независимых ревьюера, read-only, свежий контекст): code-reviewer
+«правки (2)» (протухшая цифра снапшота в REPORT; незакоммиченные журналы) + nit по
+третьему лицу description скиллов — всё исправлено в закрывающем коммите; rust-reviewer
+«ок» (3 nit: стиль main.rs, .cargo/ в .gitignore, cargo-deny на будущее; 1 UNKNOWN:
+Cargo.lock v4 — REPORT U4). Вердикты и решения тимлида — REPORT.md §9. Фаза 0 закрыта:
+машинный гейт GREEN + вердикты ревьюеров.
+Дальше: фаза 1 (реверс-инжиниринг: аудит 27 C#-файлов + index.html + recipes →
 docs/parity-map.md).

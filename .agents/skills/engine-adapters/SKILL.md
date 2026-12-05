@@ -1,6 +1,6 @@
 ---
 name: engine-adapters
-description: Адаптеры движков studio-rs: ComfyUI /prompt, TTS-воркеры, Blender, Ollama, VRAM-мутекс, генерационная матрица. Применять при порте рецептов и интеграции studio-media.
+description: Адаптеры движков studio-rs: ComfyUI /prompt, TTS-воркеры, Blender, Ollama, VRAM-мутекс, генерационная матрица. Применяется при порте рецептов и интеграции studio-media.
 ---
 
 # Engine adapters — studio-rs

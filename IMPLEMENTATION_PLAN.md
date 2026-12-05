@@ -30,7 +30,10 @@
       — выполнено: установлены `gpui-kit` + `gpui-kit-design-guides` в `.agents/skills/` (+ копия в `.claude/skills/`),
       skills-lock.json, скоуп project; бан-паттерны (curl|sh, Invoke-Expression, TLS-bypass, .env) — чисто;
       оба SKILL.md прочитаны целиком; неиспользуемые vendor-каталоги (.kiro/.qoder/.trae) удалены.
-- [ ] 0.15 Независимое ревью фазы 0 (code-reviewer + rust-reviewer, свежий контекст, read-only) — ai_hours_min: 2, ai_hours_max: 4
+- [x] 0.15 Независимое ревью фазы 0 (code-reviewer + rust-reviewer, свежий контекст, read-only)
+      — ai_hours_min: 2, ai_hours_max: 4
+      — проведено 2026-12-05: code-reviewer «правки (2)» → исправлено → «ок»; rust-reviewer «ок»
+      (3 nit исправлены/записаны, 1 UNKNOWN — REPORT U4). Вердикты и решения тимлида — REPORT.md §9.
 
 Примечание: сумма min задач фазы 0 (0.1–0.15) ≈ 40 ИИ-часа — нижняя граница бюджета фазы (40–80);
 разница между фактом этой сессии и min закрывается правилом улучшения и циклами ревью (0.15).

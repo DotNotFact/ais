@@ -10,9 +10,10 @@ logs/
 # отладочные символы
 *.pdb
 
-# кэши инструментов
+# кэши инструментов; но .cargo/config.toml (алиасы/rustflags/linker) отслеживаем
 rls/
-.cargo/
+.cargo/*
+!.cargo/config.toml
 
 # рантайм-состояние демона
 harness/service.pid
