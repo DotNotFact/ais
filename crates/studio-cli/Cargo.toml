@@ -9,5 +9,9 @@ description = "aistudio-rs — CLI AI Studio: make | ps | selftest | mcp | ui (�
 name = "aistudio-rs"
 path = "src/main.rs"
 
+[dependencies]
+# Ошибки бинаря — anyhow (AGENTS.md: thiserror только для либ).
+anyhow = "1"
+
 [lints]
 workspace = true
