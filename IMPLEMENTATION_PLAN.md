@@ -81,9 +81,16 @@ remote нет). Daemon --no-window НЕ реализован (заглушка �
       Listen + HTTP 200 + 0 сирот. Размер 176 КБ (вырос после 2.1 → тема 2.5); зависимость
       VCRUNTIME140.dll (VC++ Redist; UNKNOWN на голой Windows); crt-static отложен (размер).
       Код не менялся; усиление не применимо (верификация независимая и полная).
-- [ ] 2.3 START/STOP по контракту: тест с daemon — START.bat (поднял демон, PID-файл, :8191 Listen) +
+- [x] 2.3 START/STOP по контракту: тест с daemon — START.bat (поднял демон, PID-файл, :8191 Listen) +
       STOP.bat (убил, 0 сирот, порт свободен); E2E через Start-Process -Wait -PassThru; чинить контракт.
       — ai_hours_min: 6, ai_hours_max: 12
+      — выполнено 2026-12-06: START/STOP по контракту; фикс START.bat:15 — Start-Process
+      получил -WindowStyle Hidden (аналог C# WindowStyle=Hidden, Dashboard.cs:624) — окно
+      консоли демона скрыто (IsWindowVisible=False). Независимая проверка тимлида (командой
+      START.bat:15): :8191 Listen + HTTP 200 + STOP.bat → 0 сирот / порт свободен / PID-файл
+      удалён; E2E сабагента 4× + перезапуск при TIME_WAIT — успешен (SO_REUSEADDR не добавлен —
+      решение тимлида). Rust не менялся; усиление не применимо (точечный фикс). Наблюдение:
+      START.bat:18 открывает браузер — решение владельца.
 - [ ] 2.4 CI: verify.ps1 = локальный CI-гейт (Stop-хук) зелёный; создать .github/workflows/ci.yml
       (fmt/clippy/build/test) на будущее (remote); трактовку «CI зелёный» (локальный гейт) — владельцу.
       — ai_hours_min: 8, ai_hours_max: 16

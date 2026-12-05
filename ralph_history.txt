@@ -88,3 +88,16 @@ grep по крейтам — 0 обращений к файлам/путям. Н
 Дальше: задача 2.3 (START/STOP по контракту — фикс START.bat: добавить -WindowStyle Hidden,
 как было в C#; учесть TIME_WAIT flaky в тесте START→STOP→START). Размер 176 КБ + crt-static —
 тема задачи 2.5.
+
+iter 5 | 2026-12-06 | Задача 2.3 (фаза 2 «каркас», DoD C.7 «2 Каркас»): START/STOP по контракту —
+сабагент-автор (646c1137): фикс START.bat:15 — Start-Process получил -WindowStyle Hidden (аналог
+C# WindowStyle=Hidden, Dashboard.cs:624) — консольное окно демона скрыто (IsWindowVisible=False,
+проверено на двух PID; бинарь консольный). Тест контракта: START → PID-файл + :8191 Listen +
+HTTP 200; STOP → 0 сирот (вкл. conhost) + порт свободен + PID-файл удалён. E2E 4× + перезапуск
+при TIME_WAIT-сокетах — успешен (AddrInUse не всплыл; SO_REUSEADDR не добавлен — решение
+тимлида). Независимая проверка тимлида подтвердила (Listen + HTTP 200 + MWH=0 + STOP.bat чистит).
+Rust не менялся; усиление не применимо. Наблюдение: START.bat:18 открывает браузер (заглушка
+HTTP 200); паритет C# браузер не открывает (нативное окно Gui()) — уместность в фазе 2 (UI
+GPUI-нативный, фазы 5–6) — решение владельца. | commit: START.bat (фикс окна) + CHANGELOG +
+журналы (хэш — в git log) |
+Дальше: задача 2.4 (CI: .github/workflows/ci.yml) / 2.5 (размер exe: 176 КБ, crt-static).
