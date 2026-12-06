@@ -166,3 +166,16 @@ size-gate ×2). Отклонения — decisions.md (записи 3.1–3.4); 
 2edbe57 (3.4), доки в тех же коммитах |
 Дальше: 3.5 Проекты (в работе) → 3.6 зелёные тесты + срез чек-листа → owner-loop
 (start/pause/▶/TryClaim/перечитывание при ▶); cargo-deny-гейт отложен (docs/deferred.md).
+
+Обновление 12:45: 3.5 Проекты — закоммичена (ecbcdef): реестр (12 полей дословно
+Projects.cs), seed из Settings («никакого Istok в коде ядра»), resolve SelfTest.cs:438–441,
+PromptPath (связь с 3.1 — резолв вызывающая сторона, паттерн Program.cs:1269–1271),
+0 I/O в src (образец 3.2; диск — вызывающая сторона, RegistryLoad::Seed флаг);
+studio-core 138, workspace 182 (cli 9 + core 138 + queue 35); изолир. ревью 904dc190
+«ГОТОВО» (MINOR-1 доки — в коммите; MINOR-2 тест-ключи ProjectNameMaxLen — добавил
+тимлид; MINOR-3 ASCII-фолдинг find — decisions.md + follow-up TODO). verify.ps1 GREEN
+(exit 0; честно: первый прогон автора RED на fmt — 1 красный из бюджета 2).
+Фаза 3: 5/6 (3.1–3.5 закрыты, деревья чистые). Осталось: 3.6 (зелёные тесты + срез
+чек-листа SelfTest.cs → docs/selftest-checklist.md; полный порт SelfTest — фаза 8) —
+первая задача следующей сессии; затем owner-loop (start/pause/▶/TryClaim/перечитывание
+при ▶); cargo-deny-гейт отложен (docs/deferred.md).
