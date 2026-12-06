@@ -11,18 +11,25 @@
 //!
 //! Зависимости от других задач (НЕ реализовано здесь): резолв промптов `PromptPath`
 //! (Projects.cs:98–104) — 3.5; `Component::full_path`/`size_mb` и пути из настроек — 3.4;
-//! обход папки плагинов + `Plugins.Check` (`object_info`/VRAM) — 3.2.
+//! обход папки плагинов (`Plugins.Append`) — отложен; `Plugins.Check` — чистая часть
+//! (файлы/ноды `object_info`/лицензии) в [`build_job`], VRAM/диск — 3.4.
 
+pub mod build_job;
 pub mod license;
 pub mod load;
 pub mod plugins;
 pub mod recipe;
+pub mod sandbox;
 pub mod workflow_patch;
 
+pub use build_job::{
+    BuildContext, BuildError, BuildRequest, BuiltJob, FileTexts, ProjectEntry, SIZES, build_job,
+};
 pub use license::license_ok;
 pub use load::{BrokenEntry, LoadedRecipes, load_recipes};
 pub use plugins::{PluginRejection, validate_plugin_manifest};
 pub use recipe::{Component, Engine, Kind, MeshLevel, PluginRequires, Recipe, resolve_recipe_path};
+pub use sandbox::{FsFacts, Project, Sandbox, current_dir, full_path, under};
 pub use workflow_patch::{
     PatchError, Workflow, class_types, coerce, parse_workflow, set_by_title, set_everywhere,
     set_image, set_prompt, try_set_by_title,

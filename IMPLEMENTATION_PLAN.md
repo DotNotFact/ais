@@ -146,7 +146,7 @@ DoD C.7 «3 Ядро» (мастер-промт:608): unit-тесты recipes/н
 Зависимости: 3.2/3.3 используют модели 3.1; 3.6 — после всех; фасад фазы 7 (7.1) требует фазу 3
 (песочница/BuildJob, studio-core). Порядок: 3.1 → 3.2 → 3.3 → (3.4 ∥ 3.5) → 3.6.
 
-- [ ] 3.1 Доменные модели и рецепты (studio-core)
+- [x] 3.1 Доменные модели и рецепты (studio-core)
       Recipe: Kind=Images|Videos|Audio|3d|Text; Engine=comfy|tts|film|mesh|none (parity-map:63).
       LicenseOk — 7 условий дословно C# (Recipes.cs:254–261; при порте НЕ сужать — parity-map:55);
       Commercial — производное (Recipes.cs:300; флага commercial в recipes.json нет — решение 05.12 C7).
@@ -156,7 +156,7 @@ DoD C.7 «3 Ядро» (мастер-промт:608): unit-тесты recipes/н
       Разбивка: анализ 3–5, навигация 2–3, подход 2–3, код 6–10, самопроверка 2–3, ревью ×5–8 = 8–12,
       скрытые баги 2–4, доки 1 → точная сумма частей (правило 4) — ai_hours_min: 26, ai_hours_max: 41
 
-- [ ] 3.2 Песочница + BuildJob (studio-core)
+- [x] 3.2 Песочница + BuildJob (studio-core)
       promptFile/textFile/extraFile вне песочницы ({AiRoot}=D:\AI и папки проектов) → отказ
       (Program.cs:244/252/268 — дословные сообщения parity-map:30–32). BuildJob — единая точка входа
       (Program.cs:204–332; вызывается из Enqueue:188, JobQueue.Load:56, QueueOps.SetVoice:66,

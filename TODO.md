@@ -11,6 +11,8 @@
       (link.exe) + Win11 SDK 26100; probe build cargo exit 0; детали — REPORT.md §2.
 - [ ] Фаза 1: аудит 27 C#-файлов + index.html + recipes/workflows → parity-map (скелет готов).
 
+- [x] 3.2 Песочница + BuildJob (studio-core) — выполнено 2026-12-06: sandbox.rs (InProject, Program.cs:216–225; три дословных сообщения parity-map:30–32) + build_job.rs (единая точка входа Program.cs:204–315; гейты песочницы/лицензий не дублируются); DoD-тест «отказ ДО JobQueue.Add» с двойником sink'а; 91 тестов studio-core, мутационная проверка ×3; verify GREEN. Отмечено в IMPLEMENTATION_PLAN (чекбокс 3.2 — тимлид при приёмке).
+
 ## Известные долги (не забыть)
 - [ ] Полный selftest: порт SelfTest.cs 55 КБ (parity 8) — сейчас заглушка фазы 0.
 - [x] START.bat: демон `--no-window` (фаза 2) — выполнено 2026-12-06 (задачи 2.1+2.3): демон слушает :8191; START/STOP проверены end-to-end (:8191 Listen + HTTP 200 + 0 сирот).
@@ -33,3 +35,4 @@
 - [ ] START.bat:18 (браузер на :8191) — убрать/заменить при появлении нативного GPUI-окна (фазы 5–6); решение владельца 2026-12-06 (docs/decisions.md).
 - [x] verify.ps1: ветка SKIP size-gate не инкрементировала счётчик пропусков (находка задачи 2.4) — закрыто 2026-12-06: фикс `$skip++` в ветке SKIP, коммит 66fff0d (указание владельца 06.12); итог больше не занижает SKIP.
 - [ ] Числовой бюджет размера exe: в RUST-STUDIO-ПРОМПТ.md числового порога нет (UNKNOWN U5, REPORT.md §10.3); зафиксировать порог числом (perf-auditor) до фазы 4+ — с GPUI размер exe резко вырастет.
+- [ ] 3.2 deferred scope (studio-core): (a) mesh - detail/sizeCm/refine/idea-from-filename чистые (портируемы сейчас), только rawMesh требует фактов диска; (b) FsFacts/FileTexts -> подключение к реальному диску (план 3.4 = только settings, добавить BuildJob I/O); (c) заглушка ApplyVoice (отказы голосов Program.cs:283-284 не портированы - план «Расширение фазы 3»); (d) Plugins.Append (обход папки плагинов Recipes.cs:127-149) + ClassTypes ноды графа + вариант object_info-битый - 3.4.
