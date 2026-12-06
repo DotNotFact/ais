@@ -157,3 +157,5 @@
 **Telemetry.** Kind (порядок проверок = семантика): oom | disconnected | reject | node | disk | llm | ffmpeg | blender | timeout | other. «нет места на диске» → disk даже с «модель» в тексте; голая CUDA/HIP-ошибка → node не oom. Retryable: oom/disconnected/timeout. catch {} — история не роняет генерацию. Refine.cs зависит от тех же runs-файлов.
 
 **Data-файлы сейчас.** recipes.json — 11 рецептов, начинается с // комментариев (нужен json_comments/json5). workflows\ — ComfyUI API-формат (не UI), кастомные ноды (DecimateMesh/BakeNormalMapFromMesh/ResolutionSelector/Duration). prompts\ — 10 файлов, {{BRAND}} в 7. voices\ — 21 txt-скрипт, json-профилей <id>.json сейчас 0 (схема в Voices.cs:5–13). queue\ — 0 задач (json+.bak идентичны). reviews\ — 7 карточек (пары/наборы).
+
+**Команда `acp` — Rust-расширение (паритет «changed»).** `aistudio-rs acp` (ACP-адаптер, studio-api) — НОВАЯ относительно C#: команды `acp` в C# нет (CLI C#: make/ps/selftest/mcp/ui — п.9 таблицы). Решение 2026-12-06 — docs/decisions.md (запись «ACP-адаптер»); контракт ACP v1 stable — agentclientprotocol.com (`session/cancel` — из спецификации; мастер-промт:158 перечисляет 5 методов без него).
