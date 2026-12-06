@@ -141,3 +141,28 @@ SKIP ≠ PASS: пропуски size-gate ×2 + ui-headless 0 тестов за�
 Живое железо (GPUI-окно) — фазы 4–6. Фаза 2 «Каркас» закрыта. Запись — REPORT.md §11.
 Усиление не применимо (гейт-задача, кода нет). | commit: REPORT + журналы (хэш — в git log) |
 Дальше: фаза 2 «Каркас» закрыта; далее по плану — фаза 3 (studio-core domain); на подтверждение владельцу — трактовка «CI зелёный» + skip-count дефект.
+
+Фаза 3 (studio-core domain + studio-queue): задачи 3.1–3.4 — зелёные, закоммичены.
+3.1 Доменные модели и рецепты (d42d4c5): Recipe/Kind/Engine, LicenseOk 7 условий дословно
+Recipes.cs:254-261, Commercial производное, WorkflowPatch, recipes.json через json5;
+54 теста; ревью 4da768ec «готово». 3.2 Песочница + BuildJob (cb5237f): InProject, три
+дословных сообщения (Program.cs:244/252/268), BuildJob единая точка входа, гейты ДО очереди;
+91 тест; ревью 5c3e75b3 «готово» (M1/M2 устранены до коммита). 3.3 Очередь (3376f77):
+атомарный queue.json + .bak (foreach [path, .bak]), error-card только при Load, id 8-hex
+(splitmix64, 0 дублей в 50K), Auto не сериализуется, QueueOps bulk причины дословно,
+next_runnable = Auto-first + Runnable (Queue.cs:157/162); 35 тестов; ревью a19aff13 в 2
+раунда: раунд 1 «НЕ ГОТОВО» (B1 — .bak не поднимался при отсутствии основного; M1 —
+next_runnable инвертирован; M2 — доки; 13 MINOR) → все исправлены; раунд 2 «ГОТОВО»
+(7 из 8 NIT; NIT-5 → decisions). 3.4 Настройки (2edbe57): дефолты 21 поля дословно
+Settings.cs:9-42, 10 производных путей, load без падений (карантин .corrupt, BUSY, BOM,
+stale-rewrite), атомарный save, Component::full_path (Recipes.cs:303-304); +22 теста
+(studio-core 113); ревью 0c434c14 «ГОТОВО». Workspace: 157 тестов (9 bin + 104 core +
+4 public_api + 5 sandbox + 35 queue). Финальный verify GREEN (exit 0; SKIP ≠ PASS:
+size-gate ×2). Отклонения — decisions.md (записи 3.1–3.4); parity-map п.2 → partial
+(owner-loop — TODO). Честность: время авторов сверял тимлид (3.2 «09:40» — backfill в
+будущее; 3.3 «~3 часа» — факт ~8 мин за раунд; NIT-1 Cargo.toml newline заявлен
+исправленным фактически без него — исправлен в финальном раунде); CJK-артефакты в
+сообщениях агентов — файлы чистые (посимвольный скан). | commit: 3376f77 (3.3) +
+2edbe57 (3.4), доки в тех же коммитах |
+Дальше: 3.5 Проекты (в работе) → 3.6 зелёные тесты + срез чек-листа → owner-loop
+(start/pause/▶/TryClaim/перечитывание при ▶); cargo-deny-гейт отложен (docs/deferred.md).
