@@ -12,6 +12,13 @@ path = "src/main.rs"
 [dependencies]
 # Ошибки бинаря — anyhow (AGENTS.md: thiserror только для либ).
 anyhow = "1"
+# Задача 3.7 (`make`): BuildJob — единая точка входа (studio-core, parity-map:62);
+# очередь — studio-queue (JobQueue.Add; путь queue.json из Settings — 3.4).
+studio-core = { path = "../studio-core" }
+studio-queue = { path = "../studio-queue" }
+# queue.json — тот же serde_json, что у studio-queue; preserve_order — порядок ключей
+# payload как у C# JsonObject (System.Text.Json.Nodes хранит порядок вставки).
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [lints]
 workspace = true

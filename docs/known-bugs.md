@@ -22,3 +22,9 @@
   краевой случай: пути app-управляемые (D:\AI), не пользовательский ввод | ревью a19aff13 раунд 1 MINOR-13
 - [Open] projects delete (studio-core): `retain` удаляет ВСЕ записи с данным id; C# Projects.cs:190 `arr.Remove(p)` — первую | `crates/studio-core/src/projects.rs` delete() |
   достижимо только руками при дублях id (add их не допускает) — патология; направление fail-safe | ревью 904dc190 NIT
+- [Open] CLI make пишет queue.json напрямую до фазы 7: Load+Add перезаписывает файл
+  владельца без мьютекса (гонка с окном-владельцем, класс Р23) + degraded-восстановление
+  (projects=[]/object_info=None → plugin-элементы могут стать error-карточками) +
+  сосуществование с C#-окном до cutover | `crates/studio-cli/src/make.rs` (BuildJob+
+  JobQueue::add; обход C# POST api/run невозможен до studio-api) | interim до фазы 7
+  (make → 127.0.0.1:8191 api/run); решение — decisions.md 06.12 | ревью 98abe27c MAJOR-1

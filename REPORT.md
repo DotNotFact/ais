@@ -419,3 +419,35 @@ ASSUMPTIONS: чек-лист расширен на месте (не новый �
 #8 → deferred со сноской (Remotion optional, SelfTest.cs:46–48 «нет файла → SKIP,
 не сбой»); Расширение фазы 3 (план:205–216) — после панели владельца (7 вопросов,
 RESEARCH-MEDIA §7) или вливание в фазы 6/7/8.
+
+## 17. Фаза 3 — studio-cli: задача 3.7 (2026-12-06)
+
+Вертикальный срез order_of_work п.3 (core+queue+CLI make dry-run) — закрыт хвост «CLI make».
+`aistudio-rs make …`: parse аргументов → payload (24 ключа, порядок C# JsonObject) →
+BuildJob → JobQueue::add — тот же путь, что Enqueue окна (parity-map:62). Коды возврата
+0/1/2 паритет (parity-map:59); справка дословно Program.cs:1325–1327; «QUEUED {id}» :1422;
+тест песочницы --prompt-file отказывает в BuildJob ДО JobQueue.Add (DoD C.7 — очередь
+владельца не засоряется реальными задачами).
+
+Отклонение (interim до фазы 7): `make` пишет queue.json напрямую (BuildJob+Add), НЕ через
+HTTP api/run живого окна — демон фазы 2 без API очереди, путь C# (POST api/run,
+Program.cs:1414) невозможен до studio-api. Триггер возврата — фаза 7 (make →
+127.0.0.1:8191 api/run); scoped-правило studio-cli/AGENTS.md «make/ps ходят в daemon через
+127.0.0.1» — целевая архитектура, не переписана, восстановится в фазе 7. Полная запись —
+decisions.md 06.12; гонка Load+Add + degraded-восстановление (projects=[]/object_info=None)
++ сосуществование с C#-окном — known-bugs [Open] (ревью 98abe27c MAJOR-1).
+
+Тесты: 18 studio-cli (real temp AiRoot, реальный queue.json, моков нет — banned), мутации
+×3 краснели и откатаны. Изолированное ревью 98abe27c: «ГОТОВО» — свой E2E бинарника
+(QUEUED/usage/sandbox дословно против C#). MINOR-1 (flake: PID-temp каталог переиспользовался
+между прогонами → nanos-суффикс для cross-run уникальности) + MINOR-3 (BOM-strip
+recipes.json, parity Recipes.cs:82 / File.ReadAllText) исправлены тимлидом; cargo test
+-p studio-cli 18/18, clippy -D warnings 0, fmt 0. Полный verify.ps1 — батчем с theme/media
+перед коммитом (media WIP был красен).
+
+UNKNOWN: посимвольный паритет всех 24 payload-ключей сверх сверки с C# JsonObject по
+parity-map (полный независимый diff полей не гонялся); follow-loop (--wait
+STAGE/PROGRESS/FILE) не портирован — отложен до фазы 7 (TODO 3.7 deferred).
+ASSUMPTIONS: прямая запись queue.json безопасна при dry-run (владелец не запускает ▶ до
+фазы 7, очередь локальна/пуста); degraded-состояние (projects=[]) приемлемо interim —
+known-bugs, фикс в фазе 7.

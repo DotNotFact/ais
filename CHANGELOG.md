@@ -237,6 +237,17 @@
   неверное имя теста pause_unstarted_only → pause_unpause_only_unstarted, ops.rs:139)
   исправлен тимлидом; README.md дополнен строкой индекса чек-листа. Закоммичено.
 
+- Фаза 3 (задача 3.7, studio-cli): `make` — вертикальный срез order_of_work п.3 (CLI make
+  dry-run). Parse аргументов → payload (24 ключа, порядок C# JsonObject) → BuildJob →
+  JobQueue::add (путь Enqueue окна, parity-map:62); коды возврата 0/1/2 паритет
+  (parity-map:59); справка дословно Program.cs:1325–1327, «QUEUED {id}» :1422, sandbox-
+  отказ в BuildJob до Add (DoD). Interim до фазы 7: прямая запись queue.json (не HTTP
+  api/run — daemon фазы 2 без API очереди), триггер возврата — фаза 7 (decisions.md);
+  гонка Load+Add + degraded — known-bugs [Open]. 18 тестов studio-cli (real temp AiRoot,
+  реальный queue.json, моков нет), мутации ×3; изолир. ревью 98abe27c «ГОТОВО» (свой E2E
+  бинарника: QUEUED/usage/sandbox дословно); MINOR-1 (flake PID-temp → nanos-суффикс) +
+  MINOR-3 (BOM recipes.json) исправлены тимлидом. Закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

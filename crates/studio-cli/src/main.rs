@@ -4,13 +4,22 @@
 //! `127.0.0.1:8191` (один инстанс: занятый порт = демон уже работает),
 //! персистентный (живёт, пока его не остановят; самозакрытие C# через 120/150 с
 //! простоя — осознанное расхождение, `docs/parity-map.md`, «Расхождения»),
-//! минимальный HTTP-200, чтобы браузер из `START.bat` не висел. Полный
-//! API/очередь/MCP — фазы 3/7; команды `make|ps|mcp|ui` — фазы 3–8.
+//! минимальный HTTP-200, чтобы браузер из `START.bat` не висел.
+//!
+//! Фаза 3, задача 3.7: команда `make` — постановка задачи в очередь (вертикальный
+//! срез, `order_of_work` п.3): разбор аргументов → `BuildJob` (studio-core) →
+//! `JobQueue.Add` (studio-queue) → «QUEUED {id}» (модуль [`make`]). HTTP-путь к
+//! окну/демону и ход-вывод (STAGE/PROGRESS/FILE) — отложены до фазы 7 (studio-api);
+//! `ps` (`ShowProcs`) — отдельная задача (studio-proc, parity-map:115); полные
+//! `mcp|ui` — фазы 6–8.
 //!
 //! Правила крейта — `AGENTS.md` рядом.
 
+mod make;
+
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -19,8 +28,8 @@ aistudio-rs <команда>
 
 Команды:
   selftest    проверки приложения (скелет фазы 0; полный порт — фаза 8)
-  make        постановка задачи в очередь (фаза 3)
-  ps          состояние очереди (фаза 3)
+  make        постановка задачи в очередь (фаза 3, задача 3.7)
+  ps          список процессов (C# ShowProcs; studio-proc — отдельная задача)
   mcp         MCP-мост через stdio (фаза 7)
   ui          запуск окна интерфейса (фаза 6)
 
@@ -52,6 +61,8 @@ enum Invocation {
     /// `--no-window`: персистентный демон (задача 2.1).
     Daemon,
     Selftest,
+    /// `make <рецепт> …`: постановка задачи в очередь (задача 3.7); аргументы после `make`.
+    Make(Vec<String>),
     /// Команда известна, но появится в одной из фаз 2–8.
     NotImplemented(String),
     Unknown(String),
@@ -67,8 +78,23 @@ fn parse_invocation(args: &[String]) -> Invocation {
     match args.first().map(String::as_str) {
         None => Invocation::Usage,
         Some("selftest") => Invocation::Selftest,
-        Some(cmd @ ("make" | "ps" | "mcp" | "ui")) => Invocation::NotImplemented(cmd.to_owned()),
+        // C# Program.cs:60: `make` → `Cli(args[1..])` — аргументы рецепта после слова `make`.
+        Some("make") => Invocation::Make(args.iter().skip(1).cloned().collect()),
+        Some(cmd @ ("ps" | "mcp" | "ui")) => Invocation::NotImplemented(cmd.to_owned()),
         Some(other) => Invocation::Unknown(other.to_owned()),
+    }
+}
+
+/// Путь settings.json (C# Settings.cs:89–91: `AppContext.BaseDirectory\..\settings.json` —
+/// `bin\aistudio.exe` → `app\settings.json`). Портативный exe: каталог exe → родитель.
+/// `current_exe` не удался (практически невозможно) — `settings.json` от текущего каталога.
+fn default_settings_path() -> PathBuf {
+    match std::env::current_exe() {
+        Ok(exe) => exe.parent().and_then(std::path::Path::parent).map_or_else(
+            || PathBuf::from("settings.json"),
+            |dir| dir.join("settings.json"),
+        ),
+        Err(_) => PathBuf::from("settings.json"),
     }
 }
 
@@ -169,6 +195,17 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Invocation::Make(args) => {
+            // Задача 3.7: `make` → BuildJob + JobQueue.Add → «QUEUED {id}» (parity-map:59–63).
+            let out = make::run(&args, &default_settings_path());
+            for line in &out.stdout {
+                println!("{line}");
+            }
+            for line in &out.stderr {
+                eprintln!("{line}");
+            }
+            ExitCode::from(u8::try_from(out.exit).unwrap_or(1))
+        }
         Invocation::NotImplemented(cmd) => {
             eprintln!("команда `{cmd}` появится в одной из фаз 2–8 (см. IMPLEMENTATION_PLAN.md)");
             ExitCode::FAILURE
@@ -217,7 +254,17 @@ mod tests {
     fn existing_commands_dispatch_unchanged() {
         assert_eq!(parse_invocation(&argv(&[])), Invocation::Usage);
         assert_eq!(parse_invocation(&argv(&["selftest"])), Invocation::Selftest);
-        for cmd in ["make", "ps", "mcp", "ui"] {
+        // Задача 3.7: `make` — своя ветка с аргументами после слова `make` (C# Cli(args[1..])).
+        assert_eq!(
+            parse_invocation(&argv(&["make"])),
+            Invocation::Make(Vec::new())
+        );
+        assert_eq!(
+            parse_invocation(&argv(&["make", "photo", "--topic", "Коты"])),
+            Invocation::Make(argv(&["photo", "--topic", "Коты"]))
+        );
+        // `ps` (ShowProcs — studio-proc, parity-map:115) и mcp/ui остаются за фаз 2–8.
+        for cmd in ["ps", "mcp", "ui"] {
             assert_eq!(
                 parse_invocation(&argv(&[cmd])),
                 Invocation::NotImplemented(cmd.to_owned())

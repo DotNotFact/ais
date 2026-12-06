@@ -192,3 +192,14 @@ d30996e8 «ГОТОВО» (независимый пересчёт 20/100/5=125,
 Дальше: Расширение фазы 3 ждёт панели владельца (7 вопросов, RESEARCH-MEDIA §7);
 по плану — фасад 7.1 (требует фазу 3 — закрыта) или owner-loop (TODO «3.3
 deferred»: Start/Pause/Move/TryClaim/▶); cargo-deny — отложен (docs/deferred.md).
+
+Обновление 17:56: 3.7 завершена — CLI make dry-run (studio-cli), хвост order п.3.
+`make`: parse → payload (24 ключа, порядок C#) → BuildJob → JobQueue::add (путь Enqueue
+окна, parity-map:62); коды 0/1/2 паритет; справка/«QUEUED id»/sandbox-отказ дословно
+(Program.cs:1325/1422/244). Interim до фазы 7: прямая запись queue.json (не HTTP api/run —
+daemon фазы 2 без API очереди), триггер возврата — фаза 7; гонка Load+Add + degraded —
+known-bugs [Open], решение — decisions.md. 18 тестов studio-cli (real temp AiRoot, моков
+нет), мутации ×3 краснели и откатаны; изолир. ревью 98abe27c «ГОТОВО» (свой E2E бинарника);
+MINOR-1 (flake PID-temp → nanos-суффикс) + MINOR-3 (BOM recipes.json) — тимлид;
+test/clippy/fmt studio-cli 0. Дальше: theme + media (автор 2e1f5747) → verify → коммиты
+3.7→theme→media; затем studio-proc (процессы+watchdog+сироты, parity-map:115/:143).
