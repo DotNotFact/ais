@@ -5,5 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Очередь studio-rs: queue.json-совместимый формат, группы, атомарная запись, error-карточки"
 
+[dependencies]
+# Очередь принимает результат BuildJob (studio-core) и восстанавливает Job из payload при Load.
+studio-core = { path = "../studio-core" }
+# queue.json — формат C# System.Text.Json (camelCase, WriteIndented); serde_json — тот же JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+
 [lints]
 workspace = true

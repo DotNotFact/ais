@@ -311,3 +311,27 @@ UNKNOWN: UNC-корень песочницы (`\\server\share`): .NET норма
 песочнице студии не встречается, расхождение строгее (fail-closed).
 ASSUMPTIONS: `FsFacts`/`FileTexts` — факты диска и чтение входных файлов приходят параметрами
 (0 I/O в src studio-core); подключение к реальному диску — задача 3.4.
+
+## 13. Фаза 3 — studio-queue: задача 3.3 (2026-12-06)
+
+Очередь (studio-queue): атомарный queue.json + восстановление из .bak, error-card, id 8-hex,
+Auto не сериализуется, QueueOps bulk (лимит 500 — параметр), next_runnable дословно
+(Queue.cs:157/162), restore-колбэк с каналом ошибки. 35 тестов (workspace 157); мутации —
+все новые тесты краснели на сломанном коде. Изолированное ревью a19aff13 (2 раунда):
+раунд 1 «НЕ ГОТОВО» (B1 — .bak не поднимался при отсутствии основного файла; M1 —
+next_runnable инвертирован; M2 — доки; 13 MINOR) → все исправлены; раунд 2 «ГОТОВО»
+(7 из 8 NIT исправлены; NIT-5 → decisions.md). verify.ps1 GREEN (exit 0; SKIP ×2 size-gate —
+SKIP ≠ PASS). Закоммичено.
+
+UNKNOWN: cross-restart коллизии id (32-битное пространство, персистентного счётчика между
+перезапусками нет — не протестировано и не гарантировано; known-bugs); owner-loop не портирован
+(start/pause(group)/Move/Remove/ClearFinished/TryClaim, ▶, перечитывание входных файлов при ▶
+Program.cs:378, закрепление projectId Queue.cs:90); bulk voice для film (QueueOps.cs:59–62 —
+пересборка Job на вызывающей стороне); поведение File.Replace на уровне ОС не эмулировалось
+(принято по документации); реальный обрыв процесса между rename'ами не эмулировался kill-ом
+(состояние «основной отсутствует, .bak есть» смоделировано удалением файла — эквивалентно
+для Load).
+ASSUMPTIONS: атомарная запись — два rename вместо File.Replace (в std аналога нет; худший
+случай — потеря одного поколения состояния, .bak поднимается при Load); save()/add() → Result
+fail-loud (C# проглатывает IOException — Queue.cs:140–142); лимит bulk — параметр вызывающему
+(500 — QueueOps.cs:19; источник settings.queue_bulk_limit — 3.4).

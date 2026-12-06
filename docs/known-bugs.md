@@ -16,3 +16,7 @@
   использовать полный путь к python | skills/rust-testing
 - [Open] pipe в sandbox-окружении может давать EPERM (не баг приложения) | MCP e2e |
   файловый редирект `cmd /c "exe < in.json > out.txt"` | skills/rust-testing
+- [Open] queue id (studio-queue): cross-restart коллизия не гарантирована — 32-битное пространство (8 hex), персистентного счётчика между перезапусками нет; первый id каждого запуска детерминированно выводится из nanos | `crates/studio-queue/src/queue.rs` new_id() |
+  вероятность мала (очередь локальная, владелец один); intra-process — atomic-счётчик, 0 дублей до 65K; C# Guid[..8] — то же 32-битное пространство (паритет) | ревью a19aff13 раунд 2 NIT-6; decisions.md 06.12
+- [Open] queue пути: `to_string_lossy` для .bak/.tmp — не-UTF8 пути портятся | `crates/studio-queue/src/queue.rs` |
+  краевой случай: пути app-управляемые (D:\AI), не пользовательский ввод | ревью a19aff13 раунд 1 MINOR-13

@@ -165,7 +165,7 @@ DoD C.7 «3 Ядро» (мастер-промт:608): unit-тесты recipes/н
       Разбивка: анализ 3–4, навигация 2–3, подход 2–3, код 5–8, самопроверка 2–3, ревью ×5–8 = 8–12,
       скрытые баги 2–3, доки 1 → точная сумма частей (правило 4) — ai_hours_min: 25, ai_hours_max: 37
 
-- [ ] 3.3 Очередь (studio-queue)
+- [x] 3.3 Очередь (studio-queue)
       Атомарный queue.json: tmp=file+".tmp" → WriteAllText(tmp) → File.Replace(tmp,file,file+".bak",
       ignoreMetadataErrors:true) (Queue.cs:115–138). Восстановление из .bak (Queue.cs:80–84;
       SelfTest.cs:497 «битый queue.json не поднялся из .bak»). Error-карточка: job null + waiting/paused

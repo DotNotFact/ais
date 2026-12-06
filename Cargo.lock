@@ -195,6 +195,12 @@ version = "0.0.1"
 [[package]]
 name = "studio-queue"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "studio-core",
+ "thiserror",
+]
 
 [[package]]
 name = "studio-theme"

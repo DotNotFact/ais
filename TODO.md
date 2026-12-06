@@ -12,6 +12,7 @@
 - [ ] Фаза 1: аудит 27 C#-файлов + index.html + recipes/workflows → parity-map (скелет готов).
 
 - [x] 3.2 Песочница + BuildJob (studio-core) — выполнено 2026-12-06: sandbox.rs (InProject, Program.cs:216–225; три дословных сообщения parity-map:30–32) + build_job.rs (единая точка входа Program.cs:204–315; гейты песочницы/лицензий не дублируются); DoD-тест «отказ ДО JobQueue.Add» с двойником sink'а; 91 тестов studio-core, мутационная проверка ×3; verify GREEN. Отмечено в IMPLEMENTATION_PLAN (чекбокс 3.2 — тимлид при приёмке).
+- [x] 3.3 Очередь (studio-queue) — выполнено 2026-12-06: атомарный queue.json + .bak (Queue.cs:80–84/115–138), error-card (106), id 8-hex (30), Auto не сериализуется, QueueOps bulk (лимит 500 — параметр, причины дословно), next_runnable дословно (157/162); 35 тестов, мутационные проверки; изолир. ревью a19aff13 (2 раунда) «готово». Детали — CHANGELOG/decisions.md.
 
 ## Известные долги (не забыть)
 - [ ] Полный selftest: порт SelfTest.cs 55 КБ (parity 8) — сейчас заглушка фазы 0.
@@ -36,3 +37,4 @@
 - [x] verify.ps1: ветка SKIP size-gate не инкрементировала счётчик пропусков (находка задачи 2.4) — закрыто 2026-12-06: фикс `$skip++` в ветке SKIP, коммит 66fff0d (указание владельца 06.12); итог больше не занижает SKIP.
 - [ ] Числовой бюджет размера exe: в RUST-STUDIO-ПРОМПТ.md числового порога нет (UNKNOWN U5, REPORT.md §10.3); зафиксировать порог числом (perf-auditor) до фазы 4+ — с GPUI размер exe резко вырастет.
 - [ ] 3.2 deferred scope (studio-core): (a) mesh - detail/sizeCm/refine/idea-from-filename чистые (портируемы сейчас), только rawMesh требует фактов диска; (b) FsFacts/FileTexts -> подключение к реальному диску (план 3.4 = только settings, добавить BuildJob I/O); (c) заглушка ApplyVoice (отказы голосов Program.cs:283-284 не портированы - план «Расширение фазы 3»); (d) Plugins.Append (обход папки плагинов Recipes.cs:127-149) + ClassTypes ноды графа + вариант object_info-битый - 3.4.
+- [ ] 3.3 deferred (studio-queue): owner-loop — start/pause(group)/Move/Remove/ClearFinished/TryClaim, ▶ (только владелец), перечитывание входных файлов при ▶ (Program.cs:378), закрепление projectId (Queue.cs:90); bulk voice для film (QueueOps.cs:59–62 — пересборка Job на вызывающей стороне); обработка Err(add) после push в память (нет API отката; C# проглатывает save-ошибки — decisions.md); подключение queue_bulk_limit из settings (3.4 готов, вызывающая сторона — owner-loop).

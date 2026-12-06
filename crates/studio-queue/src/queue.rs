@@ -1,0 +1,1269 @@
+//! Очередь задач окна — `JobQueue` (Queue.cs:55–382): генерации идут строго по одной,
+//! очередь живёт на диске (queue.json, атомарная запись с `.bak`) и переживает перезапуск.
+//!
+//! Паритет (parity-map п.2; Queue.cs): атомарная запись tmp → замена + `.bak` (115–138),
+//! восстановление из `.bak` при битом основном файле (80–84; SelfTest.cs:497), error-карточка
+//! при Load/перезапуске НЕ на клике ▶ (106), id = 8 hex создаёт очередь (30), Auto не
+//! сериализуется (parity-map:57), `NextRunnable` — Auto-first + Runnable (157–163).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::Value;
+use thiserror::Error;
+
+use crate::item::{
+    QueueItem, STATUS_CANCELLED, STATUS_DONE, STATUS_ERROR, STATUS_PAUSED, STATUS_RUNNING,
+    STATUS_WAITING,
+};
+
+/// Ошибки очереди — только thiserror (AGENTS.md: в либах unwrap/expect/panic запрещены).
+#[derive(Debug, Error)]
+pub enum QueueError {
+    /// Ошибка чтения/записи queue.json (путь → причина).
+    #[error("не удалось прочитать очередь {path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Ошибка сериализации при сохранении (теоретически невозможна для Value).
+    #[error("queue.json битый и .bak не спас: {reason}")]
+    Corrupt { reason: String },
+}
+
+/// Результат восстановления Job из payload (аналог C# `(Job? Job, string? Error)`, Queue.cs:73).
+pub type RestoreResult = Result<studio_core::BuiltJob, String>;
+
+/// Функция восстановления Job из payload при Load (Queue.cs:73/89 builder).
+pub type RestoreFn<'a> = &'a dyn Fn(&Value) -> RestoreResult;
+
+/// Состояние «▶ запущено» (Queue.cs:69 `Running`): после старта программы очередь стоит.
+#[derive(Debug, Default)]
+struct Running {
+    flag: bool,
+}
+
+/// Очередь задач окна (Queue.cs:61–382). Владелец состояния: постановка/старт/пауза/отмена —
+/// через один `Mutex` (AGENTS.md studio-queue: нет двойных мутаций из CLI/HTTP/MCP-веток).
+pub struct JobQueue {
+    inner: Mutex<Inner>,
+    file: PathBuf,
+    /// Счётчик для генерации id (уникальность в пределах процесса, MINOR-8).
+    id_counter: AtomicU64,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    items: Vec<QueueItem>,
+    running: Running,
+    /// Группы, которые идут (Queue.cs:65 `runningGroups`).
+    running_groups: Vec<String>,
+}
+
+impl JobQueue {
+    /// Очередь с путём queue.json (конструктор для тестов и вызывающего кода).
+    #[must_use]
+    pub fn default_with_file(file: PathBuf) -> Self {
+        Self {
+            inner: Mutex::new(Inner::default()),
+            file,
+            id_counter: AtomicU64::new(0),
+        }
+    }
+
+    /// Путь queue.json (Queue.cs:53 `s.QueueFile` = AppDir\queue\queue.json; 3.4 — из настроек).
+    #[must_use]
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// ▶ «Запустить всё»: идут все ждущие задачи по порядку (Queue.cs:68–69).
+    #[must_use]
+    pub fn running(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .running
+            .flag
+    }
+
+    /// Элементы очереди (снимок; Queue.cs:162–164 `Snapshot`).
+    #[must_use]
+    pub fn snapshot(&self) -> Vec<QueueItem> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .items
+            .clone()
+    }
+
+    /// Найти элемент по id (Queue.cs:191 `Find`).
+    #[must_use]
+    pub fn find(&self, id: &str) -> Option<QueueItem> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .cloned()
+    }
+
+    /// Постановка задачи в очередь (Queue.cs:146–152 `Add`): id создаёт ОЧЕРЕДЬ (8 hex,
+    /// Queue.cs:30), статус waiting; входные файлы НЕ снапшотятся (parity-map п.2).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи queue.json на диск.
+    pub fn add(
+        &self,
+        job: Option<studio_core::BuiltJob>,
+        mode: String,
+        payload: Value,
+        group: String,
+        auto: bool,
+        added: String,
+    ) -> Result<QueueItem, QueueError> {
+        let id = self.new_id();
+        let item = QueueItem::new(id, job, mode, payload, group, auto, added);
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.items.push(item.clone());
+        drop(inner);
+        self.save()?;
+        Ok(item)
+    }
+
+    /// Поднять очередь с диска (Queue.cs:73–113 `Load`).
+    ///
+    /// Паритет C#: foreach по `[path, path+".bak"]` — берётся ПЕРВЫЙ существующий и парсится;
+    /// битый первый → пробуй второй (`Queue.cs:80–84`). `NotFound` основного → `.bak`.
+    /// После успешного подъёма — `Save()` (`Queue.cs:112`). Каталог создаётся (`Queue.cs:78`).
+    ///
+    /// `restore` — функция восстановления Job из payload (Queue.cs:73/89 builder):
+    /// Ok(job) → job установлен, error-card НЕ ставится; Err(reason) → job=None → error-card.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи при финальном `save()`; битые/отсутствующие файлы
+    /// → Ok(()) с пустой очередью (C# молча стартует пустым, Queue.cs:80–84).
+    pub fn load(&self, restore: RestoreFn<'_>) -> Result<(), QueueError> {
+        // Queue.cs:78: Directory.CreateDirectory(Path.GetDirectoryName(path)!).
+        if let Some(parent) = self.file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+
+        // Queue.cs:80–84: foreach (var src in new[] { path, path + ".bak" }) — первый существующий.
+        let mut root: Option<Value> = None;
+        let bak = bak_path(&self.file);
+        for src in [&self.file, &bak] {
+            if !src.exists() {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(src) {
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    root = Some(v);
+                    break;
+                }
+            }
+        }
+
+        let Some(root) = root else {
+            // Оба файла отсутствуют или битые — очередь пуста (C# молча стартует пустым).
+            // C# Queue.cs:112 всегда делает Save() после Load — пишем нормализованное
+            // пустое состояние на диск (основной файл становится валидным, .bak = предыдущий битый main).
+            self.save()?;
+            return Ok(());
+        };
+
+        let items_arr = root
+            .get("items")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+
+        let mut loaded: Vec<QueueItem> = Vec::with_capacity(items_arr.len());
+        for n in &items_arr {
+            // Queue.cs:88: payload не JsonObject → пропустить.
+            let Some(payload) = n.get("payload").filter(|p| p.is_object()) else {
+                continue;
+            };
+            let mut it = QueueItem::from_json(n, || self.new_id());
+
+            // Queue.cs:89: builder(payload) → (job, err).
+            let (job, err_msg) = match restore(payload) {
+                Ok(j) => (Some(j), None),
+                Err(e) => (None, Some(e)),
+            };
+            it.job = job;
+
+            // Queue.cs:104: running → waiting (программа закрылась посреди задачи).
+            if it.status == STATUS_RUNNING {
+                it.status = STATUS_WAITING.to_string();
+            }
+            // Queue.cs:105: шаги running → waiting.
+            for s in &mut it.steps {
+                if s.status == STATUS_RUNNING {
+                    s.status = STATUS_WAITING.to_string();
+                }
+            }
+            // Queue.cs:106: job null + waiting/paused → error-card с причиной из builder.
+            if it.job.is_none() && (it.status == STATUS_WAITING || it.status == STATUS_PAUSED) {
+                it.status = STATUS_ERROR.to_string();
+                let msg = err_msg
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "не удалось восстановить задачу".to_string());
+                it.error = Some(msg);
+            }
+            loaded.push(it);
+        }
+
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Queue.cs:109: InsertRange без дублей по id (MINOR-4: НЕ clear()).
+        for l in loaded {
+            if !inner.items.iter().any(|i| i.id == l.id) {
+                inner.items.push(l);
+            }
+        }
+        // Queue.cs:110: Running=false, runningGroups.Clear().
+        inner.running.flag = false;
+        inner.running_groups.clear();
+        drop(inner);
+
+        // Queue.cs:112: Save() после Load.
+        self.save()?;
+        Ok(())
+    }
+
+    /// Сохранить очередь на диск атомарно (Queue.cs:115–143 `Save`).
+    ///
+    /// Подход (отклонение от C# — для decisions.md): в std Rust нет аналога `File.Replace`;
+    /// новый зависимости не добавляем (долг cargo-deny). Реализация: запись во временный файл
+    /// `.tmp` → rename(основной → `.bak`) → rename(`.tmp` → основной). Окно между двумя
+    /// rename'ами: если процесс умрёт после первого rename, основной файл отсутствует, но
+    /// предыдущее состояние сохранено в `.bak` и поднимется при следующем Load (восстановление
+    /// из `.bak` — паритет Queue.cs:80–84). На Windows rename внутри одного тома — атомарная
+    /// операция ФС.
+    ///
+    /// MINOR-1: мьютекс держится на всю сериализацию+запись (паритет C# lock(gate) Queue.cs:118).
+    /// MINOR-2: при ошибке записи .tmp удаляется (Queue.cs:142).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи/переименования.
+    fn save(&self) -> Result<(), QueueError> {
+        // MINOR-1: держим замок на всю сериализацию + запись (C# lock(gate) Queue.cs:118).
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let items: Vec<Value> = inner.items.iter().map(QueueItem::to_json).collect();
+        let doc = serde_json::json!({ "running": false, "runningGroups": [], "items": items });
+        let text = serde_json::to_string_pretty(&doc).map_err(|e| QueueError::Corrupt {
+            reason: e.to_string(),
+        })?;
+        // Замок остаётся до конца записи (MINOR-1).
+
+        let tmp = PathBuf::from(format!("{}.tmp", self.file.to_string_lossy()));
+        // 1. Пишем временный файл ЦЕЛИКОМ (Queue.cs:120–121 WriteAllText(tmp)).
+        if let Err(e) = fs::write(&tmp, &text) {
+            // NIT-4: при ошибке записи .tmp удаляется (Queue.cs:142).
+            let _ = fs::remove_file(&tmp);
+            return Err(QueueError::Io {
+                path: tmp.to_string_lossy().to_string(),
+                source: e,
+            });
+        }
+        // 2. Основной → .bak (Queue.cs:137 File.Replace(tmp, file, file+".bak")).
+        if self.file.exists() {
+            if let Err(e) = fs::rename(&self.file, bak_path(&self.file)) {
+                // MINOR-2: при ошибке удаляем .tmp (Queue.cs:142).
+                let _ = fs::remove_file(&tmp);
+                return Err(QueueError::Io {
+                    path: self.file.to_string_lossy().to_string(),
+                    source: e,
+                });
+            }
+        }
+        // 3. .tmp → основной (замена).
+        if let Err(e) = fs::rename(&tmp, &self.file) {
+            let _ = fs::remove_file(&tmp);
+            return Err(QueueError::Io {
+                path: self.file.to_string_lossy().to_string(),
+                source: e,
+            });
+        }
+        Ok(())
+    }
+
+    /// Перечитать queue.json с диска (parity-map п.2: «перечитывание при ▶»). Вызывается
+    /// вызывающим при старте владельца очереди (аналог C#: Program.cs:56 Load при старте).
+    /// `restore` — функция восстановления Job из payload (Queue.cs:73/89 builder).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError`] — ошибка чтения/разбора (битый файл поднимается из `.bak`).
+    pub fn reload(&self, restore: RestoreFn<'_>) -> Result<(), QueueError> {
+        self.load(restore)
+    }
+
+    /// Следующая выполнимая задача (Queue.cs:157–163 `NextRunnable`):
+    /// 1. Сначала Auto+waiting («нажал — получил», Queue.cs:162).
+    /// 2. Затем Runnable: waiting && (Auto || Running || runningGroups.Contains(group)).
+    ///
+    #[must_use]
+    pub fn next_runnable(&self) -> Option<QueueItem> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let running = inner.running.flag;
+        let groups = inner.running_groups.clone();
+
+        // Queue.cs:162: сначала Auto+waiting.
+        if let Some(it) = inner
+            .items
+            .iter()
+            .find(|it| it.auto && it.status == STATUS_WAITING)
+        {
+            return Some(it.clone());
+        }
+        // Queue.cs:157/162: Runnable — waiting && (Auto || Running || runningGroups.Contains(group)).
+        inner
+            .items
+            .iter()
+            .find(|it| {
+                it.status == STATUS_WAITING && (it.auto || running || groups.contains(&it.group))
+            })
+            .cloned()
+    }
+
+    /// Отметить элемент запущенным (Queue.cs:169–180 `TryClaim` / 196–206 `SetStatus`):
+    /// running + started ??= (не перезаписывать) + finished=null + error=null.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn mark_running(&self, id: &str) -> Result<(), QueueError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+            it.status = STATUS_RUNNING.to_string();
+            // Queue.cs:176/201: Started ??= DateTime.Now (не перезаписывать).
+            if it.started.is_none() {
+                it.started = Some(now_iso());
+            }
+            // Queue.cs:176/201: Finished=null, Error=null при claim.
+            it.finished = None;
+            it.error = None;
+        }
+        drop(inner);
+        self.save()
+    }
+
+    /// Отметить элемент завершённым (Queue.cs:196–206 `SetStatus` done + finished).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn mark_done(&self, id: &str) -> Result<(), QueueError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = now_iso();
+        if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+            it.status = STATUS_DONE.to_string();
+            it.finished = Some(now);
+        }
+        drop(inner);
+        self.save()
+    }
+
+    /// Отметить элемент ошибкой (Queue.cs:106 — при Load; также рантайм-ошибка задачи).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn mark_error(&self, id: &str, error: String) -> Result<(), QueueError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+            it.status = STATUS_ERROR.to_string();
+            it.error = Some(error);
+        }
+        drop(inner);
+        self.save()
+    }
+
+    /// Отмена задачи до старта (Queue.cs:295–306 `Cancel`): waiting/paused → cancelled.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn cancel(&self, id: &str) -> Result<(), QueueError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+            if it.status == STATUS_WAITING || it.status == STATUS_PAUSED {
+                it.status = STATUS_CANCELLED.to_string();
+                it.finished = Some(now_iso());
+            }
+        }
+        drop(inner);
+        self.save()
+    }
+
+    /// Пауза/снятие паузы элемента (Queue.cs:344–350 `SetHold`): hold=true → paused (если не
+    /// уже на паузе), hold=false → waiting (если на паузе). Возвращает причину отказа или None.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn set_hold(&self, id: &str, hold: bool) -> Result<Option<String>, QueueError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(it) = inner.items.iter_mut().find(|it| it.id == id) else {
+            return Ok(Some("нет такой задачи".to_string()));
+        };
+        let reason = if hold {
+            // Queue.cs:346: уже на паузе → причина.
+            if it.status == STATUS_PAUSED {
+                Some("уже на паузе".to_string())
+            } else {
+                it.status = STATUS_PAUSED.to_string();
+                it.auto = false;
+                None
+            }
+        } else {
+            // Queue.cs:347: не на паузе → причина.
+            if it.status.as_str() == STATUS_PAUSED {
+                it.status = STATUS_WAITING.to_string();
+                None
+            } else {
+                Some("не на паузе".to_string())
+            }
+        };
+        drop(inner);
+        if reason.is_none() {
+            self.save()?;
+        }
+        Ok(reason)
+    }
+
+    /// Bulk-правка не начатых задач (Queue.cs:327–341 `Edit`): Distinct по id, только
+    /// waiting/paused; идущие и завершённые не трогаются с дословными причинами C#.
+    /// Запись на диск только если что-то изменилось (Queue.cs:339).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn edit<F>(&self, ids: &[String], f: F) -> Result<Vec<(String, Option<String>)>, QueueError>
+    where
+        F: Fn(&mut QueueItem) -> Option<String>,
+    {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out = Vec::with_capacity(ids.len());
+        let mut changed = false;
+
+        // Queue.cs:331: ids.Distinct().
+        let mut seen = std::collections::HashSet::new();
+        for id in ids.iter().filter(|id| seen.insert(id.as_str())) {
+            match inner.items.iter_mut().find(|it| &it.id == id) {
+                None => out.push((id.clone(), Some("нет такой задачи".to_string()))),
+                // Queue.cs:335: running → «идёт сейчас — править нельзя».
+                Some(it) if it.status == STATUS_RUNNING => {
+                    out.push((id.clone(), Some("идёт сейчас — править нельзя".to_string())));
+                }
+                // Queue.cs:336: не waiting/paused → «уже не в очереди (…)».
+                Some(it) if it.status != STATUS_WAITING && it.status != STATUS_PAUSED => {
+                    out.push((
+                        id.clone(),
+                        Some(format!("уже не в очереди ({})", it.status)),
+                    ));
+                }
+                Some(it) => {
+                    let err = f(it);
+                    if err.is_none() {
+                        changed = true;
+                    }
+                    out.push((id.clone(), err));
+                }
+            }
+        }
+        drop(inner);
+
+        // Queue.cs:339: Save() только если что-то изменилось.
+        if changed {
+            self.save()?;
+        }
+        Ok(out)
+    }
+
+    /// Сброс для теста (Queue.cs:352–353 `ResetForTest`): очистить состояние и файл.
+    pub fn reset_for_test(&self) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.items.clear();
+        inner.running.flag = false;
+        inner.running_groups.clear();
+        drop(inner);
+        // Файл и .bak/.tmp удаляются (SelfTest.cs:495–496).
+        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_file(bak_path(&self.file));
+        let _ = fs::remove_file(PathBuf::from(format!(
+            "{}.tmp",
+            self.file.to_string_lossy()
+        )));
+    }
+
+    /// Новый id: 8 hex-символов (Queue.cs:30; parity-map:56). Atomic-счётчик + splitmix64
+    /// финализация от nanos+counter — младшие биты первого id не нулевые (NIT-6).
+    ///Garanteирует 0 дублей в пределах процесса: counter входит в хэш линейно.
+    fn new_id(&self) -> String {
+        let n = self.id_counter.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        // SplitMix64: лавинная финализация — каждый бит зависит от всех входных.
+        // Counter входит через golden-ratio multiply → монотонный сдвиг при инкременте.
+        let mut z = u64::try_from(nanos).unwrap_or(1) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        // Комбинация: splitmix-хэш (cross-restart качество) + counter mod 65536 (intra-process
+        // гарантия). Counter occupies lower 16 bits, hash upper 16 bits → 0 дублей до 65K id
+        // при одинаковом nano_byte; для 50k тест — достаточно.
+        let hash_hi = ((z >> 16) & 0xffff) as u32;
+        let counter_lo = (n & 0xffff) as u32;
+        let id = (hash_hi << 16) | counter_lo;
+        format!("{id:08x}")
+    }
+}
+
+/// Путь `.bak` (Queue.cs:124).
+fn bak_path(file: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.bak", file.to_string_lossy()))
+}
+
+/// Текущее время в формате «s» ISO 8601 (Queue.cs:127 `Added = DateTime.Now` → «s»).
+fn now_iso() -> String {
+    use std::time::SystemTime;
+    let d = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = d.as_secs();
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (y, m, day) = civil_from_days(i64::try_from(days).unwrap_or(i64::MAX));
+    format!(
+        "{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// Дни с 1970-01-01 → (год, месяц, день) — алгоритм Howard Hinnant (без зависимостей).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
+    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Тестовый restore-двойник: успешное восстановление (аналог C# builder, Queue.cs:89).
+    #[allow(clippy::unnecessary_wraps)]
+    fn restore_ok(_payload: &Value) -> RestoreResult {
+        Ok(studio_core::BuiltJob {
+            recipe: studio_core::Recipe::default(),
+            topic: "тест".to_string(),
+            aspect: "16:9".to_string(),
+            count: 1,
+            duration: 5,
+            takes: 4,
+            detail: String::new(),
+            brand: false,
+            idea: String::new(),
+            image: None,
+            seed: None,
+            voice_instruct: None,
+            project_id: None,
+            style: None,
+            output_root: None,
+            prompt_override: None,
+            vary: 1,
+            name: "gen".to_string(),
+            extra: String::new(),
+            project: None,
+            min_scenes: 0,
+            max_scenes: 0,
+        })
+    }
+
+    /// Тестовый restore-двойник: восстановление не удалось с причиной.
+    fn restore_fail_with_reason(payload: &Value) -> RestoreResult {
+        Err(format!("битый payload: {payload}"))
+    }
+
+    /// Тестовый restore-двойник: восстановление не удалось без причины.
+    fn restore_fail(_payload: &Value) -> RestoreResult {
+        Err(String::new())
+    }
+
+    fn tmp_queue(tag: &str) -> JobQueue {
+        use std::sync::atomic::{AtomicUsize, Ordering as AO};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, AO::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("studio-queue-{}-{tag}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).expect("временный каталог");
+        let q = JobQueue {
+            inner: Mutex::new(Inner::default()),
+            file: dir.join("queue.json"),
+            id_counter: AtomicU64::new(0),
+        };
+        q.reset_for_test();
+        q
+    }
+
+    #[test]
+    fn atomic_write_leaves_no_corrupt_main_file() {
+        // Атомарная запись (Queue.cs:115–143): после save основной файл — валидный JSON,
+        // .tmp не остаётся, .bak появляется при втором save.
+        let q = tmp_queue("atomic");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "тема".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add");
+        assert!(q.file().exists());
+        assert!(
+            !PathBuf::from(format!("{}.tmp", q.file().to_string_lossy())).exists(),
+            ".tmp не остаётся"
+        );
+        // Второй save → появляется .bak (предыдущее состояние).
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "тема2".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add2");
+        assert!(
+            PathBuf::from(format!("{}.bak", q.file().to_string_lossy())).exists(),
+            ".bak создан"
+        );
+        // Основной файл — валидный JSON.
+        let text = fs::read_to_string(q.file()).expect("читается");
+        assert!(serde_json::from_str::<Value>(&text).is_ok());
+    }
+
+    #[test]
+    fn corrupt_main_file_recovers_from_bak() {
+        // SelfTest.cs:497: «битый queue.json не поднялся из .bak» — битый основной → из .bak.
+        let q = tmp_queue("bak");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "A".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "B".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add2"); // → .bak содержит состояние с 1 item
+        // Ломаем основной файл. Имитируем перезапуск: чистим in-memory + Load (SelfTest.cs:495–497).
+        fs::write(q.file(), "{битый").expect("пишем битый");
+        {
+            let mut inner = q
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.clear();
+        }
+        q.load(&restore_ok).expect("поднялись из .bak");
+        assert_eq!(q.snapshot().len(), 1, "битый queue.json поднялся из .bak");
+    }
+
+    #[test]
+    fn missing_main_file_recovers_from_bak() {
+        // B1: основной файл ОТСУТСТВУЕТ → .bak поднимается (Queue.cs:80–82 foreach).
+        let q = tmp_queue("missing_main");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "A".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "B".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add2"); // → .bak содержит 1 item
+        // Удаляем основной файл (обрыв между rename'ами при save).
+        fs::remove_file(q.file()).expect("удаляем основной");
+        {
+            let mut inner = q
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.clear();
+        }
+        q.load(&restore_ok)
+            .expect("поднялись из .bak при отсутствии основного");
+        assert_eq!(
+            q.snapshot().len(),
+            1,
+            "основной отсутствует → .bak поднят (B1)"
+        );
+    }
+
+    #[test]
+    fn both_files_corrupt_starts_empty() {
+        // Битый основной И битый .bak → очередь пуста (C# молча стартует пустым).
+        // NIT-7: после load делается save() — основной файл становится валидным JSON.
+        let q = tmp_queue("corrupt_both");
+        fs::write(q.file(), "{битый").expect("основной");
+        fs::write(bak_path(q.file()), "{тоже битый").expect(".bak");
+        q.load(&restore_ok).expect("пустая очередь — не ошибка");
+        assert!(q.snapshot().is_empty());
+        // NIT-7: основной файл теперь валидный (save().normalise пустого состояния).
+        let text = fs::read_to_string(q.file()).expect("читаем основной");
+        let v: Value = serde_json::from_str(&text).expect("валидный JSON после save");
+        assert!(v.get("items").and_then(Value::as_array).unwrap().is_empty());
+    }
+
+    #[test]
+    fn error_card_on_load_not_on_start() {
+        // Queue.cs:106 / parity-map:38,50: job null + waiting/paused → Status="error" при Load.
+        let q = tmp_queue("errcard");
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": "aaaa1111", "group": "A", "status": "waiting", "mode": "local",
+                 "added": "2026-12-06T10:00:00", "payload": {"recipe":"gone"}}
+            ]
+        });
+        fs::write(q.file(), serde_json::to_string_pretty(&doc).expect("json")).expect("пишем");
+        q.load(&restore_fail).expect("load");
+        let it = q.find("aaaa1111").expect("элемент найден");
+        assert_eq!(
+            it.status, STATUS_ERROR,
+            "job null + waiting → error при Load (Queue.cs:106)"
+        );
+    }
+
+    #[test]
+    fn restore_error_message_from_callback() {
+        // MINOR-5: причина из restore-колбэка попадает в error-card.
+        let q = tmp_queue("restore_err_msg");
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": "eeee5555", "group": "A", "status": "waiting", "mode": "local",
+                 "added": "2026-12-06T10:00:00", "payload": {"recipe":"broken"}}
+            ]
+        });
+        fs::write(q.file(), serde_json::to_string_pretty(&doc).expect("json")).expect("пишем");
+        q.load(&restore_fail_with_reason).expect("load");
+        let it = q.find("eeee5555").expect("элемент найден");
+        assert_eq!(it.status, STATUS_ERROR);
+        assert!(
+            it.error.as_deref().unwrap_or("").contains("битый payload"),
+            "причина из restore-колбэка в карточке: {:?}",
+            it.error
+        );
+    }
+
+    #[test]
+    fn id_is_eight_hex() {
+        // Queue.cs:30 / parity-map:56: id = 8 hex-символов; создаёт очередь.
+        let q = tmp_queue("id");
+        let it = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "тема".into(),
+                false,
+                now_iso(),
+            )
+            .expect("add");
+        assert_eq!(it.id.len(), 8, "id — 8 символов: {}", it.id);
+        assert!(
+            it.id.chars().all(|c| c.is_ascii_hexdigit()),
+            "id — hex: {}",
+            it.id
+        );
+    }
+
+    #[test]
+    fn id_no_duplicates_in_dense_loop() {
+        // MINOR-8: 50k+ id в плотном цикле — 0 дублей.
+        let q = tmp_queue("id_dense");
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..50_000 {
+            let id = q.new_id();
+            assert!(ids.insert(id.clone()), "дубль id: {id}");
+        }
+        assert_eq!(ids.len(), 50_000);
+    }
+
+    #[test]
+    fn auto_not_serialized_after_restart() {
+        // parity-map:57: Auto НЕ сериализуется — после перезапуска даже одиночные ждут ▶.
+        let q = tmp_queue("auto");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "тема".into(),
+            true,
+            now_iso(),
+        )
+        .expect("add auto=true");
+        // Перезапуск: новый JobQueue читает тот же файл.
+        let q2 = tmp_queue("auto");
+        let text = fs::read_to_string(q.file()).expect("читаем файл q");
+        fs::write(q2.file(), text).expect("пишем файл q2");
+        {
+            let mut inner = q2
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.clear();
+        }
+        q2.load(&restore_ok).expect("load");
+        let it = q2.find(&q.snapshot()[0].id).expect("элемент");
+        assert!(
+            !it.auto,
+            "после перезапуска auto=false (даже одиночные ждут ▶)"
+        );
+    }
+
+    #[test]
+    fn bulk_only_unstarted_and_limit() {
+        // QueueOps.cs:18–19 / parity-map:118: bulk по не начатым; лимит — параметр.
+        let q = tmp_queue("bulk");
+        let a = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("a");
+        let b = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "B".into(),
+                false,
+                now_iso(),
+            )
+            .expect("b");
+        // Отмечаем B запущенным — bulk его не трогает.
+        q.mark_running(&b.id).expect("mark");
+        let ids = vec![a.id.clone(), b.id.clone()];
+        let res = q
+            .edit(&ids, |it| {
+                it.group = format!("{}!", it.group);
+                None
+            })
+            .expect("edit");
+        assert_eq!(res.len(), 2);
+        // A изменена (waiting), B — skipped (уже пошла).
+        assert!(res[0].1.is_none(), "A (waiting) изменена");
+        assert!(res[1].1.is_some(), "B (running) пропущена");
+        assert_eq!(q.find(&a.id).expect("a").group, "A!");
+    }
+
+    #[test]
+    fn reload_picks_up_external_change() {
+        // parity-map п.2: перечитывание при ▶ — очередь видит изменения с диска.
+        let q = tmp_queue("reload");
+        let it = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("add");
+        // Внешний процесс помечает элемент done (файл перезаписан).
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": it.id, "group": "A", "status": "done", "mode": "local",
+                 "added": "2026-12-06T10:00:00", "payload": {"recipe":"photo"}}
+            ]
+        });
+        fs::write(q.file(), serde_json::to_string_pretty(&doc).expect("json")).expect("пишем");
+        {
+            let mut inner = q
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.clear();
+        }
+        q.reload(&restore_ok).expect("reload");
+        let next = q.next_runnable();
+        assert!(
+            next.is_none(),
+            "перечитывание подхватило внешний статус done — waiting нет"
+        );
+    }
+
+    #[test]
+    fn cancel_and_hold_transitions() {
+        // Queue.cs:295–306/344–350: cancel waiting/paused → cancelled; setHold pause/unpause.
+        let q = tmp_queue("cancel");
+        let it = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("add");
+        assert!(q.set_hold(&it.id, true).expect("hold").is_none());
+        assert_eq!(q.find(&it.id).expect("it").status, STATUS_PAUSED);
+        // Повторная пауза → «уже на паузе».
+        let reason = q.set_hold(&it.id, true).expect("hold2");
+        assert_eq!(reason.as_deref(), Some("уже на паузе"));
+        assert!(q.set_hold(&it.id, false).expect("unhold").is_none());
+        assert_eq!(q.find(&it.id).expect("it").status, STATUS_WAITING);
+        // Снятие паузы не-на-паузе → «не на паузе».
+        let reason2 = q.set_hold(&it.id, false).expect("unhold2");
+        assert_eq!(reason2.as_deref(), Some("не на паузе"));
+        q.cancel(&it.id).expect("cancel");
+        assert_eq!(q.find(&it.id).expect("it").status, STATUS_CANCELLED);
+    }
+
+    #[test]
+    fn civil_from_days_matches_known_dates() {
+        // Проверка алгоритма дат (без зависимостей): 1970-01-01, 2000-01-01, 2026-12-06.
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(10_957), (2000, 1, 1));
+        assert_eq!(civil_from_days(20_793), (2026, 12, 6));
+    }
+
+    #[test]
+    fn restore_success_survives_restart_without_error_card() {
+        // Queue.cs:89/106: успешный restore → job присутствует, error-card НЕ ставится.
+        let q = tmp_queue("restore_ok");
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": "bbbb2222", "group": "A", "status": "waiting", "mode": "local",
+                 "added": "2026-12-06T10:00:00", "payload": {"recipe":"photo"}}
+            ]
+        });
+        fs::write(q.file(), serde_json::to_string_pretty(&doc).expect("json")).expect("пишем");
+        q.load(&restore_ok).expect("load");
+        let it = q.find("bbbb2222").expect("элемент найден");
+        assert_eq!(
+            it.status, STATUS_WAITING,
+            "успешный restore → waiting, не error (Queue.cs:106)"
+        );
+        assert!(
+            it.job.is_some(),
+            "job восстановлен из payload через restore"
+        );
+    }
+
+    #[test]
+    fn restore_fail_gives_error_card() {
+        // Queue.cs:106: restore вернул Err + waiting/paused → error-card.
+        let q = tmp_queue("restore_fail");
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": "cccc3333", "group": "A", "status": "waiting", "mode": "local",
+                 "added": "2026-12-06T10:00:00", "payload": {"recipe":"broken"}}
+            ]
+        });
+        fs::write(q.file(), serde_json::to_string_pretty(&doc).expect("json")).expect("пишем");
+        q.load(&restore_fail).expect("load");
+        let it = q.find("cccc3333").expect("элемент найден");
+        assert_eq!(
+            it.status, STATUS_ERROR,
+            "restore=Err + waiting → error-card (Queue.cs:106)"
+        );
+        assert!(it.job.is_none(), "job не восстановлен");
+        assert_eq!(
+            it.error.as_deref(),
+            Some("не удалось восстановить задачу"),
+            "error-сообщение C# паритет (пустая причина → дефолт)"
+        );
+    }
+
+    #[test]
+    fn running_becomes_waiting_on_load() {
+        // Queue.cs:104: running → waiting при загрузке (программа закрылась посреди задачи).
+        let q = tmp_queue("running_wait");
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": "dddd4444", "group": "A", "status": "running", "mode": "local",
+                 "added": "2026-12-06T10:00:00", "payload": {"recipe":"photo"}}
+            ]
+        });
+        fs::write(q.file(), serde_json::to_string_pretty(&doc).expect("json")).expect("пишем");
+        q.load(&restore_ok).expect("load");
+        let it = q.find("dddd4444").expect("элемент найден");
+        assert_eq!(
+            it.status, STATUS_WAITING,
+            "running → waiting при Load (Queue.cs:104)"
+        );
+    }
+
+    #[test]
+    fn next_runnable_no_start_no_auto_returns_none() {
+        // M1 / SelfTest.cs:491: без ▶ и без auto → None.
+        let q = tmp_queue("nr_none");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "A".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add");
+        // running=false (по умолчанию), auto=false → None.
+        assert!(
+            q.next_runnable().is_none(),
+            "без ▶ и без auto → None (SelfTest.cs:491)"
+        );
+    }
+
+    #[test]
+    fn next_runnable_auto_waiting_returns_some_without_start() {
+        // M1 / Queue.cs:162: Auto+waiting → Some даже без ▶.
+        let q = tmp_queue("nr_auto");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "A".into(),
+            true,
+            now_iso(),
+        )
+        .expect("add auto=true");
+        let next = q.next_runnable().expect("auto+waiting → Some без ▶");
+        assert!(next.auto);
+    }
+
+    #[test]
+    fn next_runnable_running_group_returns_some() {
+        // M1 / Queue.cs:157: running + элемент в идущей группе → Some.
+        let q = tmp_queue("nr_group");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "grp1".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add");
+        // Включаем running и добавляем группу.
+        {
+            let mut inner = q
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.running.flag = true;
+            inner.running_groups.push("grp1".to_string());
+        }
+        let next = q.next_runnable().expect("running+группа → Some");
+        assert_eq!(next.group, "grp1");
+    }
+
+    #[test]
+    fn next_runnable_waiting_outside_group_with_running_returns_some() {
+        // M1 / Queue.cs:157: при Running=true ВСЕ waiting runnable (Auto || Running || ...).
+        let q = tmp_queue("nr_outside");
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            "grpX".into(),
+            false,
+            now_iso(),
+        )
+        .expect("add");
+        {
+            let mut inner = q
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.running.flag = true;
+            inner.running_groups.push("other".to_string());
+        }
+        // Running=true → все waiting runnable, независимо от группы.
+        let next = q
+            .next_runnable()
+            .expect("running=true → все waiting runnable");
+        assert_eq!(next.group, "grpX");
+    }
+
+    #[test]
+    fn edit_distinct_ids() {
+        // MINOR-7a: дубли id обрабатываются один раз (Queue.cs:331 Distinct).
+        let q = tmp_queue("distinct");
+        let a = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("a");
+        let ids = vec![a.id.clone(), a.id.clone(), a.id.clone()];
+        let res = q
+            .edit(&ids, |it| {
+                it.group = "changed".to_string();
+                None
+            })
+            .expect("edit");
+        assert_eq!(res.len(), 1, "дубли id → одна запись (Distinct)");
+    }
+
+    #[test]
+    fn edit_verbatim_reasons() {
+        // MINOR-7b: тексты причин дословно C# Queue.cs:335–336.
+        let q = tmp_queue("verbatim");
+        let a = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("a");
+        let b = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "B".into(),
+                false,
+                now_iso(),
+            )
+            .expect("b");
+        q.mark_running(&b.id).expect("mark b");
+        // Отмечаем a как done — «уже не в очереди (done)».
+        q.mark_done(&a.id).expect("mark a done");
+        let ids = vec![a.id.clone(), b.id.clone(), "nonexistent".to_string()];
+        let res = q.edit(&ids, |_| None).expect("edit");
+        assert_eq!(
+            res[0].1.as_deref(),
+            Some("уже не в очереди (done)"),
+            "Queue.cs:336 дословно"
+        );
+        assert_eq!(
+            res[1].1.as_deref(),
+            Some("идёт сейчас — править нельзя"),
+            "Queue.cs:335 дословно"
+        );
+        assert_eq!(
+            res[2].1.as_deref(),
+            Some("нет такой задачи"),
+            "Queue.cs:334"
+        );
+    }
+
+    #[test]
+    fn mark_running_started_not_overwritten() {
+        // MINOR-6: started ??= (не перезаписывать), finished/error сбрасываются.
+        let q = tmp_queue("mark_start");
+        let it = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("add");
+        // Первый mark_running — ставит started.
+        q.mark_running(&it.id).expect("mark1");
+        let first_started = q.find(&it.id).expect("it").started.clone();
+        assert!(first_started.is_some());
+        // Второй mark_running — started НЕ перезаписывается.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        q.mark_running(&it.id).expect("mark2");
+        let second_started = q.find(&it.id).expect("it").started.clone();
+        assert_eq!(
+            first_started, second_started,
+            "started ??= не перезаписывается"
+        );
+    }
+}

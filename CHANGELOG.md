@@ -128,6 +128,32 @@
   Изолированное ревью 5c3e75b3: вердикт «готово». До коммита устранены: M1 — `Under` на байтовом сравнении (срез строк паниковал на не-ASCII-пути — DoS-вектор в security-проверке); M2 — ветка extraFile дословно C#: файл есть → песочница+чтение, файла нет → `b["extra"]` (Program.cs:266–271); MINOR — `ValidTopic` отклоняет control-символы (`is_control`; шире C# на 0x7F–0x9F — fail-closed). Каждый фикс мутирован — тест краснел.
   verify.ps1 GREEN (exit 0); 91/91 тестов; закоммичено.
 
+- Фаза 3 (задача 3.3, studio-queue): очередь — атомарный queue.json с восстановлением из .bak.
+  `JobQueue` (queue.rs): load — foreach [path, path+".bak"], первый существующий, битый → следующий
+  (Queue.cs:80–84); оба битые/отсутствуют → Ok(пусто) + нормализованный save() (Queue.cs:112);
+  вставка без дублей по id (109); running→waiting при загрузке (104) и шаги (105); error-card —
+  job null + waiting/paused → Status="error" при Load, НЕ на клике ▶ (106; parity-map:38,50);
+  restore-колбэк (payload → Result<BuiltJob, String>) — причина ошибки в карточку (73/89/106).
+  save — замок на весь I/O; write(.tmp) → rename(file→.bak) → rename(.tmp→file) (отклонение от
+  File.Replace — в std аналога нет, decisions.md); при ошибке .tmp удаляется (Queue.cs:142).
+  id — 8 hex, создаёт очередь (Queue.cs:30; parity-map:56): splitmix64(nanos^counter), atomic-
+  счётчик — 0 дублей в плотном цикле 50K. Auto НЕ сериализуется (parity-map:57) — после
+  перезапуска все ждут ▶; next_runnable — Auto-first + Runnable (Queue.cs:157/162 дословно):
+  без ▶ и без auto → None (SelfTest.cs:491). QueueOps bulk (QueueOps.cs): голос/пауза/снять
+  паузу у не начатых, лимит — параметр (500 — QueueOps.cs:19), Distinct, дословные причины
+  («идёт сейчас — править нельзя» / «уже не в очереди (...)» / «уже на паузе» / «не на паузе»),
+  save только если changed. mark_running — started ??= + сброс finished/error.
+  Тесты: +35 (workspace 157 = 9 bin + 104 core + 4 public_api + 5 sandbox + 35 queue): .bak при
+  отсутствующем основном, error-card только при Load, Auto не сериализуется, причины bulk
+  дословно, next_runnable все 4 ветки, id 0 дублей, StepState file=null + sec round, restore-канал
+  ошибки. Мутации (×7 по раундам): пропуск .bak → RED; инверсия Runnable → RED; отключение
+  id-счётчика → RED; снятие округления sec → RED; отключение restore → RED; сериализация auto →
+  RED; лимит bulk → RED; все восстановлены. Изолированное ревью a19aff13: раунд 1 «НЕ ГОТОВО»
+  (1 BLOCKER + 2 MAJOR + 13 MINOR — .bak не поднимался при отсутствии основного; next_runnable
+  инвертирован; доки по отклонениям) → все исправлены; раунд 2 «ГОТОВО» (7 из 8 NIT исправлены;
+  Cargo.toml newline — автор заявил фикс фактически без него, исправлен в финальном раунде;
+  step_state_round_trip — возвращено полное равенство). verify.ps1 GREEN (exit 0); закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`
