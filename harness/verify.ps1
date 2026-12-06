@@ -31,8 +31,18 @@ if (Test-Path crates\studio-ui) {
 # size-гейт (D.8): промпт не раздувается волнами. Файлов нет в workspace — SKIP (гейт живёт там, где лежат промпты).
 foreach ($g in @(@('RUST-STUDIO-ПРОМПТ.md', 900), @('RUST-STUDIO-BOOTSTRAP.md', 160))) {
     if (Test-Path $g[0]) { $n = (Get-Content $g[0]).Count; if ($n -gt $g[1]) { Write-Host "FAIL size-gate: $($g[0]) = $n > $($g[1]) строк"; $fail++ } else { Write-Host "PASS size-gate $($g[0]) ($n/$($g[1]))" } }
-    else { Write-Host "SKIP size-gate $($g[0]) (нет файла в workspace)" }
+    else { Write-Host "SKIP size-gate $($g[0]) (нет файла в workspace)"; $skip++ }
 }
+# hygiene-гейт: корень D:\AI (parent $root) — без неиндексированных временных .md и дублей контента.
+# Канон — явный список (детерминированно, без эвристик); любой .md вне канона или дубль → FAIL.
+$aiRoot = Split-Path $root -Parent
+$canon = @('README.md','РУКОВОДСТВО.md','CLAUDE.md','CHANGELOG.md','TODO.md','RUST-STUDIO-ПРОМПТ.md','RUST-STUDIO-BOOTSTRAP.md','ИНВЕНТАРЬ.md')
+$rootMd = @(Get-ChildItem -LiteralPath $aiRoot -Filter *.md -File -ErrorAction SilentlyContinue)
+$hyg = @()
+foreach ($f in $rootMd) { if ($canon -notcontains $f.Name) { $hyg += "неиндексированный .md: $($f.Name)" } }
+$dups = @($rootMd | Group-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } | Where-Object { $_.Count -gt 1 })
+foreach ($d in $dups) { $hyg += "дубль контента: $(($d.Group.Name) -join ' = ')" }
+if ($hyg.Count) { Write-Host "FAIL hygiene-gate (корень $aiRoot)"; foreach ($h in $hyg) { Write-Host "  - $h" }; $fail++ } else { Write-Host "PASS hygiene-gate ($($rootMd.Count) .md в корне, все в каноне, дублей нет)" }
 # Счётчик красных прогонов подряд (review_loops п.8): считает машина в logs\red_streak.json, а не память агента между свежими Ralph-процессами.
 $streak = 0
 if (Test-Path logs\red_streak.json) { try { $streak = [int]((Get-Content logs\red_streak.json -Raw | ConvertFrom-Json).streak) } catch { $streak = 0 } }
