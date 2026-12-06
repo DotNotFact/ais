@@ -4,7 +4,8 @@
 //! воркфлоу `ComfyUI` (API-формат) + файл системного промпта, без перекомпиляции.
 //!
 //! Чистый домен: без I/O. Поля хранят значения как в C# (голые имена промптов/воркфлоу);
-//! резолв промптов через проекты (`PromptPath`, Projects.cs:98–104) — задача 3.5;
+//! резолв промптов через проекты (`PromptPath`, Projects.cs:98–104) —
+//! [`crate::projects::prompt_path`] (задача 3.5);
 //! `Component::full_path` (нужен `ComfyRoot` из настроек) — реализован в 3.4;
 //! `Component::size_mb` (диск + 30-секундный кэш) — вызывающая сторона (3.2 урок: I/O вне
 //! studio-core).
@@ -182,7 +183,8 @@ pub struct Recipe {
     pub levels: IndexMap<String, MeshLevel>,
     pub default_level: Option<String>,
     /// Системный промпт переписчика под эту модель (`app\prompts\*.md`). Голие имена —
-    /// резолв (`PromptPath`: `promptsDir` проекта → `app\prompts`) — задача 3.5.
+    /// резолв (`PromptPath`: `promptsDir` проекта → `app\prompts`) —
+    /// [`crate::projects::prompt_path`] (задача 3.5).
     pub prompt: Option<String>,
     /// Системный промпт, когда дана картинка (переписчик видит сам кадр).
     pub prompt_with_image: Option<String>,

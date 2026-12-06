@@ -357,3 +357,34 @@ CRLF нормализуется git в LF (.gitattributes *.json eol=lf) — н�
 (include_str! + JSON-парсинг); атомарный save — два rename вместо File.Replace (окно —
 при смерти процесса основной файл отсутствует → дефолты, прежнее состояние в .bak для
 ручного возврата; паритет с C# Load — настройки не авто-восстанавливаются).
+
+## 15. Фаза 3 — studio-core: задача 3.5 (2026-12-06)
+
+Реестр проектов (studio-core): `Project` (12 полей дословно), `seed` (Projects.cs:19–32,
+пути бренда из Settings — «никакого Istok в коде ядра»), `resolve` (SelfTest.cs:438–440
+дословно: явный id → тема → активный → первый → Seed general), мутации с дословными
+сообщениями, валидация (порядок + гейты), `roots`, `prompt_path` (98–104, связь с 3.1 —
+резолв Recipe.prompt вызывающая сторона, паттерн Program.cs:1269–1271). 0 I/O в src
+(образец 3.2; диск — вызывающая сторона, RegistryLoad::Seed флаг). +25 тестов
+(studio-core 138, workspace 182 = cli 9 + core 138 + queue 35); мутации ×3 (ветка
+prompt_path, порядок resolve, delete-гейт). Изолированное ревью 904dc190 (~13 мин):
+«ГОТОВО» — BLOCKER/MAJOR нет; MINOR-1 (доки — этот коммит), MINOR-2 (тест-ключи
+ProjectNameMaxLen — добавлены тимлидом: assert дефолта + ключ конфига), MINOR-3
+(ASCII-фолдинг find против Unicode-тем resolve — decisions.md + follow-up TODO).
+Снимок projects.json: без секретов, отличие только EOL (git нормализует). verify.ps1
+GREEN (exit 0; SKIP ×2 size-gate — SKIP ≠ PASS; честно: первый прогон RED на fmt-гейте —
+1 красный из бюджета 2; UNVERIFIED-заявление — текущий GREEN подтверждён ревьюером).
+Закоммичено.
+
+UNKNOWN: исчерпывающее равенство char.IsLetterOrDigit и is_alphanumeric не проверено на
+всех Unicode-классах (край No-категория); UNC-ветка IsPathRooted — поведение совпадает
+(ведущий разделитель → true), на реальном UNC не тестировалась (в песочнице не встречается);
+тест на поведение «явный null ≠ отсутствие поля» не написан (отклонение (6) признано —
+типизированное тело не различает без Option<Option<T>>); заявление автора про fmt-RED
+неопровержимо (logs не хранят PASS/FAIL-шапки; red_streak обнулился GREEN-прогоном
+ревьюера).
+ASSUMPTIONS: tests/data/projects.json как fixture — снимок реального файла (06.12.2026),
+без учёток/ключей/токенов (скан ревьюера); запись реестра на диск — вызывающая сторона
+(атомарная схема .tmp→.bak 3.3/3.4); строгая типизация serde — fail-closed в Seed (в
+снисходительность ToString() C# не воспроизведена — решение); ASCII-фолдинг find —
+направление безопасное (id — ASCII-слаги), Unicode-фолдинг — follow-up TODO.

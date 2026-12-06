@@ -14,16 +14,26 @@
 //! файл → дефолты + [`Settings::load_warning`]); ВСЕ числа студии — из конфига (порт демона,
 //! таймауты, пороги VRAM/Health, лимит bulk очереди 500), не хардкод в коде (AGENTS.md:30).
 //!
-//! Зависимости от других задач (НЕ реализовано здесь): резолв промптов `PromptPath`
-//! (Projects.cs:98–104) — 3.5; `Component::size_mb` (диск + 30-секундный кэш,
-//! Recipes.cs:310–327) — вызывающая сторона (урок 3.2: I/O вне studio-core); обход папки
-//! плагинов (`Plugins.Append`) — отложен; `Plugins.Check` — чистая часть
-//! (файлы/ноды `object_info`/лицензии) в [`build_job`], VRAM/диск — 3.4+.
+//! Задача 3.5 — реестр проектов: [`projects`] (Projects.cs, 195 строк; parity-map:106,153):
+//! записи реестра (`projects::Project`), Seed («никакого Istok в коде ядра»), резолв
+//! ([`projects::find`]/[`projects::resolve`]/[`projects::state`]), корни для окна
+//! ([`projects::roots`]), бренды/стили/голоса, мутации ([`projects::add`]/[`projects::update`]/
+//! [`projects::activate`]/[`projects::delete`] — сообщения дословно C#). [`projects::prompt_path`]
+//! (Projects.cs:98–104) — резолв промптов 3.1 (`Recipe.prompt` — голые имена): `promptsDir`
+//! проекта важнее `app\prompts`. Граница I/O — образец 3.2: 0 I/O в src (текст файла параметром,
+//! [`sandbox::FsFacts`] — факты существования); запись на диск — вызывающая сторона.
+//!
+//! Зависимости от других задач (НЕ реализовано здесь): `Component::size_mb` (диск +
+//! 30-секундный кэш, Recipes.cs:310–327) — вызывающая сторона (урок 3.2: I/O вне studio-core);
+//! обход папки плагинов (`Plugins.Append`) — отложен; `Plugins.Check` — чистая часть
+//! (файлы/ноды `object_info`/лицензии) в [`build_job`], VRAM/диск — 3.4+. Чтение/запись
+//! `projects.json` на диске — вызывающая сторона (CLI/api; [`projects::load_registry`]).
 
 pub mod build_job;
 pub mod license;
 pub mod load;
 pub mod plugins;
+pub mod projects;
 pub mod recipe;
 pub mod sandbox;
 pub mod settings;

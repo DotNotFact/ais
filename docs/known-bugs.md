@@ -20,3 +20,5 @@
   вероятность мала (очередь локальная, владелец один); intra-process — atomic-счётчик, 0 дублей до 65K; C# Guid[..8] — то же 32-битное пространство (паритет) | ревью a19aff13 раунд 2 NIT-6; decisions.md 06.12
 - [Open] queue пути: `to_string_lossy` для .bak/.tmp — не-UTF8 пути портятся | `crates/studio-queue/src/queue.rs` |
   краевой случай: пути app-управляемые (D:\AI), не пользовательский ввод | ревью a19aff13 раунд 1 MINOR-13
+- [Open] projects delete (studio-core): `retain` удаляет ВСЕ записи с данным id; C# Projects.cs:190 `arr.Remove(p)` — первую | `crates/studio-core/src/projects.rs` delete() |
+  достижимо только руками при дублях id (add их не допускает) — патология; направление fail-safe | ревью 904dc190 NIT

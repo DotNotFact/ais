@@ -1,0 +1,52 @@
+{
+  "active": "general",
+  "projects": [
+    {
+      "id": "general",
+      "name": "Общий",
+      "folder": "",
+      "outputRoot": "",
+      "defaultVoice": "",
+      "style": "",
+      "promptsDir": "",
+      "brand": false,
+      "brandBriefFile": "",
+      "brandGenFile": "",
+      "topicMatch": [],
+      "lessonVideoDir": ""
+    },
+    {
+      "id": "istok",
+      "name": "Istok",
+      "folder": "D:\\Projects\\Local\\PetProjects\\Istok",
+      "outputRoot": "",
+      "defaultVoice": "",
+      "style": "",
+      "promptsDir": "",
+      "brand": true,
+      "brandBriefFile": "D:\\AI\\studio\\brand.md",
+      "brandGenFile": "D:\\AI\\app\\prompts\\brand_gen.md",
+      "topicMatch": [
+        "istok",
+        "исток"
+      ],
+      "lessonVideoDir": ""
+    },
+    {
+      "id": "ponial",
+      "name": "Ponial",
+      "folder": "D:\\Projects\\Local\\PetProjects\\Ponial",
+      "outputRoot": "",
+      "defaultVoice": "",
+      "style": "",
+      "promptsDir": "",
+      "brand": false,
+      "brandBriefFile": "",
+      "brandGenFile": "",
+      "topicMatch": [
+        "ponial"
+      ],
+      "lessonVideoDir": "D:\\Projects\\Local\\PetProjects\\Ponial\\lesson-video"
+    }
+  ]
+}

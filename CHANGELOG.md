@@ -182,6 +182,36 @@
   снимок CRLF — git нормализует; UTF-16 не поддержан — карантин, безопасно).
   verify.ps1 GREEN (exit 0); закоммичено.
 
+- Фаза 3 (задача 3.5, studio-core): реестр проектов — корни песочницы, бренды, стили.
+  `projects.rs` (1633 строк): `Project` (12 полей дословно Projects.cs:8–11/24–30),
+  `ProjectRegistry {active, projects}`, `seed` (19–32; пути бренда из Settings — «никакого
+  Istok в коде ядра», parity-map:153), `parse_registry`/`load_registry` (json5 + BOM; ветки
+  C# Root(): битый/отсутствующий → Seed, тест 6 битых входов), `resolve` (дословно
+  SelfTest.cs:438–440: явный id → тема → активный → первый → Seed general), `state`/`find`
+  (ASCII-фолдинг), `add`/`update`/`activate`/`delete` + валидация (сообщения дословно
+  Projects.cs:123–132; порядок folder→outputRoot→promptsDir→lessonVideoDir→brief→gen;
+  delete-гейт «существование→«Общий»→inUse» + смена active 187–191), `prompt_path` (98–104
+  дословно: rooted→как есть; promptsDir+файл→promptsDir\<FileName>; иначе AppDir\prompts\
+  <FileName>; завершающий разделитель → ""), `roots` (OutputRoot + outputRoot, дедуп;
+  folder НЕ входит — корни InProject в sandbox.rs 3.2). Граница I/O — образец 3.2: 0 I/O в
+  src (текст параметром, FsFacts — факты диска); запись на диск — вызывающая сторона
+  (RegistryLoad::Seed флаг). Связь с 3.1: Recipe.prompt остаётся голым именем; резолв через
+  projects::prompt_path (вызывающая сторона, паттерн Program.cs:1269–1271); закладки 3.1
+  заменены ссылками, тесты 3.1 не тронуты (git diff — ровно 2 док-хунка). Settings +
+  `project_name_max_len` (дефолт 60 — Projects.cs:124, образцово 3.4). Тесты: +25
+  (studio-core 138 = 127 lib + 6 public_api + 5 sandbox; workspace 182 = cli 9 + core 138 +
+  queue 35): реестр (seed/parse/resolve/state/find/мутации; SelfTest.cs:438–441 дословно),
+  корни, PromptPath (юнит + внешний), parse(снимок) == seed(default Settings) — дважды.
+  Мутации ×3: ветка prompt_path, порядок resolve (тема раньше явного id), delete-гейт
+  «Общий» — все RED, откатаны. Снимок projects.json (06.12.2026): без секретов (скан
+  ревьюера); отличие от реального файла только EOL — git нормализует. Изолированное ревью
+  904dc190: «ГОТОВО» (BLOCKER/MAJOR нет; MINOR-1 доки — этот коммит; MINOR-2 тест-ключи
+  ProjectNameMaxLen — добавлены тимлидом; MINOR-3 ASCII-фолдинг find против Unicode-тем
+  resolve — оговорка в decisions.md + follow-up TODO; NIT delete retain против Remove-first
+  — known-bugs). verify.ps1 GREEN (exit 0; честно: первый прогон RED на fmt-гейте —
+  cargo fmt, 1 красный из бюджета 2; UNVERIFIED-заявление — текущий GREEN подтверждён
+  ревьюером). Закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

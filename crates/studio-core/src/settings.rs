@@ -138,6 +138,11 @@ pub struct Settings {
     /// Лимит bulk-операций очереди за один вызов (QueueOps.cs:19: «За раз — не больше 500
     /// задач.»; parity-map:118). В C# — хардкод; здесь — конфиг (источник для studio-queue).
     pub queue_bulk_limit: i32,
+    /// Максимальная длина имени проекта, знаков (Projects.cs:124: «Имя проекта — не длиннее
+    /// 60 знаков.»). В C# — хардкод в валидаторе Projects.cs; вынесено в конфиг по образцу
+    /// 3.4 (`QueueBulkLimit`) и AGENTS.md:30. Текст ошибки остаётся дословным C# (число в нём
+    /// зафиксировано — отклонение зафиксировано в отчёте 3.5).
+    pub project_name_max_len: i32,
     /// Порог VRAM-мьютекса, ГБ: «две модели в VRAM разом запрещены; порог 14,4 ГБ — из
     /// конфига, не хардкод» (AGENTS.md:25). В C# не реализовано — требование к studio-media
     /// (parity-map:132); в Settings C# нет.
@@ -206,6 +211,7 @@ impl Default for Settings {
             blender_exe: r"D:\AI\Blender52\blender-5.2.2-windows-x64\blender.exe".to_string(),
             daemon_port: 8191,
             queue_bulk_limit: 500,
+            project_name_max_len: 60,
             vram_mutex_gb: 14.4,
             health_vram_warn_frac: 0.45,
             health_temp_bad_c: 84,
@@ -600,6 +606,7 @@ mod tests {
         // Числа вне C# Settings (отклонения для decisions.md):
         assert_eq!(s.daemon_port, 8191, "решение 2026-12-05; studio-cli");
         assert_eq!(s.queue_bulk_limit, 500, "QueueOps.cs:19");
+        assert_eq!(s.project_name_max_len, 60, "Projects.cs:124");
         assert!(
             (s.vram_mutex_gb - 14.4).abs() < f64::EPSILON,
             "AGENTS.md:25"
@@ -766,6 +773,7 @@ mod tests {
                 "AutoCleanDays": 1,
                 "DaemonPort": 1234,
                 "QueueBulkLimit": 7,
+                "ProjectNameMaxLen": 63,
                 "VramMutexGb": 9.5,
                 "HealthTempBadC": 90,
                 "HealthStallVideoSec": 250
@@ -778,6 +786,7 @@ mod tests {
         assert_eq!(s.auto_clean_days, 1);
         assert_eq!(s.daemon_port, 1234);
         assert_eq!(s.queue_bulk_limit, 7);
+        assert_eq!(s.project_name_max_len, 63);
         assert!((s.vram_mutex_gb - 9.5).abs() < f64::EPSILON);
         assert_eq!(s.health_temp_bad_c, 90);
         assert_eq!(s.health_stall_video_sec, 250);
