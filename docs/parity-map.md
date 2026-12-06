@@ -9,10 +9,10 @@
 
 | # | Пункт | Источник C# | Статус | Тест | Заметка |
 |---|-------|-------------|--------|------|---------|
-| 1 | Рецепты: photo/video/voice/3d/lesson; переписчик (refine); урок с extraFile | recipes.json, app/prompts | ожидает (фаза 1) | — | контракт промптов: голые имена, резолв в app\prompts |
+| 1 | Рецепты: photo/video/voice/3d/lesson; переписчик (refine); урок с extraFile | recipes.json, app/prompts | partial | recipe.rs/load.rs: загрузка+валидация, снимок 11 рецептов | контракт промптов: голые имена, резолв в app\prompts; 3.1: модель+парсинг ported (отклонения - decisions.md 06.12); PromptPath - 3.5, Plugins.Check - 3.2, refine/lesson - позже |
 | 2 | Очередь: постановка/старт/пауза/отмена/группы; ▶ владелец; перечитывание при ▶; атомарный queue.json + .bak | Program.cs:378; Queue.cs:115–138; SelfTest.cs:497 | ожидает | — | НЕ снапшотить входные файлы |
 | 3 | Песочница: promptFile/textFile/extraFile; symlink/junction; три дословных сообщения | Program.cs:244/252/268 | ожидает | — | тест на каждое поле |
-| 4 | Лицензии: LicenseOk allowlist; Commercial — производное | Recipes.cs:254–261; Recipes.cs:300 | ожидает | — | реализация шире Apache/MIT — не сужать |
+| 4 | Лицензии: LicenseOk allowlist; Commercial — производное | Recipes.cs:254–261; Recipes.cs:300 | ported | license.rs: таблица истинности 7 условий + снимок recipes.json | реализация шире Apache/MIT — не сужать; 3.1: LicenseOk дословно (StartsWith «свой» не Contains, \bmit\b regex-крейт), Commercial производное (C7) |
 | 5 | Галерея и «Сравнить»: карточки вкуса + taste-profile.json | app/reviews, Reviews.cs | ожидает | — | вкус решает человек в приложении |
 | 6 | Dashboard «Что работает»: health движков | Dashboard.cs | ожидает | — | + опц. Free Model Radar (фаза 11) |
 | 7 | MCP: tool generate + песочница на уровне MCP | Mcp.cs | ожидает | — | e2e через файловый редирект |

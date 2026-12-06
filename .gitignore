@@ -3,6 +3,8 @@ target/
 
 # рантайм-данные (портативный режим: data\ рядом с exe)
 data/
+# исключение: тест-снапшот recipes.json (фикстура include_str!, не рантайм-данные)
+!crates/studio-core/tests/data/
 
 # логи (verify пишет logs\verify.log, red_streak.json)
 logs/

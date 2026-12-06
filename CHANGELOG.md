@@ -78,6 +78,31 @@
   Изолированное ревью code-reviewer: 8 правок-указателей применено до коммита; строки
   Hi3DGen/Construct сверены дословно с D:\AI\CHANGELOG.md:23 и LICENSES.md:58-59.
 
+- Фаза 3 (задача 3.1, studio-core): доменные модели и рецепты — `Recipe` (дефолты дословно
+  Recipes.cs:12–72, camelCase), `Kind` (Images|Videos|Audio|3d|Text) / `Engine`
+  (comfy|tts|film|mesh|none — parity-map:63), `license_ok` — 7 условий дословно
+  Recipes.cs:254–261 (parity-critical, не сужено/не ослаблено: «свой» — StartsWith, НЕ
+  Contains; `\bmit\b` — regex-крейт; пусто → false), производный `Component::commercial()`
+  (Recipes.cs:300; флага «commercial» в `recipes.json` нет — решение 05.12 C7: вычисляется,
+  не парсится), `Component`/`MeshLevel`/`PluginRequires`, валидация манифеста плагина
+  (`validate_plugin_manifest` — 4 отказа дословно как C# `Plugins.Broken` + разбор; порядок
+  проверок — как в C#), `workflow_patch` (set_prompt/set_everywhere/set_by_title/
+  try_set_by_title/coerce/set_image/class_types — те же правила, что tools\run_workflow.py,
+  Recipes.cs:427–497; массивы-связи не трогаются; первый LoadImage — в порядке файла),
+  загрузка `recipes.json` (`load_recipes` — JSON с `//` комментариями через json5 +
+  trailing commas, как C# Settings.Json; whole-file parse → при успехе список без проверки
+  key (дословно C#), при ошибке — поштучно: «Один битый рецепт не должен ронять старт
+  студии»). Тесты: 54 (50 unit + 4 integration): таблица истинности LicenseOk (все 7
+  условий, каждое может уронить — мутационная проверка: удалён cc0 / StartsWith→Contains /
+  positive→negative — тесты покраснели и восстановлены), снимок реального `recipes.json`
+  (11 рецептов, `tests/data/recipes.json` — копия `D:\AI\app\recipes.json` 06.12.2026,
+  оригинал read-only не менялся), WorkflowPatch, плагины. Первые ВНЕШНИЕ зависимости
+  workspace: json5, regex, serde, serde_json (preserve_order), indexmap, thiserror — долг
+  cargo-deny триггернут (TODO.md), verify.ps1 не менялся. Зависимости 3.1 НЕ реализованы
+  (отмечено): PromptPath-резолв промптов — 3.5; `Component::full_path`/`size_mb` и пути из
+  настроек — 3.4; обход папки плагинов + `Plugins.Check` (object_info/VRAM) — 3.2.
+  verify.ps1 GREEN (exit 0). НЕ закоммичено — ждёт изолированного ревью (тимлид).
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

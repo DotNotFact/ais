@@ -1,0 +1,237 @@
+// Что умеет AI Studio. Новая модель = новый блок: воркфлоу ComfyUI (API-формат) в app\workflows
+// + системный промпт в app\prompts + список «uses» для таблицы «Что используется». Перекомпиляция не нужна.
+[
+  {
+    "key": "photo",
+    "label": "📷 Фото — быстро",
+    "sub": "FLUX.2 klein · ~10 с",
+    "short": "FLUX2klein",
+    "title": "📷 Фото — FLUX.2 klein 4B",
+    "note": "быстро, ~10 с; можно в рекламу",
+    "kind": "Images",
+    "engine": "comfy",
+    "workflow": "workflows/flux2_klein_t2i.json",
+    "prompt": "image.md",
+    "options": [ "aspect", "count" ],
+    "eta": "≈10–15 с на картинку (+30 с первая загрузка)",
+    "uses": [
+      { "role": "рисует картинку", "name": "FLUX.2 [klein] 4B distilled, 4 шага", "file": "diffusion_models/flux-2-klein-4b.safetensors", "license": "Apache-2.0", "vram": "≈8 ГБ" },
+      { "role": "понимает промпт", "name": "Qwen3 4B (текстовый энкодер)", "file": "text_encoders/qwen_3_4b.safetensors", "license": "Apache-2.0", "vram": "≈8 ГБ, по очереди" },
+      { "role": "латент → пиксели", "name": "FLUX.2 VAE", "file": "vae/flux2-vae.safetensors", "license": "Apache-2.0", "vram": "<1 ГБ" },
+      { "role": "движок", "name": "ComfyUI 0.37 (фон, без окна)","license": "GPL-3.0 (программа)", "vram": "" }
+    ]
+  },
+  {
+    "key": "photo-z",
+    "label": "📷 Фото — чисто",
+    "sub": "Z-Image · ~35 с · чище экраны",
+    "short": "ZImageTurbo",
+    "title": "📷 Фото — Z-Image Turbo",
+    "note": "чище экраны и бренд, ~35 с; можно в рекламу",
+    "kind": "Images",
+    "engine": "comfy",
+    "workflow": "workflows/zimage_t2i.json",
+    "prompt": "image.md",
+    "options": [ "aspect", "count" ],
+    "eta": "≈25–50 с на картинку",
+    "uses": [
+      { "role": "рисует картинку", "name": "Z-Image Turbo 6B NVFP4, 8 шагов", "file": "diffusion_models/z_image_turbo_nvfp4.safetensors", "license": "Apache-2.0", "vram": "≈5 ГБ" },
+      { "role": "понимает промпт", "name": "Qwen3 4B (общий с FLUX.2)", "file": "text_encoders/qwen_3_4b.safetensors", "license": "Apache-2.0", "vram": "≈8 ГБ, по очереди" },
+      { "role": "латент → пиксели", "name": "FLUX.1 VAE (ae)", "file": "vae/ae.safetensors", "license": "Apache-2.0", "vram": "<1 ГБ" }
+    ]
+  },
+  {
+    "key": "photo-edit",
+    "label": "✏️ Правка фото",
+    "sub": "картинка + что поменять",
+    "short": "FLUX2klein-edit",
+    "title": "✏️ Изменить фото — FLUX.2 klein",
+    "note": "картинка + что поменять словами; ~10 с",
+    "kind": "Images",
+    "engine": "comfy",
+    "workflow": "workflows/flux2_klein_edit.json",
+    "workflowWithImage": "workflows/flux2_klein_edit.json",
+    "prompt": "edit.md",
+    "promptWithImage": "edit.md",
+    "options": [ "image", "count" ],
+    "imageRequired": true,
+    "imageAsk": "Какую картинку правим? Перетащи файл в окно или вставь путь:",
+    "eta": "≈10–15 с на вариант",
+    "uses": [
+      { "role": "правит картинку", "name": "FLUX.2 [klein] 4B distilled (те же веса, что для фото)", "file": "diffusion_models/flux-2-klein-4b.safetensors", "license": "Apache-2.0", "vram": "≈8 ГБ" },
+      { "role": "понимает инструкцию", "name": "Qwen3 4B (текстовый энкодер)", "file": "text_encoders/qwen_3_4b.safetensors", "license": "Apache-2.0", "vram": "по очереди" },
+      { "role": "латент ↔ пиксели", "name": "FLUX.2 VAE", "file": "vae/flux2-vae.safetensors", "license": "Apache-2.0", "vram": "<1 ГБ" }
+    ]
+  },
+  {
+    "key": "video",
+    "label": "🎬 Видео со звуком",
+    "sub": "LTX-2.5 · 3–10 с",
+    "short": "LTX25",
+    "title": "🎬 Видео со звуком — LTX-2.5",
+    "note": "3–10 с, 720p; с картинкой — оживляет её",
+    "kind": "Videos",
+    "engine": "comfy",
+    "workflow": "workflows/ltx25_t2v.json",
+    "workflowWithImage": "workflows/ltx25_i2v.json",
+    "prompt": "video.md",
+    "promptWithImage": "video_i2v.md",
+    "options": [ "aspect", "duration", "image" ],
+    "set": { "Duration.value": "{duration}", "ResolutionSelector.aspect_ratio": "{aspect_ltx}", "ResolutionSelector.megapixels": "0.9" },
+    "eta": "≈3–6 мин на 5 с (+1–2 мин загрузка модели)",
+    "uses": [
+      { "role": "делает видео и звук", "name": "LTX-2.5 22B distilled NVFP4", "file": "diffusion_models/ltx-2.5-22b-distilled-transformer-nvfp4.safetensors", "license": "LTX-2 Community (бесплатно до $10 млн выручки)", "vram": "≈14 ГБ + RAM" },
+      { "role": "понимает промпт", "name": "Gemma 4 12B (энкодер LTX)", "file": "text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors", "license": "Apache-2.0", "vram": "по очереди" },
+      { "role": "апскейл x2", "name": "LTX-2.5 latent upscaler", "file": "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors", "license": "LTX-2 Community", "vram": "≈1 ГБ" },
+      { "role": "декодер видео/звука", "name": "LTX-2.5 video + audio VAE", "file": "vae/ltx-2.5-video-vae-bf16.safetensors", "license": "LTX-2 Community", "vram": "≈2 ГБ" }
+    ]
+  },
+  {
+    "key": "3d",
+    "label": "🧊 3D-предмет",
+    "sub": "текст или картинка → GLB · ~5 мин",
+    "short": "Pixal3D",
+    "title": "🧊 3D-предмет — FLUX.2 klein → Pixal3D → Blender",
+    "note": "один предмет: GLB с цветом, нормалью и AO, превью с 4 сторон; без картинки сначала рисуется концепт",
+    "kind": "3d",
+    "engine": "mesh",
+    "imageWorkflow": "workflows/flux2_klein_t2i.json",
+    "workflow": "workflows/pixal3d_i2g.json",
+    "postScript": "scripts/prop3d_post.py",
+    "prompt": "object3d.md",
+    "options": [ "image", "detail", "size" ],
+    "imageAsk": "Картинка предмета (один предмет на однотонном фоне)? Перетащи файл или вставь путь (Enter — нарисовать по тексту):",
+    "defaultLevel": "mid",
+    "levels": {
+      "low":  { "label": "лёгкая",    "faces": 5000,  "tex": 1024, "mb": 1.5 },
+      "mid":  { "label": "обычная",   "faces": 20000, "tex": 1024, "mb": 3 },
+      "high": { "label": "подробная", "faces": 60000, "tex": 2048, "mb": 8 }
+    },
+    "set": { "DecimateMesh.target_face_count": "{faces}", "Texture Resolution.value": "{tex}", "BakeNormalMapFromMesh.resolution": "{tex}" },
+    "eta": "≈5 мин на предмет (+1–2 мин первая загрузка моделей)",
+    "uses": [
+      { "role": "рисует картинку-концепт", "name": "FLUX.2 [klein] 4B, 1024×1024 (если своей картинки нет)", "file": "diffusion_models/flux-2-klein-4b.safetensors", "license": "Apache-2.0", "vram": "≈8 ГБ" },
+      { "role": "вырезает фон", "name": "BiRefNet", "file": "background_removal/birefnet.safetensors", "license": "MIT", "vram": "<1 ГБ" },
+      { "role": "глубина и угол камеры", "name": "MoGe-2 ViT-L normal", "file": "geometry_estimation/moge_2_vitl_normal_fp16.safetensors", "license": "MIT", "vram": "≈1 ГБ" },
+      { "role": "видит картинку для 3D", "name": "DINOv3 ViT-L (энкодер Pixal3D)", "file": "clip_vision/dino_v3_L_naf_fp32.safetensors", "license": "DINOv3 License (Meta) — исключение, разрешил владелец 02.11.2026", "vram": "≈1 ГБ" },
+      { "role": "строит 3D-меш и цвет", "name": "Pixal3D int8 (на TRELLIS.2)", "file": "diffusion_models/pixal3d_int8_convrot.safetensors", "license": "MIT", "vram": "≈10 ГБ" },
+      { "role": "декодеры формы и текстуры", "name": "TRELLIS.2 shape + texture VAE", "file": "vae/trellis_2_shape_vae_bf16.safetensors", "license": "MIT", "vram": "≈2 ГБ" },
+      { "role": "чистка, масштаб, GLB, превью", "name": "Blender 5.2.2 без окна (app\\scripts\\prop3d_post.py)", "file": "D:\\AI\\Blender52\\blender-5.2.2-windows-x64\\blender.exe", "license": "GPL (программа; результат свободен)", "vram": "≈1 ГБ" }
+    ]
+  },
+  {
+    "key": "voice",
+    "label": "🎙 Озвучка",
+    "sub": "голос и движок — в настройках",
+    "short": "Qwen3TTS",
+    "title": "🎙 Озвучка — Qwen3-TTS",
+    "note": "русский диктор, 4 дубля → лучший по Whisper",
+    "kind": "Audio",
+    "engine": "tts",
+    "prompt": "voice.md",
+    "options": [ "takes" ],
+    "eta": "≈1 мин на фразу при 4 дублях",
+    "uses": [
+      { "role": "голос", "name": "Qwen3-TTS 1.7B VoiceDesign", "file": "D:\\AI\\tts-venv\\hf\\hub\\models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign", "license": "Apache-2.0", "vram": "≈4 ГБ" },
+      { "role": "проверка дублей на слух", "name": "faster-whisper large-v3", "file": "D:\\AI\\tts-venv\\hf\\hub\\models--Systran--faster-whisper-large-v3", "license": "MIT", "vram": "≈3 ГБ, после голоса" },
+      { "role": "скрипт", "name": "tools\\tts_say.py (Python 3.11, tts-venv)", "license": "свой", "vram": "" }
+    ]
+  },
+  {
+    "key": "voice-chatterbox",
+    "label": "🎙 Озвучка — Chatterbox",
+    "sub": "Chatterbox · клон образца, быстро",
+    "short": "Chatterbox",
+    "title": "🎙 Озвучка — Chatterbox",
+    "note": "голос по образцу (описание голоса не понимает), 4 дубля → лучший по Whisper",
+    "kind": "Audio",
+    "engine": "tts",
+    "prompt": "voice.md",
+    "options": [ "takes" ],
+    "eta": "≈20 с на фразу при 4 дублях (+15 с загрузка)",
+    "ttsPython": "tts-chatterbox\\Scripts\\python.exe",
+    "ttsScript": "tools\\tts_chatterbox.py",
+    "ttsArgs": [ "--ref", "{ai}\\output\\Audio\\VoiceCatalog\\inputs\\ref.wav" ],
+    "uses": [
+      { "role": "голос", "name": "Chatterbox Multilingual 0.1.7", "file": "D:\\AI\\tts-venv\\hf\\hub\\models--ResembleAI--chatterbox", "license": "MIT", "vram": "≈4 ГБ" },
+      { "role": "образец голоса", "name": "output\\Audio\\VoiceCatalog\\inputs\\ref.wav (10,6 с)", "license": "свой", "vram": "" },
+      { "role": "проверка дублей на слух", "name": "faster-whisper large-v3", "file": "D:\\AI\\tts-venv\\hf\\hub\\models--Systran--faster-whisper-large-v3", "license": "MIT", "vram": "≈3 ГБ, после голоса" },
+      { "role": "скрипт", "name": "tools\\tts_chatterbox.py (Python 3.11, tts-chatterbox)", "license": "свой", "vram": "" }
+    ]
+  },
+  {
+    "key": "voice-compare",
+    "label": "🎙 Сравнение движков озвучки",
+    "sub": "все установленные русские TTS × 8 текстов → «Выбрать»",
+    "short": "VoiceCompare",
+    "title": "🎙 Сравнение движков озвучки",
+    "note": "движки по одному (tools\\cmp_run.py): клоновые — одним образцом, готовое не переделывает; итог — сравнение «Русские голоса: N движков»",
+    "kind": "Audio",
+    "engine": "tts",
+    "prompt": "voice.md",
+    "options": [],
+    "eta": "≈1–2 ч на 12 движков",
+    "ttsScript": "tools\\cmp_run.py",
+    "uses": [
+      { "role": "движки", "name": "Qwen3, Qwen3 ru-stress, CosyVoice 3, Chatterbox, VoxCPM2, MOSS-TTS, OuteTTS, Piper, Bark, ESpeech (только сравнение)", "license": "Apache-2.0 / MIT / CC0 — docs\\MODELS\\LICENSES.md", "vram": "по одному, до ≈12 ГБ" },
+      { "role": "скрипт", "name": "tools\\cmp_run.py", "license": "свой", "vram": "" }
+    ]
+  },
+  {
+    "key": "voice-lab",
+    "label": "🎙 Лаборатория голоса",
+    "sub": "из записи с микрофона — 7 вариантов клона",
+    "short": "VoiceLab",
+    "title": "🎙 Лаборатория голоса",
+    "note": "запускается из «Голоса» → «Записать свой голос»: Qwen3 клон (как есть / очищено / стабильный / живой / только тембр) и CosyVoice 3 — варианты сразу в «Выбрать»",
+    "kind": "Audio",
+    "engine": "tts",
+    "prompt": "voice.md",
+    "options": [],
+    "eta": "≈7 мин на 7 вариантов",
+    "ttsScript": "tools\\voice_lab.py",
+    "uses": [
+      { "role": "клон голоса", "name": "Qwen3-TTS-12Hz-1.7B-Base", "license": "Apache-2.0", "vram": "≈5 ГБ" },
+      { "role": "клон голоса", "name": "Fun-CosyVoice3-0.5B-2512", "license": "Apache-2.0", "vram": "≈4 ГБ" },
+      { "role": "очистка записи", "name": "ffmpeg (highpass, afftdn, deesser, loudnorm)", "license": "LGPL (программа, не встраивается)", "vram": "" },
+      { "role": "проверка дублей на слух", "name": "faster-whisper large-v3", "license": "MIT", "vram": "≈3 ГБ, после голоса" },
+      { "role": "скрипт", "name": "tools\\voice_lab.py", "license": "свой", "vram": "" }
+    ]
+  },
+  {
+    "key": "text",
+    "label": "📝 Почистить текст",
+    "sub": "каша → бриф в буфер",
+    "short": "Brief",
+    "title": "📝 Только почистить текст",
+    "note": "каша из мыслей → короткий бриф в буфер, ничего не генерирует",
+    "kind": "Text",
+    "engine": "none",
+    "eta": "≈10–30 с",
+    "uses": []
+  },
+  {
+    "key": "lesson",
+    "label": "🎓 Урок целиком",
+    "sub": "doc.md + код проекта → ролик до 5 мин",
+    "short": "Lesson",
+    "title": "🎓 Ролик-урок — код проекта на экране, голос, схемы, монтаж",
+    "note": "конспект (doc.md) и код урока → motion-ролик до 5 мин, до 30 сцен; ждёт ▶ в «Очереди»",
+    "kind": "Videos",
+    "engine": "film",
+    "batch": true,
+    "prompt": "lesson.md",
+    "voice": "Хриплый---БаритонДиктор---Qwen3-VoiceDes-16a1",
+    "takes": 2,
+    "steps": [ "demo", "script", "voice", "timing", "render", "montage" ],
+    "options": [ "takes" ],
+    "eta": "≈1 мин на сцену (голос и рендер), ≈30–40 мин на урок из 30 сцен — оценка до первого замера",
+    "uses": [
+      { "role": "запускает демо урока", "name": "dotnet run -c Release -- bad / good (CPU)", "license": "MIT (.NET)", "vram": "" },
+      { "role": "пишет сценарий по коду", "name": "Gemma 4 12B (Ollama, JSON по схеме)", "license": "Apache-2.0", "vram": "≈10 ГБ, выгружается перед голосом" },
+      { "role": "голос", "name": "Qwen3-TTS 1.7B VoiceDesign «БаритонДиктор», 2 дубля → лучший по Whisper, чистка шипения", "file": "D:\\AI\\tts-venv\\hf\\hub\\models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign", "license": "Apache-2.0", "vram": "≈4 ГБ" },
+      { "role": "рисует ролик кодом", "name": "Remotion 4.0.507 — шаблон PetProjects\\Ponial\\lesson-video (подсветка Prism)", "license": "Remotion: бесплатно для личного/≤3 чел.; Prism — MIT", "vram": "" },
+      { "role": "голос по таймингу, −16 LUFS", "name": "ffmpeg (ShareX)", "license": "LGPL/GPL (программа)", "vram": "" }
+    ]
+  }
+]

@@ -5,5 +5,20 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Домен studio-rs: recipes, settings, projects, песочница (InProject), лицензии (LicenseOk), модели"
 
+[dependencies]
+# recipes.json — JSON с // комментариями (Settings.cs: ReadCommentHandling.Skip + AllowTrailingCommas);
+# json5 — superset JSON: комментарии, trailing commas. Паритет: parity-map:121.
+json5 = "1.3"
+# LicenseOk: \bmit\b (Recipes.cs:260) — дословно регуляркой, без самописного сканера.
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+# preserve_order: Map в порядке файла (паритет C# Dictionary/JsonObject — обход в порядке записи:
+# SetImage «первый LoadImage», кандидаты SetPrompt, Levels-фолбэк).
+serde_json = { version = "1", features = ["preserve_order"] }
+# Типизированные словари (Recipe.levels/set): IndexMap — порядок записи как у C# Dictionary
+# (serde_json::Map реализует трейты только для Map<String, Value>).
+indexmap = { version = "2", features = ["serde"] }
+thiserror = "2"
+
 [lints]
 workspace = true
