@@ -47,3 +47,4 @@ Snap   pwsh harness\hydrate.ps1  (repo_snapshot.md — подкладывать 
 - Доки: `docs/README.md` — индекс; читать по-узкому (Grep), монолиты не читать подряд.
 - Паритет с C#: `docs/parity-map.md` — единственная правда.
 - Мастер-промт порта: `D:/AI/RUST-STUDIO-ПРОМПТ.md` — справочник, читать по разделам.
+- Внутренности харнеса: `docs/ai-architecture/harness-internals.md` — гейты verify/hydrate и таблица отброшенных ИИ-техник (справочник, не автозагружать).
