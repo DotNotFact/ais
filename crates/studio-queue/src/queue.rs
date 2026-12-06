@@ -1266,4 +1266,127 @@ mod tests {
             "started ??= не перезаписывается"
         );
     }
+
+    /// «Перезапуск программы»: новая очередь читает тот же файл (SelfTest.cs:486–487).
+    fn restart_copy(q: &JobQueue) -> JobQueue {
+        let q2 = tmp_queue("restart_block");
+        let text = fs::read_to_string(q.file()).expect("читаем файл q");
+        fs::write(q2.file(), text).expect("пишем файл q2");
+        {
+            let mut inner = q2
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.clear();
+        }
+        q2.load(&restore_ok).expect("load");
+        q2
+    }
+
+    #[test]
+    fn restart_preserves_count_group_steps_and_voice() {
+        // Gap 3.6 (#90/#106/#107/#109): блок «перезапуск» SelfTest.cs:484–492 + BulkTest:429 —
+        // после перезапуска очередь сохраняет все задачи (4 из 4), группу, шаги идущей задачи
+        // (done цел, running→waiting, sec=12) и голос в payload.
+        use crate::item::StepState;
+        let q = tmp_queue("restart_block");
+        let a1 = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"text"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("a1");
+        let a2 = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"lesson"}),
+                "B".into(),
+                false,
+                now_iso(),
+            )
+            .expect("a2");
+        let b1 = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"text"}),
+                "B".into(),
+                false,
+                now_iso(),
+            )
+            .expect("b1");
+        let v1 = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"lesson"}),
+                "G".into(),
+                false,
+                now_iso(),
+            )
+            .expect("v1");
+        // Шаги идущей задачи: script done sec=12 + voice running (SelfTest.cs:483).
+        q.edit(std::slice::from_ref(&a2.id), |it| {
+            it.steps = vec![
+                StepState {
+                    name: "script".into(),
+                    status: STATUS_DONE.to_string(),
+                    sec: 12.0,
+                    ..StepState::default()
+                },
+                StepState {
+                    name: "voice".into(),
+                    status: STATUS_RUNNING.to_string(),
+                    ..StepState::default()
+                },
+            ];
+            None
+        })
+        .expect("steps");
+        q.mark_running(&a2.id).expect("running");
+        // Bulk-голос (QueueOps.cs:63): voiceId в payload (SelfTest.cs:419).
+        let res = crate::ops::bulk(
+            &q,
+            crate::ops::BulkOp::Voice,
+            std::slice::from_ref(&v1.id),
+            "gemma",
+            500,
+        )
+        .expect("voice");
+        assert_eq!(res.changed, 1, "голос поставлен задаче");
+        let q2 = restart_copy(&q);
+        // SelfTest.cs:488 — после перезапуска задач 4 из 4.
+        assert_eq!(q2.snapshot().len(), 4, "после перезапуска задач 4 из 4");
+        assert!(q2.find(&b1.id).is_some(), "b1 потерялся");
+        // SelfTest.cs:492 — группа переживает перезапуск.
+        assert_eq!(q2.find(&a1.id).expect("a1").group, "A", "группа потерялась");
+        // SelfTest.cs:490 — шаги идущей задачи: running→waiting, done цел, sec=12.
+        let x2 = q2.find(&a2.id).expect("a2");
+        assert_eq!(
+            x2.status, STATUS_WAITING,
+            "running → waiting при перезапуске"
+        );
+        assert_eq!(x2.steps.len(), 2, "шаги не пережили перезапуск");
+        assert_eq!(x2.steps[0].status, STATUS_DONE, "шаг done цел");
+        assert!(
+            (x2.steps[0].sec - 12.0).abs() < f64::EPSILON,
+            "sec=12 пережил перезапуск: {}",
+            x2.steps[0].sec
+        );
+        assert_eq!(
+            x2.steps[1].status, STATUS_WAITING,
+            "running-шаг → waiting (Queue.cs:105)"
+        );
+        // SelfTest.cs:429 — голос пережил перезапуск (reload queue.json).
+        assert_eq!(
+            q2.find(&v1.id).expect("v1").payload["voiceId"].as_str(),
+            Some("gemma"),
+            "голос не пережил перезапуск"
+        );
+    }
 }

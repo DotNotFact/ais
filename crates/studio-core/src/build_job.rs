@@ -1460,4 +1460,43 @@ mod tests {
         let job = c.build(&recipes, &TmpTexts, &b).expect("ок");
         assert_eq!(job.image.as_deref(), Some(img.to_string_lossy().as_ref()));
     }
+
+    #[test]
+    fn detail_level_selection_matches_csharp() {
+        // Gap 3.6 (#39, SelfTest.cs:185 / Program.cs:231): detail — известный уровень
+        // идёт как дан, иначе default_level ?? первый уровень в порядке файла.
+        let c = Ctx::new("detail");
+        let r3d: Recipe = serde_json::from_str(
+            r#"{"key":"3d","engine":"mesh","levels":{"high":{"faces":60000},"low":{"faces":5000},"mid":{}},"defaultLevel":"mid"}"#,
+        )
+        .expect("рецепт 3D с уровнями");
+        let r_nodflt: Recipe = serde_json::from_str(
+            r#"{"key":"3d2","engine":"mesh","levels":{"high":{"faces":60000},"low":{"faces":5000}}}"#,
+        )
+        .expect("рецепт 3D без defaultLevel");
+        let recipes = [r3d, r_nodflt];
+        let mk = |detail: Option<&str>, recipe_key: &str| BuildRequest {
+            recipe: Some(recipe_key.to_string()),
+            topic: Some("тема".to_string()),
+            text: Some("текст задачи".to_string()),
+            detail: detail.map(str::to_string),
+            ..Default::default()
+        };
+        // Известный уровень — как дан.
+        let job = c
+            .build(&recipes, &TmpTexts, &mk(Some("low"), "3d"))
+            .expect("ок");
+        assert_eq!(job.detail, "low");
+        // Без detail — default_level.
+        let job = c.build(&recipes, &TmpTexts, &mk(None, "3d")).expect("ок");
+        assert_eq!(job.detail, "mid", "уровень по умолчанию");
+        // Неизвестный уровень — default_level (Program.cs:231: нет в levels → дефолт).
+        let job = c
+            .build(&recipes, &TmpTexts, &mk(Some("xxx"), "3d"))
+            .expect("ок");
+        assert_eq!(job.detail, "mid");
+        // Без defaultLevel — первый уровень в порядке файла (SelfTest.cs:185).
+        let job = c.build(&recipes, &TmpTexts, &mk(None, "3d2")).expect("ок");
+        assert_eq!(job.detail, "high");
+    }
 }

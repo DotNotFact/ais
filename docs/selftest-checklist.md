@@ -2,7 +2,9 @@
 
 Источник: `D:\AI\app\src\SelfTest.cs` (55 КБ, 601 строка). Аудит: read-only сабагент,
 2026-12-05, фаза 1 (реверс-инжиниринг). Якоря 497 / 121 / 266 / 43–46 сверены с диском
-точечно (команда тимлида) — совпадают.
+точечно (команда тимлида) — совпадают. Сверено с диском повторно в задаче 3.6 (2026-12-06):
+601 строка, 125 проверок — совпадает. Срез статусов покрытия — «Задача 3.6 — статусы
+покрытия» ниже; полный порт SelfTest.cs — фаза 8.
 
 **Семантика команды** (`SelfTest.cs:7–11, 106–113`): `aistudio selftest [--full]` —
 11 доменных тестов во временных папках, затем пробы окружения (программы, рецепты,
@@ -19,6 +21,143 @@ studio-media = 2 напрямую (nvidia-smi №15, props Remotion №125; ре
 **Требуют живого железа/сервисов — отложить до cutover (SKIP с причиной):** №8 (Remotion),
 №12–13 (Ollama), №15 (nvidia-smi), №16–17 (генерации через ComfyUI/Blender/TTS/film);
 existence-пробы №1–7 формально headless, но смысл только с установленными движками.
+(Группировки выше — план фазы 1; фактические статусы задачи 3.6 — см. раздел
+«Задача 3.6 — статусы покрытия».)
+
+## Задача 3.6 — статусы покрытия (2026-12-06)
+
+Срез всех 125 проверок → статус. Принцип среза: фаза 3 = 6 областей зелёные (DoD C.7 «3 Ядро»)
++ gap-тесты дописаны; **полный порт SelfTest.cs — фаза 8** (TODO.md «Полный selftest»;
+parity-map:19, 94). Статусы:
+
+- **covered** — есть Rust-тест (имя + файл крейта);
+- **deferred** — фаза 8 (полный порт SelfTest) или другая фаза + причина;
+- **n/a** — вне области Rust-ядра (живые сервисы/железо, Windows-процессы) + причина;
+- **gap\*** — должна была быть покрыта, теста не было → gap закрыт в 3.6 (тест дописан,
+  тривиальный и безопасный; проверен мутацией — «сломал код — тест покраснел»).
+
+### Сводные счётчики
+
+| Статус | Кол-во | Примечание |
+|---|---|---|
+| covered | 20 | из них 6 — gap\*, закрыты в 3.6 |
+| deferred | 100 | фаза 8 / «Расширение фазы 3» / owner-loop (3.3 deferred) |
+| n/a | 5 | живые сервисы/железо/Windows-процессы — SKIP до cutover |
+| **Итого** | **125** | |
+
+| Область | Проверок | covered | deferred | n/a | gap\* |
+|---|---|---|---|---|---|
+| recipes (#9, #10, #33–47) | 17 | 3 | 14 | 0 | 1 (#39) |
+| queue (#85–90, #97–111) | 21 | 13 | 8 | 0 | 5 (#86, #90, #106, #107, #109) |
+| sandbox (#11, #28–32) | 6 | 0 | 6 | 0 | 0 |
+| licenses | 0 | — | — | — | область закрыта Rust-тестами (проверок SelfTest нет) |
+| settings | 0 | — | — | — | область закрыта Rust-тестами (проверок SelfTest нет) |
+| projects (#91–96) | 6 | 4 | 2 | 0 | 0 |
+| прочие (#1–8, #12–27, #48–84, #112–125) | 75 | 0 | 70 | 5 | 0 |
+| **Итого** | **125** | **20** | **100** | **5** | **6** |
+
+### recipes — #9, #10, #33–47 (17 проверок)
+
+| # | Проверка | Статус | Rust-тест / причина |
+|---|----------|---------|---------------------|
+| 9 | каждый рецепт: графы, промпты, файлы моделей (Plugins.Check) | deferred | Plugins.Check — I/O (файлы, object_info, GPU); TODO.md «3.2 deferred (d)»; полный порт — фаза 8 |
+| 10 | плагины читаются (Plugins.Broken пуст) | covered | plugins.rs: broken_json_is_rejection, no_key_rejected, key_must_match_folder, key_must_be_free, version_required, check_order_matches_csharp, valid_manifest_accepted; load.rs: broken_item_skipped_others_load. Plugins.Append (обход папок) — deferred (TODO.md «3.2 deferred (d)») |
+| 33 | рецепт 3D: уровни, граф или скрипт Blender | covered | load.rs: real_recipe_3d_levels_and_set (уровни реального снимка); recipe.rs: mesh_level_defaults_match_csharp, camel_case_fields_parse (поля workflow/postScript). Existence файлов — см. #9 (deferred) |
+| 34–38 | по уровню: DecimateMesh/BakeNormal/LoadImage/Remesh — обход графа | deferred | обход графа реального рецепта — полный порт SelfTest (фаза 8). Механизм патча покрыт: workflow_patch.rs (20 тестов: set_by_title, set_image, coerce, ветки ошибок) |
+| 39 | уровень по умолчанию (Job.Level) | gap\* | build_job.rs: detail_level_selection_matches_csharp (новый в 3.6; Program.cs:231 / SelfTest.cs:185). Мутация: снят guard contains_key — тест покраснел |
+| 40–47 | RefineTest: промпт, концепт, сырой меш, советы по отчёту | deferred | Refine3D не портирован (IMPLEMENTATION_PLAN.md:205–216 «Расширение фазы 3»; TODO.md «3.2 deferred (a)» — mesh refine); фаза 8 |
+
+### queue — #85–90, #97–111 (21 проверка)
+
+| # | Проверка | Статус | Rust-тест / причина |
+|---|----------|---------|---------------------|
+| 85 | массовая смена голоса: изменено 1, отказов 4 | covered | ops.rs: voice_sets_payload_voice_id; queue.rs: edit_verbatim_reasons (done/running/нет такой задачи); ops.rs: pause_unpause_only_unstarted. Правила film SetVoice (QueueOps.cs:59–62 «голос уже начитан») — deferred (TODO.md «3.3 deferred») |
+| 86 | голос записан только в целевую задачу | gap\* | ops.rs: voice_applies_only_to_listed_ids (новый в 3.6; SelfTest.cs:421). Мутация: bulk по всем id — тест покраснел |
+| 87 | несуществующий голос отклонён | deferred | валидация по библиотеке голосов (QueueOps.cs:31–33 Voices.Find) — библиотека не портирована (IMPLEMENTATION_PLAN.md:205–216); фаза 8 |
+| 88 | пауза bulk: изменено 2, status=paused, !Auto | covered | ops.rs: pause_unpause_only_unstarted, pause_already_paused_returns_reason. !Auto — проставляется в коде (ops.rs:76; set_hold — queue.rs:451), отдельного ассерта нет (NIT — рекомендация в отчёте 3.6) |
+| 89 | снятие паузы → waiting, без ▶ не стартует | covered | ops.rs: unpause_not_paused_returns_reason; queue.rs: next_runnable_no_start_no_auto_returns_none |
+| 90 | голос пережил перезапуск | gap\* | queue.rs: restart_preserves_count_group_steps_and_voice (новый в 3.6; SelfTest.cs:429). Мутация: payload → Null в from_json (item.rs) — покраснел на voice-ассерте |
+| 97 | пакетные задачи не стартуют без ▶ | covered | queue.rs: next_runnable_no_start_no_auto_returns_none (SelfTest.cs:471) |
+| 98 | одиночная (auto) стартует сразу | covered | queue.rs: next_runnable_auto_waiting_returns_some_without_start (Queue.cs:162) |
+| 99–104 | ▶ группы B; ⏸ группы; ▶ всех по порядку; «следующей»; ↓; ⏸ карточки | deferred | owner-loop не портирован: Start/Pause(group)/Move/PauseItem (parity-map:13 TODO; TODO.md «3.3 deferred» — owner-loop, ▶ только владелец); фазы 4/7 |
+| 105 | TryClaim — гонка | deferred | TryClaim — owner-loop (TODO.md «3.3 deferred»); переходы cancel/hold покрыты: queue.rs: cancel_and_hold_transitions |
+| 106 | после рестарта задач 4 из 4 | gap\* | queue.rs: restart_preserves_count_group_steps_and_voice (новый в 3.6; SelfTest.cs:488). Мутация: group убран из to_json (item.rs) — покраснел на group-ассерте |
+| 107 | шаги идущей задачи пережили рестарт (running→waiting, done цел, sec=12) | gap\* | queue.rs: restart_preserves_count_group_steps_and_voice (новый в 3.6; SelfTest.cs:490). Мутация: убрана нормализация шагов (queue.rs, Queue.cs:105) — покраснел на step-ассерте |
+| 108 | после рестарта очередь не идёт без ▶ | covered | queue.rs: next_runnable_no_start_no_auto_returns_none, auto_not_serialized_after_restart (SelfTest.cs:491) |
+| 109 | группа переживает перезапуск | gap\* | queue.rs: restart_preserves_count_group_steps_and_voice (новый в 3.6; SelfTest.cs:492). Мутация: group убран из to_json — покраснел на group-ассерте |
+| 110 | queue.json.bak существует | covered | queue.rs: atomic_write_leaves_no_corrupt_main_file |
+| 111 | битый queue.json поднялся из .bak | covered | queue.rs: corrupt_main_file_recovers_from_bak (SelfTest.cs:497; Queue.cs:80–84) |
+
+### sandbox — #11, #28–32 (6 проверок)
+
+| # | Проверка | Статус | Rust-тест / причина |
+|---|----------|---------|---------------------|
+| 11 | песочница: у кандидатов есть цель, кейсы → рецепты | deferred | Lab (app\labs: Candidates/Cases/TargetPath) не портирован (IMPLEMENTATION_PLAN.md:205–216 «Расширение фазы 3» — Lab A/B promote/rollback); фаза 8 |
+| 28 | кандидат image.v9.md → image.md | deferred | разбор Lab не портирован — см. #11 |
+| 29–30 | битый cases.json: ошибка + остальные грузятся | deferred | разбор Lab не портирован — см. #11 |
+| 31–32 | Rollback восстановил прежний image.md | deferred | Lab.Rollback не портирован — см. #11 |
+
+Примечание: песочница путей InProject (BuildJob; Program.cs:216–225) — отдельная область,
+прямых проверок SelfTest.cs нет; покрыта в 3.2: sandbox.rs (6 тестов), build_job.rs
+(песочничные гейты), tests/sandbox_buildjob.rs (5).
+
+### licenses — проверок SelfTest.cs нет
+
+Лицензии в SelfTest.cs не проверяются напрямую. Область закрыта Rust-тестами (DoD 3.1/3.2):
+license.rs: truth_table_all_seven_conditions, truth_table_negatives (Recipes.cs:254–261);
+tests/public_api.rs: license_ok_spot_table_via_public_api, real_recipes_licenses_pass_license_ok;
+load.rs: real_recipes_licenses_all_allowed; build_job.rs: license_gate_in_plugin_problems;
+tests/sandbox_buildjob.rs: license_gate_is_single_and_verbatim.
+Мутации: 3.1 ×3 (cc0/StartsWith/positive) + 3.6 ×1 (регистронезависимость) — всё краснело.
+
+### settings — проверок SelfTest.cs нет
+
+SelfTest.cs использует поля Settings (пути), но поведение настроек не проверяет. Область
+закрыта Rust-тестами (DoD 3.4): settings.rs — 21 тест (дефолты 21 поля дословно, 10
+производных путей, Component::full_path, устойчивость load, снимок реального settings.json,
+календарь Хиннанта). Мутации: 3.4 ×5 — всё краснело.
+
+### projects — #91–96 (6 проверок)
+
+| # | Проверка | Статус | Rust-тест / причина |
+|---|----------|---------|---------------------|
+| 91 | проект по теме: «Пониал» → ponial | covered | projects.rs: resolve_verbatim_selftest_438_440 (SelfTest.cs:438–440) |
+| 92 | Istok/«Реклама» → istok с брендом | covered | projects.rs: resolve_verbatim_selftest_438_440 (id=istok + brand) |
+| 93 | явный проект главнее темы | covered | projects.rs: resolve_verbatim_selftest_438_440; build_job.rs: project_resolution_explicit_then_topic_match_then_active |
+| 94 | пустое имя / относительный путь — отказ | covered | projects.rs: validate_verbatim_messages_and_order («У проекта нужно имя.» + «нужен полный путь…», Projects.cs:118–135); add_slug_trim_collision_and_fields |
+| 95–96 | конспект «★ Важно» без потери конца | deferred | Lesson.CondenseDoc не портирован (IMPLEMENTATION_PLAN.md:205–216 — Lesson); фаза 8 |
+
+### прочие — #1–8, #12–27, #48–84, #112–125 (75 проверок)
+
+| # | Проверка | Статус | Причина |
+|---|----------|---------|---------|
+| 1–7 | пробы существования движков/инструментов (Python, ffmpeg, скрипты, шрифт, Blender) | deferred | пробы окружения — порт вместе со studio-cli selftest (фаза 8; TODO.md «Полный selftest»); в чистом окружении — SKIP (движков нет) |
+| 8 | шаблон уроков Remotion (optional) | deferred | см. #1–7; optional — нет файла → SKIP, не сбой (SelfTest.cs:46–48) |
+| 12–13 | Ollama отвечает / модель есть | n/a | живой HTTP-сервис — SKIP до cutover (фазы 4/10); вне Rust-ядра |
+| 14 | свободно > 20 ГБ на OutputRoot | deferred | проба диска (DriveInfo) — studio-cli selftest (фаза 8) |
+| 15 | GPU отвечает nvidia-smi | n/a | Windows-процесс + живое железо — SKIP до cutover (фаза 4) |
+| 16–17 | (--full) сервер окна поднялся / генерации поставлены в очередь | n/a | Windows-процесс (Process.Start, SelfTest.cs:593–600) + живые движки; e2e — фаза 8 на железе владельца; без железа — SKIP. Генерации только СТАВЯТСЯ в очередь, ждут ▶ (решение 19.10.2026) |
+| 18–27 | телеметрия: типы сбоев по тексту | deferred | Telemetry не портирован (IMPLEMENTATION_PLAN.md:205–216 «Расширение фазы 3»); фаза 8 |
+| 48–60 | Keep «★ Важно»: автоуборка только просроченного | deferred | Keep не портирован (там же); фаза 8 |
+| 61–84 | Review: пары голосов, наборы картинок, Elo | deferred | Reviews не портирован (там же; фаза 6 UI «Сравнить» / фаза 8) |
+| 112–116 | Film: пропуск готовых шагов, пауза, стоп сейчас | deferred | Film не портирован (там же — Lesson/Film); фаза 8 |
+| 117–124 | Lesson: сценарий, код из doc.md, транслит, разметка демо | deferred | Lesson не портирован (там же); фаза 8 |
+| 125 | props шаблона Remotion: 300 кадров, главы | deferred | studio-media (parity-map:94 — studio-media = 2 напрямую); фазы 4/8 |
+
+### Gap\*, закрытые в 3.6 (6 проверок, 3 новых теста)
+
+| Проверка | Тест (новый в 3.6) | Мутация |
+|---|---|---|
+| #39 | studio-core build_job.rs: detail_level_selection_matches_csharp | снят guard `contains_key` (build_job.rs:325) — покраснел |
+| #86 | studio-queue ops.rs: voice_applies_only_to_listed_ids | bulk по всем id очереди вместо выбранных — покраснел |
+| #90, #106, #107, #109 | studio-queue queue.rs: restart_preserves_count_group_steps_and_voice | group убран из to_json (item.rs) — покраснел на group-ассерте restart-теста («группа потерялась») и на json_keys_are_camel_case_parity; payload → Null (item.rs) — покраснел на voice-ассерте; нормализация шагов убрана (queue.rs, Queue.cs:105) — покраснел на step-ассерте |
+
+Счётчики тестов: studio-core 138 → 139; studio-queue 35 → 37; workspace 182 → 185.
+Мутаций в 3.6 — 9 правок кода: три продуктовые области, не мутация-тестированные в 3.3–3.5
+(licenses, recipes, sandbox) + 6 верификаций новых gap-тестов (ключевые ассерты каждого
+покраснели от отдельной мутации; ассерт «4 из 4» в restart-тесте отдельной мутацией не
+проверялся — логика подсчёта дополнительно покрыта .bak-тестами). Все краснели, все откачены,
+сьют зелёный (verify GREEN exit 0, SKIP ≠ PASS: size-gate ×2 — существовавшее состояние).
 
 ## Чек-лист
 

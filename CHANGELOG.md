@@ -212,6 +212,31 @@
   cargo fmt, 1 красный из бюджета 2; UNVERIFIED-заявление — текущий GREEN подтверждён
   ревьюером). Закоммичено.
 
+- Фаза 3 (задача 3.6, studio-core tests + чек-лист): зелёные тесты + срез чек-листа
+  SelfTest.cs. `docs/selftest-checklist.md` — расширен НА МЕСТЕ (аудит фазы 1 сохранён,
+  коммит 6bc3b3c): новая секция «Задача 3.6 — статусы покрытия (2026-12-06)»: все 125
+  проверок SelfTest.cs (601 строка) со статусами — covered 20 / deferred 100 / n/a 5;
+  per-check таблицы по областям (recipes 17, queue 21, sandbox 6, projects 6,
+  licenses/settings 0 — закрыты Rust-тестами 3.1/3.4, прочие 75). Принцип среза:
+  полный порт SelfTest — фаза 8. Найдены gap → закрыты 3 новыми тестами (test-only
+  добавления, продуктовый diff 0): `build_job.rs::detail_level_selection_matches_csharp`
+  (#39, Program.cs:231/SelfTest.cs:185 — 4 ветки: известный уровень как дан, default,
+  неизвестный→default, без default→первый в порядке файла);
+  `ops.rs::voice_applies_only_to_listed_ids` (#86, SelfTest.cs:421 — голос только
+  целевым списком id); `queue.rs::restart_preserves_count_group_steps_and_voice`
+  (#90+#106+#107+#109, SelfTest.cs:429/488/490/492 — после перезапуска 4 из 4, группа,
+  шаги (done цел, sec=12 через EPSILON, running→waiting Queue.cs:105), голос в payload;
+  restart_copy — реальное чтение/запись файла + load, SelfTest.cs:486–487).
+  Мутации ×9 (3 продуктовых области: licenses to_lowercase, recipe faces 20000→2000,
+  sandbox разделитель '\' + 6 верификаций gap-тестов) — все краснели на сломанном коде
+  и откатаны точечно. Тесты: studio-core 139 (+1), studio-queue 37 (+2), cli 9,
+  workspace 185 (+3) — все зелёные. verify.ps1 GREEN (exit 0; SKIP ×2 size-gate —
+  SKIP ≠ PASS; red_streak 0). Изолированное ревью d30996e8 (~8 мин): «ГОТОВО» —
+  независимый пересчёт 20/100/5=125 (покрытие #1–125 полное), 23 проверки сверены с
+  C#-якорями, 36 covered-тестов grepped, гейты перезапущены; MINOR (checklist:74/77 —
+  неверное имя теста pause_unstarted_only → pause_unpause_only_unstarted, ops.rs:139)
+  исправлен тимлидом; README.md дополнен строкой индекса чек-листа. Закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

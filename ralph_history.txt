@@ -179,3 +179,16 @@ studio-core 138, workspace 182 (cli 9 + core 138 + queue 35); изолир. ре
 чек-листа SelfTest.cs → docs/selftest-checklist.md; полный порт SelfTest — фаза 8) —
 первая задача следующей сессии; затем owner-loop (start/pause/▶/TryClaim/перечитывание
 при ▶); cargo-deny-гейт отложен (docs/deferred.md).
+
+Обновление 14:35: 3.6 завершена — core-DoD фазы 3 закрыт, 6/6.
+docs/selftest-checklist.md расширен на месте (аудит фазы 1 сохранён, 6bc3b3c):
+125 проверок SelfTest.cs (601 строка) → covered 20 / deferred 100 / n/a 5;
+6 gap → 3 новых теста (test-only: build_job +39, ops +59, queue +123; продуктовый
+diff 0); мутации ×9 (licenses/recipes/sandbox + 6 верификаций gap) все краснели и
+откатаны; workspace 185 зелёный; verify GREEN (red_streak 0); изолир. ревью
+d30996e8 «ГОТОВО» (независимый пересчёт 20/100/5=125, 23 проверки против C#,
+36 тестов grepped; MINOR имя теста — исправил тимлид; README — строка индекса
+добавлена).
+Дальше: Расширение фазы 3 ждёт панели владельца (7 вопросов, RESEARCH-MEDIA §7);
+по плану — фасад 7.1 (требует фазу 3 — закрыта) или owner-loop (TODO «3.3
+deferred»: Start/Pause/Move/TryClaim/▶); cargo-deny — отложен (docs/deferred.md).

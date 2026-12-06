@@ -240,4 +240,63 @@ mod tests {
         assert_eq!(res.changed, 0);
         assert_eq!(res.skipped[0].1, "не на паузе");
     }
+
+    #[test]
+    fn voice_applies_only_to_listed_ids() {
+        // Gap 3.6 (#86, SelfTest.cs:421): голос пишется ТОЛЬКО в целевые задачи —
+        // задача не из списка ids не тронута.
+        let q = tmp_queue("voice_only");
+        let a = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                "2026-12-06T10:00:00".into(),
+            )
+            .expect("a");
+        let b = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "B".into(),
+                false,
+                "2026-12-06T10:00:00".into(),
+            )
+            .expect("b");
+        let c = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "C".into(),
+                false,
+                "2026-12-06T10:00:00".into(),
+            )
+            .expect("c");
+        let res = bulk(
+            &q,
+            BulkOp::Voice,
+            &[a.id.clone(), b.id.clone()],
+            "gemma",
+            500,
+        )
+        .expect("voice");
+        assert_eq!(res.changed, 2, "голос записан обеим задачам из списка");
+        assert_eq!(
+            q.find(&a.id).expect("a").payload["voiceId"].as_str(),
+            Some("gemma")
+        );
+        assert_eq!(
+            q.find(&b.id).expect("b").payload["voiceId"].as_str(),
+            Some("gemma")
+        );
+        assert_eq!(
+            q.find(&c.id).expect("c").payload.get("voiceId"),
+            None,
+            "задача не из списка не тронута"
+        );
+    }
 }
