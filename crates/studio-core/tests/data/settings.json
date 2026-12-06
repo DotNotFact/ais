@@ -1,0 +1,23 @@
+{
+  "AiRoot": "D:\\AI",
+  "ComfyUrl": "http://127.0.0.1:8188",
+  "OllamaUrl": "http://127.0.0.1:11434",
+  "LlmModel": "gemma4:12b",
+  "LlmTemperature": 0.4,
+  "Ffmpeg": "C:\\Program Files\\ShareX\\ffmpeg.exe",
+  "ComfyStartTimeoutSec": 600,
+  "RewriteMode": "auto",
+  "ClaudeModel": "claude-fable-5-1",
+  "ClaudeEffort": "max",
+  "ClaudeExe": "",
+  "ReviewSteps": false,
+  "DefaultCount": 2,
+  "TtsPrep": true,
+  "ComfyArgs": "",
+  "AutoJudge": true,
+  "AutoCleanDays": 7,
+  "CodeFont": "C:\\Windows\\Fonts\\CascadiaMono.ttf",
+  "StressDictFile": "stress_istok.json",
+  "LessonVideoDir": "D:\\Projects\\Local\\PetProjects\\Ponial\\lesson-video",
+  "BlenderExe": "D:\\AI\\Blender52\\blender-5.2.2-windows-x64\\blender.exe"
+}

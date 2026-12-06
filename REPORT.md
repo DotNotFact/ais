@@ -335,3 +335,25 @@ ASSUMPTIONS: атомарная запись — два rename вместо File
 случай — потеря одного поколения состояния, .bak поднимается при Load); save()/add() → Result
 fail-loud (C# проглатывает IOException — Queue.cs:140–142); лимит bulk — параметр вызывающему
 (500 — QueueOps.cs:19; источник settings.queue_bulk_limit — 3.4).
+
+## 14. Фаза 3 — studio-core: задача 3.4 (2026-12-06)
+
+Настройки (studio-core): settings.json (ВСЕ числа, включая доп. — DaemonPort=8191,
+QueueBulkLimit=500, VramMutexGb=14.4, 11 health_* порогов), 10 производных путей дословно,
+дефолты Settings.cs:9–42, load без падений (карантин .corrupt, BUSY_WARNING, BOM,
+stale-rewrite), атомарный save (два rename — отклонение, decisions.md), Component::full_path
+(Recipes.cs:303–304). +22 теста (studio-core 113, workspace 157); мутации ×5. Изолированное
+ревью 0c434c14: «ГОТОВО» (календарь Хиннанта сверен с оракулом .NET DateTime; снимок
+реального settings.json — SHA256 сверен, без секретов). verify.ps1 GREEN (exit 0;
+SKIP ×2 size-gate — SKIP ≠ PASS). Закоммичено.
+
+UNKNOWN: есть ли у владельца на машине ключи settings.json сверх снимка (снимок 06.12.2026,
+21 поле; неизвестные ключи serde игнорирует — load не упадёт); точное поведение File.Replace
+на том же томе (принята rename-схема — решение 3.3); потребители доп. чисел не подключены
+(studio-cli DAEMON_PORT const main.rs:35, queue bulk limit — TODO, последующие задачи).
+ASSUMPTIONS: `tests/data/settings.json` как fixture — снимок реального файла, без
+учёток/ключей/токенов (пути, localhost-URL, числа, имена моделей), provenance 06.12.2026;
+CRLF нормализуется git в LF (.gitattributes *.json eol=lf) — на тесты не влияет
+(include_str! + JSON-парсинг); атомарный save — два rename вместо File.Replace (окно —
+при смерти процесса основной файл отсутствует → дефолты, прежнее состояние в .bak для
+ручного возврата; паритет с C# Load — настройки не авто-восстанавливаются).

@@ -9,10 +9,16 @@
 //! (решение C7), плагины (валидация манифеста), [`workflow_patch`] и загрузка
 //! `recipes.json` (JSON с `//` комментариями — json5).
 //!
+//! Задача 3.4 — настройки: [`Settings`] (дефолты дословно из `Settings.cs`, имена полей —
+//! `PascalCase`-`settings.json` через json5, производные пути, загрузка/сохранение: занятый/битый
+//! файл → дефолты + [`Settings::load_warning`]); ВСЕ числа студии — из конфига (порт демона,
+//! таймауты, пороги VRAM/Health, лимит bulk очереди 500), не хардкод в коде (AGENTS.md:30).
+//!
 //! Зависимости от других задач (НЕ реализовано здесь): резолв промптов `PromptPath`
-//! (Projects.cs:98–104) — 3.5; `Component::full_path`/`size_mb` и пути из настроек — 3.4;
-//! обход папки плагинов (`Plugins.Append`) — отложен; `Plugins.Check` — чистая часть
-//! (файлы/ноды `object_info`/лицензии) в [`build_job`], VRAM/диск — 3.4.
+//! (Projects.cs:98–104) — 3.5; `Component::size_mb` (диск + 30-секундный кэш,
+//! Recipes.cs:310–327) — вызывающая сторона (урок 3.2: I/O вне studio-core); обход папки
+//! плагинов (`Plugins.Append`) — отложен; `Plugins.Check` — чистая часть
+//! (файлы/ноды `object_info`/лицензии) в [`build_job`], VRAM/диск — 3.4+.
 
 pub mod build_job;
 pub mod license;
@@ -20,6 +26,7 @@ pub mod load;
 pub mod plugins;
 pub mod recipe;
 pub mod sandbox;
+pub mod settings;
 pub mod workflow_patch;
 
 pub use build_job::{
@@ -30,6 +37,7 @@ pub use load::{BrokenEntry, LoadedRecipes, load_recipes};
 pub use plugins::{PluginRejection, validate_plugin_manifest};
 pub use recipe::{Component, Engine, Kind, MeshLevel, PluginRequires, Recipe, resolve_recipe_path};
 pub use sandbox::{FsFacts, Project, Sandbox, current_dir, full_path, under};
+pub use settings::{Settings, SettingsError};
 pub use workflow_patch::{
     PatchError, Workflow, class_types, coerce, parse_workflow, set_by_title, set_everywhere,
     set_image, set_prompt, try_set_by_title,

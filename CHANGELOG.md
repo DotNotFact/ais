@@ -154,6 +154,34 @@
   Cargo.toml newline — автор заявил фикс фактически без него, исправлен в финальном раунде;
   step_state_round_trip — возвращено полное равенство). verify.ps1 GREEN (exit 0); закоммичено.
 
+- Фаза 3 (задача 3.4, studio-core): настройки — settings.json (ВСЕ числа), производные
+  пути, дефолты. `Settings` (settings.rs): 21 поле C# (PascalCase) + доп. числа (DaemonPort=8191 —
+  studio-cli main.rs:35; QueueBulkLimit=500 — QueueOps.cs:19; VramMutexGb=14.4 — AGENTS.md:25;
+  11 health_* порогов — Health.cs; parity-map:132/145); дефолты дословно Settings.cs:9–42;
+  10 производных путей дословно Path.Combine (Settings.cs:44–55, включая историческое
+  «python_embeded»). load() никогда не падает: нет файла → дефолты + создание файла; каталог
+  на месте файла → дефолты (File.Exists-паритет); занят → BUSY_WARNING дословно
+  (Settings.cs:101); битый → карантин `.corrupt-yyyyMMdd-HHmmss` (106) + два дословных
+  предупреждения (109–111); «null» → дефолты (95); BOM снимается; stale-rewrite (перезапись
+  только если текст != сериализация — 114–119). save(): tmp=`<file>.<pid>.tmp`, запись
+  ЦЕЛИКОМ → rename(file→.bak) → rename(tmp→file) (отклонение от File.Replace — в std аналога
+  нет, decisions.md); при ошибке tmp удаляется (Settings.cs:81). ensure_dirs (logs/runs) —
+  вынесен из load (граница крейта «без I/O кроме settings»; CLI-стартап обязан вызывать —
+  TODO). Календарь без зависимостей (алгоритм Хинنانта — сверен с оракулом .NET DateTime:
+  високосные 2000/2100/1900, границы суток, отрицательные дни). `Component::full_path`
+  (recipe.rs) — дословно Recipes.cs:303–304 (пусто→None, абсолютный→как есть, иначе
+  comfy_root\models через resolve_recipe_path). `tests/data/settings.json` — снимок реального
+  D:\AI\app\settings.json (06.12.2026, SHA256 сверен, без секретов; include_str!).
+  Тесты: +22 (studio-core 113 = 104 lib + 4 public_api + 5 sandbox; workspace 157): дефолты
+  по каждому полю, производные пути, числа только из конфига, устойчивость load (все ветки),
+  атомарный save с .bak, full_path (4 ветки). Мутации ×5: дефолт 2→3, tts-venv→tts_env,
+  отключён rename→.bak, карантин всегда None, фильтр пустой строки в full_path — все RED,
+  восстановлены. На этапе разработки пойман реальный баг автора: stamp_utc с двоеточиями
+  ломал rename на Windows (исправлен). Изолированное ревью 0c434c14: «ГОТОВО» (MINOR-1 —
+  два rename вместо File.Replace → decisions.md + комментарий исправлен тимлидом; NIT:
+  снимок CRLF — git нормализует; UTF-16 не поддержан — карантин, безопасно).
+  verify.ps1 GREEN (exit 0); закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

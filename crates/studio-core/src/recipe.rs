@@ -5,7 +5,9 @@
 //!
 //! Чистый домен: без I/O. Поля хранят значения как в C# (голые имена промптов/воркфлоу);
 //! резолв промптов через проекты (`PromptPath`, Projects.cs:98–104) — задача 3.5;
-//! `Component::full_path`/`size_mb` (нужны настройки, `ComfyRoot`) — задача 3.4.
+//! `Component::full_path` (нужен `ComfyRoot` из настроек) — реализован в 3.4;
+//! `Component::size_mb` (диск + 30-секундный кэш) — вызывающая сторона (3.2 урок: I/O вне
+//! studio-core).
 
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::license::license_ok;
+use crate::settings::Settings;
 
 /// Kind рецепта — подпапка `output\` (Recipes.cs:20–21; parity-map:63).
 /// В C# — строка с дефолтом «Images»; здесь строгий enum (см. deviation-заметку в отчёте 3.1:
@@ -103,10 +106,25 @@ impl Component {
     /// `Commercial` вычисляется из `License`, а не парсится из данных.
     ///
     /// C#-паритет: `public bool Commercial => Plugins.LicenseOk(License);`.
-    /// `full_path`/`size_mb` (Recipes.cs:303–327) — нужен `ComfyRoot` из настроек (3.4) и I/O.
     #[must_use]
     pub fn commercial(&self) -> bool {
         license_ok(&self.license)
+    }
+
+    /// Полный путь файла модели (Recipes.cs:303–304): пустой `file` → `None`;
+    /// абсолютный — как есть; иначе — `ComfyRoot\models\<file>`.
+    ///
+    /// C#-паритет: `string.IsNullOrEmpty(File) ? null : Path.IsPathRooted(File) ? File :
+    /// Path.Combine(s.ComfyRoot, "models", File)`. Различие `IsPathRooted`/`is_absolute`
+    /// (UNC/«\foo») — как в [`resolve_recipe_path`].
+    ///
+    /// `size_mb` (Recipes.cs:310–327: 30-секундный кэш + обход диска) — вне studio-core
+    /// (I/O кроме settings запрещён, AGENTS.md крейта): вызывающая сторона реализует его
+    /// трейтом (урок 3.2: `FileTexts`/`FsFacts`).
+    #[must_use]
+    pub fn full_path(&self, s: &Settings) -> Option<PathBuf> {
+        let file = self.file.as_deref().filter(|f| !f.is_empty())?;
+        Some(resolve_recipe_path(file, &s.comfy_root().join("models")))
     }
 }
 
@@ -265,6 +283,7 @@ pub fn resolve_recipe_path(p: &str, base_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Settings;
     use serde_json::json;
 
     #[test]
@@ -435,6 +454,44 @@ mod tests {
         assert_eq!(
             resolve_recipe_path("workflows\\flux2.json", base),
             PathBuf::from(r"D:\AI\app\workflows\flux2.json")
+        );
+    }
+
+    #[test]
+    fn component_full_path_resolves_against_comfy_root() {
+        // Recipes.cs:303–304: пусто — None; абсолютный — как есть; иначе ComfyRoot\models\<file>.
+        let s = Settings::default(); // ai_root = D:\AI → comfy_root = D:\AI\ComfyUI\ComfyUI
+        let none: Component = serde_json::from_value(json!({})).expect("component");
+        assert!(none.full_path(&s).is_none(), "file отсутствует — None");
+        let empty: Component = serde_json::from_value(json!({ "file": "" })).expect("component");
+        assert!(
+            empty.full_path(&s).is_none(),
+            "пустая строка — None (C# IsNullOrEmpty)"
+        );
+        let rel: Component =
+            serde_json::from_value(json!({ "file": "checkpoints\\flux2klein.safetensors" }))
+                .expect("component");
+        assert_eq!(
+            rel.full_path(&s),
+            Some(PathBuf::from(
+                r"D:\AI\ComfyUI\ComfyUI\models\checkpoints\flux2klein.safetensors"
+            ))
+        );
+        let abs: Component =
+            serde_json::from_value(json!({ "file": "D:\\other\\model.safetensors" }))
+                .expect("component");
+        assert_eq!(
+            abs.full_path(&s),
+            Some(PathBuf::from(r"D:\other\model.safetensors"))
+        );
+        // Производный путь следует за ai_root (настройки — источник, не хардкод):
+        let mut s2 = Settings::default();
+        s2.ai_root = r"E:\Studio".to_string();
+        assert_eq!(
+            rel.full_path(&s2),
+            Some(PathBuf::from(
+                r"E:\Studio\ComfyUI\ComfyUI\models\checkpoints\flux2klein.safetensors"
+            ))
         );
     }
 }
