@@ -486,3 +486,99 @@ ASSUMPTIONS: zero-deps допустим для DoD фазы 5 (рантайм-к
 шаблонов готов» (визуальная часть ui-qa — фаза 6); Bayer 4×4 стандартная (бриф задаёт только
 имя паттерна); палитры/числа — только из ПРОМПТ:557–592 + Котик.txt (якоря реальны, сверены
 ревьюером).
+
+## 19. Фаза 4 — studio-media: адаптеры движков + VRAM-мьютекс (2026-12-06/08)
+
+DoD C.7 «4 Движки» (медиа-часть; п.5 order_of_work): адаптеры ComfyUI /prompt + WS-прогресс,
+Ollama /api/chat, TTS-сборка, VRAM-мьютекс. Пункты DoD на живом железе (движки, VRAM-замеры) —
+SKIP «отложено до cutover» по правилу ПРОМПТ:620 (движки без владельца не запускались);
+watchdog/сироты процессов — волна studio-proc (proc-часть C.7 «4 Движки»). Реализовано:
+ComfyClient (comfy.rs, 998) — POST /prompt дословно (порядок ключей C# JsonObject), один retry
+при retryable, outputs (temp-пропуск/subfolder/distinct), фоновый VRAM-сэмплер /system_stats,
+put_input, interrupt/delete_from_queue/free без cancel-токена (очистка VRAM обязана уйти в провод
+даже после отмены владельца — Program.cs:741/1208–1212); MediaConfig (config.rs, 109) — все
+хардкоды C# дословно с якорями файл:строка (таймауты/ретраи/num_ctx 8192/keep_alive); рукописный
+HTTP/1.1 (http.rs, 524) поверх TcpStream — таймауты+отмена через select!, без reqwest/hyper
+(малая поверхность зависимостей, полный контроль отмены); WS-клиент RFC 6455 (ws.rs, 370) —
+рукопожатие с проверкой Sec-WebSocket-Accept, фреймы/фрагментация/ping/pong/close, свои
+SHA-1+base64 (без внешних крейтов; expect в либах запрещён — regex исключён, парсеры ручные);
+LlmClient (llm.rs, 343) — /api/chat NDJSON-стрим, keep_alive 0(число)/"2m"(строка) дословно
+(Llm.cs:33,46), images base64, schema>json, loaded (/api/ps, round-to-even), unload без ct
+(Llm.cs:91–94), clean, web_task; TTS (tts.rs, 323) — сборка команд tts_say.py/tts_prep.py
+дословно, разбор PROGRESS/PREP/wav-строк, rename pNN, prep.json (скрипты НЕ запускаются —
+правило 2 CLAUDE.md); VramMutex (vram.rs, 119) — tokio Semaphore(1) в Arc (acquire_owned,
+tokio ≥1.53), порог из Settings::vram_mutex_gb (14.4 ГБ — конфиг, не хардкод; требование
+parity-map:132, в C# нет), VramGuard drop ≈ Release (Program.cs:724), VramBusy дословно
+(Program.cs:721), needs_ollama_unload строго >, parse_vram_csv МиБ→ГБ /1000; plan.rs (77) —
+шов BuildJob: VramAction/FREE_ALL/JUDGE/vram_actions/plan как ДАННЫЕ (воркер исполняет под
+VramMutex) + документирован пробел studio-core (trait EngineSink + RunItem); studio-core не
+тронут (граница media → core). Зависимости (+11/−0 к stub): studio-core (path), thiserror 2,
+serde_json 1, tokio 1 (rt/rt-multi-thread/net/io-util/time/sync/macros), tokio-util 0.7;
+dev-deps нет — харнесс свой (tests/common/mod.rs, 306: test-серверы HTTP/WS/Ollama, моков нет).
+
+Тесты: studio-media 47 (lib 3 [ws.rs] + comfy_client 14 + llm 11 + smoke 2 + tts 12 + vram 5) —
+зелёные; clippy -p studio-media --all-targets -D warnings 0; fmt 0. Мутации ×5 (краснели,
+откачены точечно): /prompt→/promptX → submit_prompt_body_verbatim; retry-guard→false →
+run_connection_lost_retry_succeeds; фильтр "temp"→"temp_never" → run_happy_path_progress_outputs_vram;
+Semaphore(1)→new(8) → vram_mutex_serializes_two_engine_calls + vram_try_lock_busy_verbatim;
+keep_alive UNLOAD(0)→KEEP("2m") → chat_unload_keep_alive_is_number_zero.
+
+Ревью: изолированное 0b9328e1 (06.12): «НЕ ГОТОВО» — MAJOR-1: llm.unload с отменённым токеном
+владельца не доходил до провода (класс: очистка VRAM обязана уйти после отмены, иначе две модели
+в VRAM = OOM); MINOR-1 (чужой prompt_id-кадр → лишний callback, comfy.rs:803–810 против
+Comfy.cs:273), MINOR-2 (executing node=null — Rust завершает без промежуточного репорта ≤99%,
+C# даёт один через Report(), Comfy.cs:282+295). Фикс автора (2e1f5747, ~12–15 мин): llm.rs:281–292 —
+pub async fn unload(&self): параметр cancel убран, внутри свой свежий CancellationToken::new() (:289),
+ошибки глушатся let _ = (паттерн C# Llm.cs:91–94, симметрично ComfyClient::free comfy.rs:355–366);
+док-комментарий :276–280 (Llm.cs:91–94; Program.cs:741/1208–1212; AGENTS.md:25). Регресс-тест
+tests/llm.rs:373–398 unload_reaches_server_even_when_owner_cancelled: владелец-токен отменён до
+вызова (:385), ассерт что /api/generate ДОШЁЛ до провода (:388–391) с телом {model, keep_alive: 0}
+(:393–397). Вызовы обновлены: tests/llm.rs:358/:370/:386, tests/vram.rs:112 (старых вызовов с
+токеном в дереве нет — grep ревьюера). Комментарии comfy.rs:686–690/:753–755 (MINOR-2, поведение
+не тронуто). Тимлид верифицировал: 47/47, clippy/fmt 0, scope = только studio-media, CJK 0,
+verify.ps1 GREEN (06.12 + повтор 07.12). MINOR-1/2 приняты тимлидом с пометкой (decisions.md +
+known-bugs.md). Ре-верификация 0b9328e1 (08.12, независимый повторный прогон по дереву:
+fmt/clippy 0, test 47/47 exit 0): «ГОТОВО» (код крейта) — при условии состава коммита; чек-лист
+(REPORT §19 + decisions + known-bugs + рутина CHANGELOG/TODO/WORKLOG/ralph) закрыт этим коммитом.
+
+Урок харнеса (accept-key цикличность): тест-сервер WS считает Sec-WebSocket-Accept той же
+публичной функцией, что и клиент под тестом (tests/common/mod.rs:217 и src/ws.rs:126–133) —
+интеграционные WS-тесты не могут поймать сломанный accept-key/SHA-1 (сойдутся на одной неверной
+функции). Единственный щит — юнит-RFC-векторы (sha1_rfc3174_vectors,
+ws_accept_matches_rfc6455_example); именно они поймали опечатку константы h2 (0x98BA_CDFE вместо
+0x98BADCFE): интеграционные тесты остались бы зелёными, а живой ComfyUI отклонил бы рукопожатие.
+Записано в known-bugs [Open]; при ревью крейтов с WS учитывать (независимая реализация accept в
+харнессе — будущее).
+
+Баги, пойманные тестами за фазу (честность): (1) опечатка SHA-1 h2 (сломала бы живой WS — см.
+урок выше); (2) класс «cleanup с отменённым токеном не доходит до провода» — сначала в comfy
+(поймал свой тест run_cancelled_cleans_up), потом в llm unload (поймал ревьюер 0b9328e1) — оба
+починены + регресс-тесты. ws_delay харнеса (задержка кадров после 101) — детерминизм VRAM-
+сэмплера в сжатом тесте (в проде ComfyUI молчит секунды — проблемы нет).
+
+SKIP (отложено до cutover — ПРОМПТ:620, правило 2 CLAUDE.md): живые ComfyUI/Ollama/TTS-
+подключения; nvidia-smi/NVML живым процессом (parse_vram_csv покрыт юнит-тестом); исполнение
+tts_say.py/tts_prep.py (покрыты сборка команды + разбор вывода); EnsureStartedAsync/подъём
+движков — волна studio-proc; E2E-генерация через очередь — волна queue/api; VRAM-замеры на живом
+железе владельца — cutover (C.7 «4 Движки»); plan() из BuiltJob не покрыт (шов не построен;
+покрыты vram_actions + константы).
+
+UNKNOWN: random_key (nanos^pid LCG, без rand-крейта — не криптостойко; нужен ли rand — ?);
+числа MediaConfig = C#-хардкоды дословно (выносить ли в settings.json — ?); PROGRESS-парсинг
+ASCII-цифры вручную (.NET \d — Unicode; может ли tts_say.py дать не-ASCII — маловероятно, ?);
+idle-line таймаут llm.chat (60 с между NDJSON-строками) — НЕ ПОКРЫТ тестами (харнесс пишет тело
+разом; idle-first покрыт); порядок WS-кадров живого ComfyUI НЕИЗВЕСТЕН (эталон — модель C#);
+edge-кейсы Ollama NDJSON — ?; put_input имена aistudio_{len:x}_{ticks:x}{ext} при конкурентных
+копированиях (коллизии практически невозможны, под конкурентностью не тестировалось — ?).
+
+ASSUMPTIONS: порог VRAM 14.4 ГБ — требование studio-media (parity-map:132; ПРОМПТ L122/126/157;
+AGENTS.md:25), в C# нет; из Settings::vram_mutex_gb; превышение строгое (>). VramMutex = tokio
+Semaphore(1) ≈ C# SemaphoreSlim(1,1) (Program.cs:14, 721–724). Cleanup-вызовы (comfy
+interrupt/delete/free, llm unload) без ct — C# так же (Comfy.cs:130–144, Llm.cs:91–94).
+keep_alive Ollama: 0 (число) unload / "2m" (строка) иначе — дословно (Llm.cs:33,46). Все
+таймауты/ретраи — C#-хардкоды дословно в MediaConfig (правило «числа только из конфига» = единый
+источник чисел; вынос в settings.json — UNKNOWN). WS-прогресс = модель C#: события WS + опрос
+/queue при тишине (queued(): 3 попытки, при провале Ok(true)). executing node=null и чужой
+prompt_id-кадр — принятые отклонения (decisions/known-bugs). Шва BuildJob нет — plan.rs
+документирует потребность (EngineSink + RunItem); studio-core не тронут. Имена clientId/put_input
+не криптостойки. Закоммичено.

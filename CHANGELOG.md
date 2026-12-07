@@ -270,6 +270,31 @@
   построчно, мутации правдоподобны, сканы чисты. ASSUMPTIONS (skeleton=Pending, автоскрытие
   тоста, mapping кнопки, 4-соседство) — подтвердить в фазе 6/владельцу (NIT-2). Закоммичено.
 
+- Фаза 4 (крейт studio-media, п.5 order_of_work / DoD C.7 «4 Движки» — медиа-часть): адаптеры движков
+  + VRAM-мьютекс. `ComfyClient` (comfy.rs, 998) — POST /prompt дословно (порядок ключей C#
+  JsonObject), WS-прогресс (RFC 6455, рукописные SHA-1/base64), один retry при retryable, outputs
+  (temp-пропуск/subfolder/distinct), фоновый VRAM-сэмплер /system_stats, put_input,
+  interrupt/delete_from_queue/free без cancel-токена (очистка VRAM обязана уйти в провод после
+  отмены владельца); `MediaConfig` (config.rs, 109) — все хардкоды C# дословно с якорями
+  (таймауты/ретраи/num_ctx 8192/keep_alive); рукописный HTTP/1.1 (http.rs, 524) поверх TcpStream
+  (таймауты+отмена через select!, без reqwest/hyper); WS-клиент (ws.rs, 370) — рукопожатие с
+  проверкой Sec-WebSocket-Accept, фреймы/фрагментация/ping/pong/close; `LlmClient` (llm.rs, 343) —
+  Ollama /api/chat NDJSON, keep_alive 0(число)/«2m»(строка) дословно (Llm.cs:33,46), images
+  base64, loaded (/api/ps, round-to-even), unload без ct (Llm.cs:91–94); TTS (tts.rs, 323) —
+  сборка команд tts_say.py/tts_prep.py дословно, разбор PROGRESS/PREP/wav, rename pNN, prep.json
+  (скрипты не запускаются — правило 2); `VramMutex` (vram.rs, 119) — tokio Semaphore(1) в Arc
+  (acquire_owned, tokio ≥1.53), порог из Settings::vram_mutex_gb (14.4 ГБ — конфиг; требование
+  parity-map:132, в C# нет), VramGuard drop≈Release (Program.cs:724), VramBusy дословно
+  (Program.cs:721), parse_vram_csv МиБ→ГБ /1000; `plan.rs` (77) — шов BuildJob: VramAction/
+  FREE_ALL/JUDGE/vram_actions как данные (воркер исполняет под мьютексом) + документ пробела
+  studio-core (EngineSink + RunItem). Тесты: studio-media 47 (lib 3 + comfy_client 14 + llm 11 +
+  smoke 2 + tts 12 + vram 5) — харнесс свой (tests/common, моков нет); мутации ×5 краснели/
+  откачены. Изолир. ревью 0b9328e1: «НЕ ГОТОВО» → MAJOR-1 исправлен (llm.unload с отменённым
+  токеном не доходил до провода — llm.rs:281–292 + регресс-тест tests/llm.rs:373–398) → 47/47,
+  гейты 0; ре-верификация 08.12 — «ГОТОВО». MINOR-1/2 приняты с пометкой (decisions/known-bugs).
+  Живое железо — SKIP «отложено до cutover» (ПРОМПТ:620). Урок: цикличность accept-key харнеса —
+  щит только RFC-векторы (поймали опечатку SHA-1 h2; known-bugs [Open]). Закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

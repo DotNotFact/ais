@@ -28,3 +28,16 @@
   сосуществование с C#-окном до cutover | `crates/studio-cli/src/make.rs` (BuildJob+
   JobQueue::add; обход C# POST api/run невозможен до studio-api) | interim до фазы 7
   (make → 127.0.0.1:8191 api/run); решение — decisions.md 06.12 | ревью 98abe27c MAJOR-1
+- [Open] studio-media прогресс: чужой prompt_id-кадр → лишний callback прогресса (C# Comfy.cs:273
+  пропускает Report через continue; Rust пробрасывает кадр в callback) | `crates/studio-media/src/comfy.rs:803–810` |
+  принято: очередь локальная, владелец один — влияние = шум прогресса, не данных; решение — decisions.md 08.12 |
+  ревью 0b9328e1 MINOR-1
+- [Open] studio-media executing node=null: Rust завершает без промежуточного репорта ≤99%, C# даёт один
+  через Report() (Comfy.cs:282+295) — принятое отклонение от C# | `crates/studio-media/src/comfy.rs:686–690/753–755`
+  (машина прогресса) | ложного прогресса нет; решение — decisions.md 08.12 | ревью 0b9328e1 MINOR-2
+- [Open] харнесс WS цикличность: тест-сервер считает Sec-WebSocket-Accept той же публичной функцией,
+  что и клиент под тестом (tests/common/mod.rs:217 и src/ws.rs:126–133) — интеграционные WS-тесты не
+  могут поймать сломанный accept-key/SHA-1; единственный щит — юнит-RFC-векторы
+  (sha1_rfc3174_vectors, ws_accept_matches_rfc6455_example — поймали опечатку h2 0x98BA_CDFE против
+  0x98BADCFE) | `crates/studio-media/tests/common/mod.rs` | независимая реализация accept в харнессе —
+  будущее; при ревью крейтов с WS учитывать | REPORT §19 (автор 2e1f5747, 06.12)

@@ -225,3 +225,18 @@ selftest/orphans/hex-gate/hygiene-gate PASS; SKIP ×2 size-gate — SKIP ≠ PAS
 (секция «Фаза 5»), ralph_history. Осталось: media (фикс MAJOR-1 unload верифицирован 47/47 +
 тест cancelled-token; доки REPORT §19 + реконфирм ревьюера 0b9328e1 → коммит), затем
 studio-proc (процессы+watchdog+сироты, parity-map:115/:143).
+
+Обновление 08.12 00:25: studio-media (фаза 4, п.5 order_of_work, DoD C.7 «4 Движки» — медиа-часть)
+завершён и коммитится — батч 3.7→theme→media закрыт. Адаптеры движков (ComfyClient /prompt+WS-
+прогресс, Ollama /api/chat NDJSON, TTS-сборка, рукописный HTTP/1.1+WS поверх TcpStream, свои
+SHA-1/base64) + VRAM-мьютекс (Semaphore(1), порог 14.4 из конфига, Guard/Busy дословно) +
+MediaConfig (C#-хардкоды с якорями) + plan-шов BuildJob (EngineSink/RunItem документированы).
+47 тестов (свой харнесс, моков нет), мутации ×5 краснели/откачены; изолир. ревью 0b9328e1
+«НЕ ГОТОВО» → MAJOR-1 исправлен (llm.unload без cancel-токена — llm.rs:281–292, регресс-тест
+tests/llm.rs:373–398) → ре-верификация «ГОТОВО» 08.12 (независимый прогон 47/47, fmt/clippy 0);
+MINOR-1/2 приняты с пометкой (decisions/known-bugs). Живое железо — SKIP «отложено до cutover»
+(ПРОМПТ:620); watchdog/сироты — studio-proc (автор 0d589c13 работает параллельно). Урок харнеса:
+цикличность accept-key (щит — RFC-векторы; поймали опечатку SHA-1 h2 0x98BA_CDFE) — known-bugs
+[Open]. verify.ps1 GREEN (контрольный прогон перед коммитом). Дальше: studio-proc (C.7 «4 Движки»
+proc-часть) → изолир. ревью → приёмка; затем фаза 6 (UI на шаблонах theme) / фаза 7 (API) по
+порядку.
