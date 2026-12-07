@@ -256,3 +256,17 @@ gpu_summary available=false при ошибке (nvidia.rs:44/66), tools/sys/con
 сохраняет неизвестные поля = осознанное расхождение). NIT-1: taskkill 30 с backstop (sys.rs:207).
 Движки не запускались (правило 2). Дальше: 6.0b (studio-api) приёмка → коммит; затем 6.0 gpui
 wiring → фаза 6 UI / фаза 7 API.
+
+2026-12-08 (итерация: 6.0b studio-api приёмка): 6.0b принят (slice фазы 7.1, пререквизит фазы 6).
+Автор c12002fd (~34 мин: 00:59–01:33 МСК): модуль studio-api::read (read.rs 1471) — ReadFacade
+(open/queue_snapshot/recipes/settings_view/projects/restore/enqueue), снимок очереди/рецептов/
+настроек/проектов под UI-вкладки, enqueue дословный паритет C# Enqueue (Program.cs:186–197) через
+BuildJob, НЕТ start/pause/resume/stop (правило 4), Serialize-only, очередь только через JobQueue
+API. 15 тестов (real temp AiRoot, моков нет), мутации ×3. Изолир. ревьюер 3b13d5ef (~17 мин):
+«ГОТОВО» (BLOCKER/MAJOR 0, MINOR 1, NIT 2, ИНФО 7). MINOR-1 (BOM projects.json → Seed) разбор
+тимлида: ЛОЖНАЯ ТРЕВОГА — BOM снимает load_registry → parse_registry (projects.rs:203, урок 3.4);
+мутацией проверено (facade-strip избыточен); регресс-тест projects_bom_stripped_reads_registry
+добавлен (итог 16/16). OQ1–OQ7 решены (cancel/hold → 6.3 slice; ETA/VRAM pass-through interim;
+Seed-on-disk → 6.1/daemon; CLI → api/run фаза 7; auto-политика UI → вопрос владельца). Гейты:
+test 16/16, clippy pedantic 0 (MSRV map_or_default → match), fmt 0, CJK/BOM/CR 0, verify.ps1
+GREEN. Дальше: 6.0 gpui wiring (решения D1–D5) → фаза 6 UI / фаза 7 API.

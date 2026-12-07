@@ -5,5 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 description = "HTTP 127.0.0.1 (порт из конфига), MCP stdio-мост, ACP JSON-RPC 2.0"
 
+[dependencies]
+# Граница крейта (AGENTS.md корня): api → core+queue+media. Задача 6.0b (slice фазы 7.1):
+# read-фасад — только core+queue (media не нужен: чтение очереди/рецептов/настроек/проектов
+# и постановка через BuildJob не требуют движков; studio-proc за границей — недоступен).
+studio-core = { path = "../studio-core" }
+studio-queue = { path = "../studio-queue" }
+# Снапшот-типы — структуры под прямое потребление UI-виджетами; serde — на будущее сериализации
+# фаза 7 (HTTP). Deserialize намеренно НЕ deriving'им (see read.rs: модуль-документация).
+serde = { version = "1", features = ["derive"] }
+# preserve_order: payload очереди — паритет C# JsonObject (порядок вставки; make.rs/queue.rs).
+serde_json = { version = "1", features = ["preserve_order"] }
+# Ошибки либы — только thiserror (AGENTS.md корня: anyhow — для бинарей).
+thiserror = "2"
+
 [lints]
 workspace = true

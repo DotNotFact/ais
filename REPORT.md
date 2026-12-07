@@ -686,3 +686,123 @@ lpApplicationName без пути ищется ТОЛЬКО в текущем к
 автора, принято. Health/VRAM-мониторинг (parity-map:103/:145) — вне крейта (тимлид разделит
 proc/media в фазе 6); точки интеграции: nvidia::gpu_summary, ports::detect_ports, пороги health_*
 в Settings. Закоммичено.
+
+## 21. Задача 6.0b — studio-api::read: in-process read-фасад (slice фазы 7.1) (2026-12-08)
+
+Задача: минимальный in-process read-фасад крейта studio-api — slice фазы 7.1, пререквизит
+фазы 6 (граница ui → core+theme+api: UI получает данные вкладок «Очередь»/«Создать»/«Настройки»
+только через api; прямая зависимость ui → studio-queue запрещена — root AGENTS.md). Автор —
+сабагент c12002fd (~34 мин: 00:59–01:33 МСК); изолированный ревьюер 3b13d5ef (~17 мин:
+01:37–01:54). Крейт studio-api был пуст (lib.rs-заглушка фазы 0).
+
+### Что построено (якоря файл:строка)
+Модуль `crates/studio-api/src/read.rs` (1471 строка) + lib.rs (мод-док + реэкспорты) +
+Cargo.toml (deps) + AGENTS.md крейта (секция «Модуль read»).
+- ApiError (read.rs:49) — thiserror: Build(#[from] BuildError) + Queue(#[from] QueueError);
+  anyhow не использовался (либ-код).
+- QueueStatus (read.rs:79, untagged Known/Other) — известные статусы lowercase-паритет queue.json;
+  неизвестная строка (ручная правка файла) — pass-through Other, не молчащий дефолт.
+- QueueRow (read.rs:116: id/position/status/group/mode/topic/recipe_key/recipe_title/eta/vram/
+  auto/added/started/finished/error/files/steps/work_dir/payload) — ридауты QueueReadout
+  <design_system>:211 (позиция/ETA/VRAM). QueueSnapshot (read.rs:171: running/rows/counts),
+  StatusCounts (read.rs:159, 6 статусов + other — суммы сходятся с rows.len()).
+- RecipeInfo (read.rs:208) + ComponentInfo (read.rs:194, license_ok — производная
+  studio-core::license_ok, не дубль) + LevelInfo (read.rs:182).
+- SettingsView (read.rs:240), ProjectView (read.rs:259), ProjectsView (read.rs:274,
+  паритет C# State Projects.cs:61–66).
+- ReadFacade (read.rs:286) + impl (read.rs:294): open(settings, Arc<JobQueue>) (read.rs:302 —
+  recipes.json BOM/json5, ошибка чтения → broken-запись degraded; projects.json нет/битый → Seed
+  in-memory, на диск НЕ пишем); queue_snapshot (read.rs:352), recipes (read.rs:434),
+  settings_view (read.rs:483), projects (read.rs:501), settings/broken_recipes (read.rs:336/343),
+  restore(payload) (read.rs:534 — builder для queue.load владельца, Queue.cs:73/89 BuildJob),
+  enqueue(payload: &Map) (read.rs:562 — BuildJob единая точка входа parity-map:62).
+- enqueue — дословный порт C# Enqueue (Program.cs:186–197, сверено по живому исходнику
+  D:\AI\app\src\Program.cs, read-only): «start» удаляется из payload (:190), projectId
+  закрепляется (:193), тема нормализована, batch = recipe.Batch || payload["enqueue"] (:191),
+  auto = !batch (:192, startNow — операция владельца, у фасада НЕТ), group = payload.trim() ||
+  DefaultGroup (:194), mode = payload || s.RewriteMode (:195, из конфига).
+- БЕН: у фасада НЕТ методов start/pause/resume/stop (правило 4 CLAUDE.md) — проверено
+  ревьюером структурно (полный список pub fn: open/settings/broken_recipes/queue_snapshot/
+  recipes/settings_view/projects/restore/enqueue).
+- Glue BuildJob (образец make.rs 3.7): DiskFacts/DiskTexts, existing_files,
+  build_request_from_payload, default_group, now_iso/civil_from_days (зеркало приватного
+  now_iso studio-queue, тот же UTC-формат; дубль задокументирован read.rs:831–834, унификация
+  фаза 7 — NIT-2).
+
+### serde: только Serialize, без Deserialize
+Обоснование (модуль-док read.rs:6–10): (1) UI потребляет Rust-типы directly in-process,
+парсинга нет; (2) queue.json имеет ручной сериализатор studio-queue (item.rs, NIT-8 — derive
+молча потерял бы поле); (3) вход enqueue — serde_json::Map (паритет C# JsonObject), фаза 7 HTTP
+десериализует тело запроса в Map сама. Тест сериализации снимка — есть
+(snapshot_serializes_for_phase7_http).
+
+### Тесты и гейты
+16 тестов (15 автора + 1 регресс-тест тимлида projects_bom_stripped_reads_registry). Настоящие:
+real temp AiRoot (уникальные каталоги, read.rs:920–926), реальный Settings::load (порт 9911/
+count 3/режим web — числа из конфига), реальный JobQueue (default_with_file + load/add/
+mark_running/snapshot), реальный queue.json на диске, recipes.json с BOM+// комментариями,
+projects.json; моков нет (grep mock/fake/stub = 0). Фикстура очереди 7 элементов
+(waiting/paused/done/error-карточка/cancelled/running/unknown-статус); enqueue через BuildJob
+включая путь отказа песочницы (TextFileOutside — сообщение сверяется с прямым вызовом build_job,
+дословно studio-core, не дублируется; отказ ДО постановки, queue.json чист); restore round-trip
+через «перезапуск»; parity auto/mode (Program.cs:191–195); parity-map:57 (auto не сериализуется
+после перезапуска); degraded recipes; Seed-реестр; сериализация под фазу 7 HTTP.
+Гейты: cargo test -p studio-api 16/16 exit 0; clippy -p studio-api --all-targets -D warnings 0
+(pedantic; пойман MSRV-конфликт Option::map_or_default 1.98 vs workspace 1.85 → заменено на
+match); fmt 0; CJK 0; LF без BOM.
+
+### Мутации
+×3 (автор, все пойманы + точечный откат): position idx+1→idx (0-based) → 4 теста красных;
+eta→None (хардкод) → 2 теста красных; auto=!batch→false → enqueue_auto_and_mode_follow_csharp
+красный. Ревьюер 3b13d5ef независимо повторил 2 из 3 (в копии %TEMP%, дерево не трогал):
+position idx+1→idx (4 теста красных) + auto=!batch→false (1 тест) — обе покрасили как обязаны.
++ ×1 тимлид (регресс-тест BOM): мутация «убрать facade-strip BOM» оставила тест
+projects_bom_stripped_reads_registry GREEN — выяснилось: BOM снимает load_registry →
+parse_registry (projects.rs:203, урок 3.4), facade-strip избыточен (см. MINOR-1 ниже).
+
+### Ревью (изолированный, 3b13d5ef, ~17 мин)
+«ГОТОВО» — BLOCKER 0 / MAJOR 0 / MINOR 1 / NIT 2 / ИНФО 7. Machine-перепроверка: 15/15 (на момент
+ревью), clippy 0, fmt 0, CJK 0, BOM/CR 0, скоуп чистый (studio-api + lock). Паритет enqueue с
+Program.cs:186–197 построчно. Правило 4 структурно (нет start/pause/resume/stop; прямых
+чтений/записей queue.json из либ-кода нет — только #[cfg(test)]).
+
+### MINOR-1 (ревьюер) — ложная тревога, разобрана тимлидом
+Ревьюер MINOR-1: «BOM не снимается с projects.json (в отличие от recipes.json read.rs:306–308) —
+C# File.ReadAllText (Projects.cs:38–40) BOM снимает; projects.json с BOM молча падает в Seed».
+Тимлид при приёмке: (1) добавил регресс-тест projects_bom_stripped_reads_registry (BOM-файл →
+реестр с диска active p2, не Seed); (2) провёл мутацию «убрать facade-strip BOM» — тест остался
+GREEN; (3) проверка: BOM снимает load_registry → parse_registry (projects.rs:203
+`strip_prefix('\u{FEFF}')`, урок 3.4; тест studio-core parse_strips_bom projects.rs:923–925).
+Вывод: MINOR-1 — ложная тревога (load_registry BOM снимает сам); facade-level strip избыточен
+(не введён); регресс-тест оставлен как end-to-end pin поведения. Итог: 16/16 тестов, код фасада —
+без изменений (оригинальный авторский), только + регресс-тест + комментарий.
+
+### NIT (приняты, не блокер)
+NIT-1: нестрочные mode/group/enqueue — C# b["mode"]?.ToString() строifies любое значение (число →
+«42»), Rust as_str() → None → дефолт; только кривые payload. NIT-2: дубль now_iso/civil_from_days
+(read.rs:835–865 ≡ queue.rs:571–600) — приватная функция studio-queue, трогать крейт в 6.0b нельзя;
+задокументирован, унификация фаза 7.
+
+### Решения тимлида по открытым вопросам автора (OQ)
+OQ1 cancel/hold/bulk для UI → отдельный slice (6.3/7.1) через фасад, семантика паритет C#
+(cancel queue.rs:416, set_hold:437, bulk лимит Settings::queue_bulk_limit); правило 4 не нарушается
+(это не «start»). OQ2 форма snapshot / position 1-based → подтвердить в 6.3 с ui-qa. OQ3 ETA:
+pass-through строки Recipe.eta = interim (паритет); числовой ETA — порт Telemetry (parity-map:117),
+фаза 6/8. OQ4 VRAM: строки из recipes.json достаточно для ридаутов фазы 6 (суммарный расчёт +
+мьютекс — домен studio-media, VramMutex готов). OQ5 Seed projects.json на диск → поведение старта
+приложения (6.1 shell / daemon фаза 7); фасад только читает — верно. OQ6 дубли glue с CLI make.rs
+(3.7 interim) → фаза 7: make → api/run через фасад (триггер в decisions 06.12). OQ7 auto=true
+одиночной = паритет C# (WebRun startNow=false) — ПРИНЯТО в фасаде; политика UI «всё ждёт ▶» →
+вопрос владельца (фаза 6.3); правило 4 на уровне фасада не нарушено (start-методов нет; цикл
+исполнения — машина владельца).
+
+### UNKNOWN / ASSUMPTIONS
+UNKNOWN: расчёт ETA (числовой — порт Telemetry); VRAM-итог (суммарный — домен media); glue-дубли
+с CLI (до перехода CLI на фасад фаза 7 живут в двух местах); workspace-wide build ревьюер не
+перезапускал намеренно (параллельный автор studio-proc) — scoped -p studio-api достаточен.
+ASSUMPTIONS: семантика auto/mode/group сверена по живому C# Program.cs:186–201 + Queue.cs:146–152
+(read-only); parity-map:62 подтверждает путь BuildJob→Add; payload["mode"] нестрочной (null) →
+fallback на s.RewriteMode (C# JsonValue null ToString() → "" — микроотличие, зафиксировано в коде);
+неизвестный статус queue.json → QueueStatus::Other (pass-through; в C# закрытый набор Queue.cs:36–37
+— ветка защитная); MAX_LINK_DEPTH=32 (DiskFacts) — структурная защита от циклов ссылок, не число
+студии (образец make.rs:36), в конфиг не выносил. Закоммичено.
