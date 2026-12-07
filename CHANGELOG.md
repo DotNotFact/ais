@@ -295,6 +295,16 @@
   Живое железо — SKIP «отложено до cutover» (ПРОМПТ:620). Урок: цикличность accept-key харнеса —
   щит только RFC-векторы (поймали опечатку SHA-1 h2; known-bugs [Open]). Закоммичено.
 
+- Фаза 4 (DoD C.7 «4 Движки», proc-часть, п.5 order_of_work): крейт `studio-proc` — управление
+  процессами Windows: Job Object (`KILL_ON_JOB_CLOSE` всегда + лимиты из конфига), менеджер
+  процессов (`CreateProcessW` CREATE_SUSPENDED → привязка к Job → `ResumeThread` — 0 сирот,
+  гонка с внуками исключена), PID-файлы с защитой от протухшего PID (сверка имени образа,
+  kill чужих запрещён), watchdog (зависание/зацикливание → останов дерева + отчёт JSON Lines),
+  детект портов 8188/11434/8190 (`Get-NetTCPConnection -State Listen`, не netstat), инвентаризация
+  (`Get-CimInstance Win32_Process` + RAM `K32GetProcessMemoryInfo` + VRAM `nvidia-smi`),
+  классификация 11 ролей (паритет Procs.cs:53–71); все числа из settings.json; 66 тестов
+  (реальные дети cmd/ping + .bat с внуком, temp-каталоги, моков нет); движки не запускались.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`

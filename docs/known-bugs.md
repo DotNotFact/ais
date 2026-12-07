@@ -41,3 +41,10 @@
   (sha1_rfc3174_vectors, ws_accept_matches_rfc6455_example — поймали опечатку h2 0x98BA_CDFE против
   0x98BADCFE) | `crates/studio-media/tests/common/mod.rs` | независимая реализация accept в харнессе —
   будущее; при ревью крейтов с WS учитывать | REPORT §19 (автор 2e1f5747, 06.12)
+- [Open] Settings::load (studio-core) перезаписывает settings.json, отбрасывая неизвестные ключи
+  → Proc*-ключи владельца (WatchdogStallSec и т.п.) стираются с диска при первом load; в памяти
+  конфиг верен (ProcConfig читает ключи до перезаписи) | `crates/studio-core/src/settings.rs`
+  load/save (стертие неизвестных = паритет C#: System.Text.Json не сохраняет неизвестные члены) |
+  Rust-поведение = точный паритет C#, не регресс; фикс (core сохраняет неизвестные поля) =
+  осознанное расхождение — follow-up (decisions 08.12); proc-коммит не блокирует |
+  находка автора 0d589c13 + подтверждение ревьюера aa56607d

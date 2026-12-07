@@ -1,0 +1,291 @@
+//! Запуск внешних инструментов с таймаутом + разбор CSV.
+//!
+//! Контракт windows-proc SKILL: «таймауты на все внешние вызовы». Инструменты:
+//! `powershell.exe` (`Get-CimInstance`/`Get-NetTCPConnection`), `taskkill.exe`
+//! (`/F /T /PID`), `nvidia-smi` (видеопамять). Запуск — без окна
+//! (`CREATE_NO_WINDOW`), stdout/stderr — в трубах (читаются параллельными потоками,
+//! чтобы не словить дедлок на полном буфере pipes), ожидание — поллинг `try_wait`
+//! с убиением по таймауту.
+//!
+//! CSV — вывод `ConvertTo-Csv -NoTypeInformation` (PowerShell): все поля в кавычках,
+//! кавычка внутри поля удвоена; разбор — состояние-машина (commas/quotes/newlines).
+
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::error::ProcError;
+
+/// `CREATE_NO_WINDOW` (winbase.h): инструмент не мигает консолью при вызове из студии.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Шаг поллинга `try_wait` (мс): таймауты внешних вызовов — секунды, дробить не надо.
+const POLL_MS: u64 = 25;
+
+/// Вывод внешнего инструмента: код возврата + stdout/stderr (lossy UTF-8).
+#[derive(Debug, Clone)]
+pub struct ToolOutput {
+    /// Код возврата процесса; убит по таймауту — `-1`.
+    pub code: i32,
+    /// stdout (lossy UTF-8).
+    pub stdout: String,
+    /// stderr (lossy UTF-8).
+    pub stderr: String,
+}
+
+/// Запустить инструмент с аргументами, дождаться выхода до `timeout`.
+///
+/// # Errors
+///
+/// [`ProcError::ToolStart`] — запуск не удался (нет файла/прав);
+/// [`ProcError::ToolTimeout`] — не завершился за `timeout` (убит).
+pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutput, ProcError> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // SAFETY-нейтрально: creation_flags — значение для CreateProcessW внутри std.
+        .creation_flags(CREATE_NO_WINDOW);
+    let mut child = cmd.spawn().map_err(|e| ProcError::ToolStart {
+        exe: exe.to_string(),
+        reason: e.to_string(),
+    })?;
+    // Чтение труб — в потоках: инструмент, пишущий > буфера pipes, не зависнет,
+    // пока мы ждём выхода (иначе — дедлок «читаем после wait»).
+    let stdout_reader = child.stdout.take().map(spawn_reader);
+    let stderr_reader = child.stderr.take().map(spawn_reader);
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    join_reader(stdout_reader);
+                    join_reader(stderr_reader);
+                    return Err(ProcError::ToolTimeout {
+                        exe: exe.to_string(),
+                        secs: timeout.as_secs(),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(POLL_MS));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                join_reader(stdout_reader);
+                join_reader(stderr_reader);
+                return Err(ProcError::ToolStart {
+                    exe: exe.to_string(),
+                    reason: format!("try_wait: {e}"),
+                });
+            }
+        }
+    };
+    let stdout = join_reader(stdout_reader);
+    let stderr = join_reader(stderr_reader);
+    Ok(ToolOutput {
+        code: status.code().unwrap_or(-1),
+        stdout,
+        stderr,
+    })
+}
+
+/// Поток-читатель трубы: до EOF, lossy UTF-8 (паник-источников нет — только `read`).
+fn spawn_reader<R: Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        // read до EOF: pipe закрывается процессом → остаток буфера дочитывается.
+        let _ = pipe.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/// Дожидаться потока-читателя; паника потока (невозможна — только `read`) → пустой вывод.
+fn join_reader(reader: Option<std::thread::JoinHandle<String>>) -> String {
+    reader.and_then(|h| h.join().ok()).unwrap_or_default()
+}
+
+/// Разбор CSV (`ConvertTo-Csv -NoTypeInformation`): строки полей.
+///
+/// Правила (RFC 4180 + PowerShell): поля в кавычках; `""` внутри кавычек — литеральная
+/// кавычка; разделитель — `,`; конец строки — `\n`/`\r\n`; пустые строки пропускаются.
+///
+/// # Errors
+///
+/// [`String`] — незакрытая кавычка (вывод обрезан — разбор невозможен честно).
+pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>, String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if in_quotes => {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            }
+            '"' => in_quotes = true,
+            ',' if !in_quotes => row.push(std::mem::take(&mut field)),
+            // `\r` вне кавычек — часть `\r\n`-разделителя строк; внутри кавычек —
+            // литерал поля (RFC 4180).
+            '\r' if !in_quotes => {}
+            '\n' if !in_quotes => {
+                row.push(std::mem::take(&mut field));
+                // Пустая строка — в rows не идёт, но и в следующую не копится.
+                let is_empty_row = row.len() == 1 && row[0].is_empty();
+                if is_empty_row {
+                    row = Vec::new();
+                } else {
+                    rows.push(std::mem::take(&mut row));
+                }
+            }
+            _ => field.push(c),
+        }
+    }
+    if in_quotes {
+        return Err("незакрытая кавычка в CSV — вывод обрезан".to_string());
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Найти строку по имени колонки в заголовке CSV (порядок колонок PowerShell не гарантируем).
+#[must_use]
+pub fn column_index(header: &[String], name: &str) -> Option<usize> {
+    header.iter().position(|h| h.eq_ignore_ascii_case(name))
+}
+
+/// Префикс PowerShell-скриптов: UTF-8 вывод (командные строки и пути могут содержать
+/// не-ASCII символы — кириллица в путях студии; OEM-кодировка исказила бы данные).
+pub const PS_PREAMBLE: &str = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;";
+
+/// Аргументы вызова PowerShell: без профиля (чистое окружение), без диалогов, команда.
+#[must_use]
+pub fn ps_args(script: &str) -> Vec<String> {
+    vec![
+        "-NoProfile".to_string(),
+        "-NonInteractive".to_string(),
+        "-Command".to_string(),
+        format!("{PS_PREAMBLE}{script}"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_parses_powershell_shape() {
+        // Вывод ConvertTo-Csv: заголовок + строки, поля в кавычках.
+        let text =
+            "\"ProcessId\",\"Name\",\"CommandLine\"\n\"1234\",\"cmd.exe\",\"cmd /c ping -n 2\"\n";
+        let rows = parse_csv(text).expect("валидный CSV");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], vec!["ProcessId", "Name", "CommandLine"]);
+        assert_eq!(rows[1], vec!["1234", "cmd.exe", "cmd /c ping -n 2"]);
+    }
+
+    #[test]
+    fn csv_handles_quotes_commas_and_newlines() {
+        // Комма внутри кавычек, удвоенная кавычка, перевод строки внутри поля.
+        let text = "\"a,b\",\"say \"\"hi\"\"\",\"line1\nline2\"\n";
+        let rows = parse_csv(text).expect("валидный CSV");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0], "a,b");
+        assert_eq!(rows[0][1], "say \"hi\"");
+        assert_eq!(rows[0][2], "line1\nline2");
+    }
+
+    #[test]
+    fn csv_empty_input_is_empty_rows() {
+        // Нет слушающих портов → PowerShell печатает ничего.
+        assert_eq!(
+            parse_csv("").expect("пустой вывод"),
+            Vec::<Vec<String>>::new()
+        );
+        assert_eq!(
+            parse_csv("\n\n").expect("пустые строки"),
+            Vec::<Vec<String>>::new()
+        );
+    }
+
+    #[test]
+    fn csv_truncated_quote_is_error() {
+        // Вывод обрезан (процесс убит по таймауту) — честная ошибка, не тихий сдвиг.
+        let err = parse_csv("\"a\",\"b\n").expect_err("незакрытая кавычка");
+        assert!(err.contains("незакрытая кавычка"), "получено: {err}");
+    }
+
+    #[test]
+    fn column_index_case_insensitive() {
+        let header = vec!["ProcessId".to_string(), "CommandLine".to_string()];
+        assert_eq!(column_index(&header, "processid"), Some(0));
+        assert_eq!(column_index(&header, "COMMANDLINE"), Some(1));
+        assert_eq!(column_index(&header, "ParentProcessId"), None);
+    }
+
+    #[test]
+    fn run_tool_captures_stdout_and_code() {
+        // Реальный вызов: cmd /c echo — вывод и код возврата.
+        // Вывод — ASCII: cmd.exe печатает в OEM-кодовой странице консоли (не UTF-8);
+        // UTF-8-путь обеспечивает PS_PREAMBLE PowerShell-вызовов (ports/inventory).
+        let out = run_tool(
+            "cmd.exe",
+            &["/c", "echo", "studio"],
+            Duration::from_secs(10),
+        )
+        .expect("cmd.exe запускается");
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.contains("studio"), "получено: {:?}", out.stdout);
+    }
+
+    #[test]
+    fn run_tool_nonzero_code_is_reported_not_hidden() {
+        // cmd /c exit 3 — код виден вызывающему (не глотаем).
+        let out = run_tool("cmd.exe", &["/c", "exit", "3"], Duration::from_secs(10))
+            .expect("cmd.exe запускается");
+        assert_eq!(out.code, 3);
+    }
+
+    #[test]
+    fn run_tool_missing_exe_is_error_not_panic() {
+        // Либа: ошибка, не паника.
+        let err = run_tool(
+            "студии-такого-инструмента-нет.exe",
+            &[],
+            Duration::from_secs(5),
+        )
+        .expect_err("такого exe нет");
+        assert!(
+            matches!(err, ProcError::ToolStart { .. }),
+            "получено: {err:?}"
+        );
+    }
+
+    #[test]
+    fn run_tool_timeout_kills_and_errors() {
+        // Реальный спящий ребёнок: таймаут — ошибка, процесс убит (сирот не оставить).
+        let err = run_tool(
+            "cmd.exe",
+            &["/c", "ping", "-n", "30", "127.0.0.1"],
+            Duration::from_millis(300),
+        )
+        .expect_err("ping -n 30 не успеет за 300 мс");
+        assert!(
+            matches!(err, ProcError::ToolTimeout { .. }),
+            "получено: {err:?}"
+        );
+    }
+}

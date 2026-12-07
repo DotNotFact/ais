@@ -215,6 +215,13 @@ dependencies = [
 [[package]]
 name = "studio-api"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "studio-core",
+ "studio-queue",
+ "thiserror",
+]
 
 [[package]]
 name = "studio-cli"
@@ -252,6 +259,14 @@ dependencies = [
 [[package]]
 name = "studio-proc"
 version = "0.0.1"
+dependencies = [
+ "json5",
+ "serde",
+ "serde_json",
+ "studio-core",
+ "thiserror",
+ "windows-sys",
+]
 
 [[package]]
 name = "studio-queue"

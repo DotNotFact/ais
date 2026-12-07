@@ -5,5 +5,28 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Процессы: Job Objects watchdog, 0 сирот, Get-CimInstance, PID-файл"
 
+[dependencies]
+# Домен: Settings — единый источник чисел студии (AGENTS.md:30; parity-map:155).
+# Граница крейта: proc → core (корневой AGENTS.md); никаких других крейтов.
+studio-core = { path = "../studio-core" }
+# Ошибки либы — thiserror (AGENTS.md: anyhow — только в бинарях).
+thiserror = "2"
+# Proc*-ключи settings.json: тот же формат, что у Settings (json5 — комментарии/trailing commas).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+json5 = "1.3"
+# Win32-API (windows-proc SKILL): Job Objects (`KILL_ON_JOB_CLOSE`), `CreateProcessW`
+# (CREATE_SUSPENDED → assign → resume), `OpenProcess`/`GetExitCodeProcess`/`TerminateProcess`,
+# `QueryFullProcessImageNameW`, `GetProcessMemoryInfo` ( RAM в «Диспетчере задач»),
+# `CommandLineToArgvW` (Win32_UI_Shell) — roundtrip-тест кавычек командной строки.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_UI_Shell",
+] }
+
 [lints]
 workspace = true

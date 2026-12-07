@@ -582,3 +582,107 @@ keep_alive Ollama: 0 (число) unload / "2m" (строка) иначе — д
 prompt_id-кадр — принятые отклонения (decisions/known-bugs). Шва BuildJob нет — plan.rs
 документирует потребность (EngineSink + RunItem); studio-core не тронут. Имена clientId/put_input
 не криптостойки. Закоммичено.
+
+## 20. Фаза 4 — studio-proc: управление процессами Windows (2026-12-08)
+
+Задача: proc-часть DoD C.7 «4 Движки» (п.5 order_of_work: «studio-media + VRAM-мьютекс +
+процессы + daemon-режим»). Крейт-библиотека Windows-процессов: Job Objects, менеджер,
+PID-файлы, watchdog, детект портов, инвентаризация, классификация ролей, nvidia-smi.
+Не подключён к cli/демону (фаза 7). Автор — сабагент 0d589c13 (~2 ч: 00:03–02:03 МСК);
+изолированный ревьюер aa56607d (~8 мин: 02:08–02:16).
+
+### Что построено (якоря файл:строка)
+- job.rs:78 `Job::create` — Job Object + `KILL_ON_JOB_CLOSE` всегда (безусловно, job.rs:102) +
+  лимиты из конфига (0=выкл); Drop закрывает дескриптор → дерево добивается.
+- manager.rs:220 `spawn` — `CreateProcessW` CREATE_SUSPENDED → привязка к Job → `ResumeThread`;
+  при отказе привязки процесс добивается до инструкций (сирота исключена). manager.rs:306
+  `kill_all` (taskkill /F /T + ожидание). manager.rs:340 Drop менеджера = shutdown.
+  Кавычинг командной строки — MSDN-правила, roundtrip через реальный `CommandLineToArgvW`.
+- pidfile.rs:148 `verify_running` — сверка PID→имя образа (`QueryFullProcessImageNameW`);
+  протухший PID/нет доступа → kill ЗАПРЕЩЁН. pidfile.rs:181 `stop_by_pidfile` (сверка →
+  taskkill /F /T → ожидание `PidVerifyWaitSec` → Killed/Refused/NotConfirmed).
+- watchdog.rs:131 `poll` — зависание (тишина прогресса ≥ `WatchdogStallSec`) / зацикливание
+  (жизнь ≥ `WatchdogMaxRuntimeSec`) → останов дерева + событие; watchdog.rs:180 `append_report`
+  (JSON Lines). Сценарий «зацикливание → останов + отчёт» — тест max_runtime_stops_looping_process.
+- ports.rs:34 `detect_ports` — `Get-NetTCPConnection -State Listen` (НЕ netstat; тест
+  script_mentions_get_net_tcp_connection_not_netstat пинит); порты из конфига: 8188/11434 из
+  ComfyUrl/OllamaUrl, 8190 из StudioPort (config.rs:193 ports_to_detect).
+- inventory.rs:68 `list_processes` (`Get-CimInstance Win32_Process`: ProcessId/ParentProcessId/
+  Name/CommandLine/ExecutablePath); inventory.rs:97 `studio_processes` (классификация + RAM
+  `K32GetProcessMemoryInfo` + VRAM nvidia-smi, сортировка по роли — паритет Procs.cs:15–37,
+  свой процесс исключён Procs.cs:28); inventory.rs:136 `find_comfy` (Procs.cs:40–51);
+  inventory.rs:169 `kill_studio_process` (Procs.cs:106–109).
+- classify.rs:95 `classify` — 11 ролей parity-map:143 дословно по ветвям Procs.cs:53–71
+  (порядок = семантика: ComfyUI/TTS-правила раньше «Python из AiRoot»).
+- nvidia.rs:44 `vram_by_pid`, nvidia.rs:66 `gpu_summary` (паритет Procs.cs:74–104; при ошибке —
+  нули + available=false вместо молчаливых нулей C# — принятое отклонение).
+- tools.rs (внешние вызовы с таймаутом + убийство по таймауту, CSV-парсер), sys.rs (живость/
+  образ/ожидание/taskkill/RAM), config.rs:151 `ProcConfig::load`, error.rs (thiserror,
+  «что случилось + что сделать»).
+
+### Тесты и гейты
+66 тестов (42 lib + интеграционные 7 job_tree_orphans + 6 pidfile + 4 watchdog + 4 inventory +
+3 ports). Настоящие дети (cmd/ping + .bat с внуком через `start /b`), temp-каталоги, моков нет
+(grep mock/fake/stub = 0). Движки НЕ запускались (правило 2). Гейты: cargo test -p studio-proc
+66/66 exit 0; clippy --all-targets -D warnings 0 (ревьюер после cargo clean -p studio-proc);
+fmt --check 0; build --workspace 0; CJK 0 (21 файл), BOM 0, CRLF 0 (LF). Сирот после прогонов
+нет (Get-CimInstance ping.exe пусто; ревьюер добил единственную leftover-копию cmd.exe от
+мутационного прогона, LEFT=0).
+
+### Мутации
+×5 (автор): job.rs LimitFlags=0 (снял KILL_ON_JOB_CLOSE) → manager_drop_kills_whole_tree_zero_orphans
+красный («сирота: процесс жив после закрытия Job»); watchdog stalled=false →
+stall_stops_process_and_writes_report красный; classify правило ComfyUI → rule_order_is_semantic
+красный; pidfile сверка имени → всегда Match → stop_by_pidfile_refuses_stale_... красный (чужой
+убит); config studio_port → хардкод 8190 → numbers_come_from_config_file красный. Все откачены
+точечно. Ревьюер aa56607d независимо повторил 2 из 5 (в копии %TEMP%, дерево не трогал):
+KILL_ON_JOB_CLOSE→0 и pidfile verify→всегда Match — обе покрасили как обязаны.
+
+### Проверка сирот (метод)
+Тест orphan_check_via_get_process_and_cim: дерево (ребёнок + внук, найден по ParentProcessId в
+живом Win32_Process) видно через Get-Process -Id И Get-CimInstance ДО закрытия менеджера; после
+закрытия (потеря родителя, KILL_ON_JOB_CLOSE) — ни тот, ни другой не видят (wait_dead по
+OpenProcess/GetExitCodeProcess + PS-проверка). Нюанс: zombie с открытым дескриптором может
+попадать в enumeration — дескриптор закрывается до PS-проверки.
+
+### Ревью (изолированный, aa56607d, ~8 мин)
+«ГОТОВО» — BLOCKER 0 / MAJOR 0 / MINOR 0 / NIT 1 / ИНФО 3. Machine-перепроверка: 66/66, clippy 0
+(после cargo clean), fmt 0, CJK/BOM/CR 0 (21 файл), скоуп чистый (studio-proc + lock), lock =
+Cargo.toml deps, новых package-записей нет; запрет движков (grep — только комментарии/класс-
+строки/тест-данные); thiserror только; unwrap/expect/panic в либ-коде 0 (все 25 .expect( в
+#[cfg(test)]); числа из конфига (порты из ComfyUrl/OllamaUrl/StudioPort); KILL_ON_JOB_CLOSE всегда.
+Паритет Procs.cs сверен (:15–37/:40–51/:53–71/:74–104/:106–109). Дисциплина сирот (manager.rs:220/
+340, pidfile.rs:148, watchdog.rs:131/180). NIT-1: sys.rs:207 run_tool taskkill — хардкод 30 с
+таймаута (внутренний safety-backstop быстрого вызова; KillTreeWaitSec покрывает только ожидание
+выхода процесса) — follow-up: ключ конфига или пометка внутренней константы.
+
+### НАХОДКА (cross-crate, подтверждена ревьюером, НЕ блокирует)
+studio_core::Settings::load (settings.rs:343) десериализует в типизированный Settings и
+перезаписывает файл при расхождении (:383–388), отбрасывая неизвестные ключи → Proc*-ключи
+владельца (WatchdogStallSec и т.п.) стираются с диска при первом load. В памяти конфиг верен
+(ProcConfig читает ключи ДО перезаписи, config.rs:152–153); запинено тестом
+finding_settings_rewrite_drops_proc_keys_from_disk (config.rs:408). Уточнение ревьюера: C#
+Settings.cs Load() делает то же (System.Text.Json не сохраняет неизвестные члены) → поведение
+Rust = ТОЧНЫЙ ПАРИТЕТ C#, не регресс. Фикс-направление (studio-core сохраняет неизвестные поля)
+= ОСОЗНАННОЕ РАСХОЖДЕНИЕ от C#-паритета — follow-up задача (решение тимлида после сверки
+C#-паритета); proc-коммит не блокирует (в памяти конфиг всегда верен; проблема — только потеря
+ключей владельцем с диска при последующих загрузках; Rust-приложение ещё не в проде).
+
+### UNKNOWN / ASSUMPTIONS
+UNKNOWN: реальный ComfyUI/Ollama/Blender в инвентаризации не проверялся (запуск движков запрещён)
+— пути классификации/детекта верифицированы синтетикой + реальными WMI/PS-вызовами + тестовым
+слушателем порта; Get-NetTCPConnection на живом C#-приложении (порт 8190) не проверялся.
+Workspace-wide build/test ревьюер не запускал (параллельный автор studio-api) — scoped
+-p studio-proc достаточен для вердикта по крейту. Наблюдение вне объёма: на машине владельца
+занято ~15,4 ГБ VRAM (выше порога мьютекса 14,4) — домен media/health, не proc.
+ASSUMPTIONS: Proc*-ключи — верхний уровень settings.json, PascalCase (образец 3.4); дефолты в
+коде (stall 120 с parity-map:145, max_runtime 0=выкл, kill-wait 3 с, nvidia-timeout 3 с
+Procs.cs:87, kill-tree-wait 5 с Procs.cs:108, лимиты Job 0=выкл, powershell.exe переопределяется
+PowershellExe); описания ролей «Python»/«Node-Remotion» — формулировки от конфига не зависящие
+(литералы D:\AI/d:\ai в C#; AGENTS.md:30; отклонение задокументировано classify.rs:90–93/156–160);
+регистронезависимость путей to_lowercase ≡ OrdinalIgnoreCase (ASCII); CreateProcessW
+lpApplicationName=NULL (PATH-поиск по первому токену cmdline, как std::Command) — именованный
+lpApplicationName без пути ищется ТОЛЬКО в текущем каталоге (os error 2) — баг найден тестами
+автора, принято. Health/VRAM-мониторинг (parity-map:103/:145) — вне крейта (тимлид разделит
+proc/media в фазе 6); точки интеграции: nvidia::gpu_summary, ports::detect_ports, пороги health_*
+в Settings. Закоммичено.

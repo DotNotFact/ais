@@ -240,3 +240,19 @@ MINOR-1/2 приняты с пометкой (decisions/known-bugs). Живое 
 [Open]. verify.ps1 GREEN (контрольный прогон перед коммитом). Дальше: studio-proc (C.7 «4 Движки»
 proc-часть) → изолир. ревью → приёмка; затем фаза 6 (UI на шаблонах theme) / фаза 7 (API) по
 порядку.
+
+2026-12-08 (итерация: studio-proc приёмка): studio-proc принят (фаза 4 «Движки», proc-часть).
+Автор 0d589c13 (~2 ч: 00:03–02:03 МСК): 12 модулей — Job Object KILL_ON_JOB_CLOSE (job.rs:78/102),
+менеджер CREATE_SUSPENDED→assign→ResumeThread + 0 сирот (manager.rs:220/340), PID-файлы с защитой
+протухшего PID (pidfile.rs:148/181), watchdog stall/max_runtime + JSON Lines (watchdog.rs:131/180),
+порты 8188/11434/8190 Get-NetTCPConnection (ports.rs:34), инвентаризация Get-CimInstance + RAM +
+VRAM (inventory.rs:68/97/136/169), classify 11 ролей паритет Procs.cs (classify.rs:95), nvidia
+gpu_summary available=false при ошибке (nvidia.rs:44/66), tools/sys/config/error. 66 тестов
+(реальные дети cmd/ping + .bat с внуком, моков нет), мутации ×5 краснели/откачены. Гейты: test
+66/66, clippy 0 (ревьюер после cargo clean), fmt 0, CJK/BOM/CR 0, build --workspace 0. Изолир.
+ревьюер aa56607d (~8 мин): «ГОТОВО» (BLOCKER/MAJOR/MINOR 0, NIT 1, ИНФО 3) — повторил 2/5 мутаций
+красными, паритет Procs.cs, дисциплина сирот. Находка Settings::load (стирает Proc*-ключи с диска)
+= паритет C# (ревьюер: C# стирает неизвестные ключи так же) → follow-up (направление: core
+сохраняет неизвестные поля = осознанное расхождение). NIT-1: taskkill 30 с backstop (sys.rs:207).
+Движки не запускались (правило 2). Дальше: 6.0b (studio-api) приёмка → коммит; затем 6.0 gpui
+wiring → фаза 6 UI / фаза 7 API.
