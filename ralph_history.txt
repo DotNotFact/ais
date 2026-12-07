@@ -203,3 +203,25 @@ known-bugs [Open], решение — decisions.md. 18 тестов studio-cli (
 MINOR-1 (flake PID-temp → nanos-суффикс) + MINOR-3 (BOM recipes.json) — тимлид;
 test/clippy/fmt studio-cli 0. Дальше: theme + media (автор 2e1f5747) → verify → коммиты
 3.7→theme→media; затем studio-proc (процессы+watchdog+сироты, parity-map:115/:143).
+
+Обновление 19:34: батч коммитов 3.7→theme→media. 3.7 (CLI make dry-run) закоммичен (5b8c513,
+13 файлов +1293/−7; pre-commit hook fmt+clippy+build прошёл). studio-theme (фаза 5, п.4
+order_of_work, DoD C.7 «5 Стилевой файл») завершён и коммитится этим же коммитом: zero-deps
+крейт (gpui/gpui-kit/serde НЕ подключены на уровне workspace — [workspace.dependencies] нет;
+wiring = prerequisite фазы 6, решение тимлида в decisions) — токены (theme/pixel.json +
+tokens.rs-зеркало с якорями файл:строка, структурная сверка 7 тестами через minijson
+#[cfg(test)]), 17 шаблонов (TemplateKey::ALL, порядок :188, сверено со скиллом pixel-style),
+пиксельные примитивы (Bayer 4×4 стандартная B2→B4, outline_1px 4-соседство, sprite_shade
+свет-сверху/тень-снизу, integer_scale/nearest анти-слоп), WCAG 2.1 (пороги 4.5 text / 3.0
+border-focus; мин 3.28 = light accent/bg, спека :592 — независимый пересчёт ревьюером своим
+скриптом, 0 падений), showcase headless 17 per-template + 3 агрегатных (ResolvedBlock-формат =
+то, что ui-qa §7 (:223) будет сверять в фазе 6; визуальный рендер невозможен без gpui). Тесты:
+studio-theme 70 (50 lib + 20 integration); clippy/fmt 0; мутации ×4 (Bayer-ячейка, ключ
+шаблона, hex палитры, type scale) краснели/откачены точечно. Изолир. ревью 27870c5a «ГОТОВО»
+(BLOCKER/MAJOR/MINOR нет; NIT-1 миниjson prose-поля отложены, NIT-2 ASSUMPTIONS подтвердить
+фазе 6/владельцу). verify.ps1 GREEN (exit 0, весь workspace: fmt/clippy/build/test/ui-headless/
+selftest/orphans/hex-gate/hygiene-gate PASS; SKIP ×2 size-gate — SKIP ≠ PASS). Доки в том же
+коммите: CHANGELOG, decisions, TODO (done+debt), WORKLOG, REPORT §18, IMPLEMENTATION_PLAN
+(секция «Фаза 5»), ralph_history. Осталось: media (фикс MAJOR-1 unload верифицирован 47/47 +
+тест cancelled-token; доки REPORT §19 + реконфирм ревьюера 0b9328e1 → коммит), затем
+studio-proc (процессы+watchdog+сироты, parity-map:115/:143).

@@ -224,6 +224,23 @@ review_create/review_result MCP-tools; 8 Тесты — SelfTest порт). Medi
 после результатов панели (D:\AI\docs\RESEARCH-MEDIA-2026-12-06.md): может добавить задачу в 3.x или
 в фазу 4.
 
+### Фаза 5 — Стилевой файл (studio-theme): пиксельные примитивы + 17 шаблонов (DoD C.7 «5 Стилевой файл»; п.4 order_of_work)
+
+DoD: studio-theme + пиксельные примитивы (дизер 4×4) + showcase всех 17 шаблонов; ui-qa прошёл
+showcase (визуальная часть — фаза 6, gpui не подключён). Числа — только из <design_system>
+(ПРОМПТ:168–231, :557–592) + бриф «Котик» (:40–47). gpui/gpui-kit/serde на уровне workspace НЕ
+подключены ([workspace.dependencies] нет) → крейт zero-deps; решение о wiring — тимлид
+(prerequisite фазы 6, decisions 2026-12-06).
+
+- [x] 5.1 studio-theme — токены + пиксельные примитивы + showcase 17 шаблонов — выполнено 2026-12-06
+      (автор 3bd9a538, ревью 27870c5a «ГОТОВО»): zero-deps; theme/pixel.json (схема C.5 :557–590);
+      tokens.rs-зеркало с якорями + 7 тестов сверки через minijson #[cfg(test)]; 17 шаблонов
+      (порядок :188); Bayer 4×4 стандартная (B2→B4); outline_1px 4-соседство; sprite_shade
+      свет/тень; integer_scale/nearest анти-слоп; WCAG 2.1 (мин 3.28 = :592); showcase headless
+      (17 per-template + 3 агрегатных, ResolvedBlock-формат под ui-qa §7); 70 тестов; мутации ×4;
+      ASSUMPTIONS (skeleton=Pending, тост, mapping кнопки, 4-соседство) — подтвердить фазе 6/
+      владельцу. Детали — CHANGELOG/decisions/REPORT §18.
+
 ### Фаза 7 — API и мосты: ACP-адаптер + единый MCP-контур (ЧЕРНОВИК для тимлида)
 
 Архитектура зафиксирована в `docs/decisions.md` (записи 2026-12-06: ACP-адаптер, единый

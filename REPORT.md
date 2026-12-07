@@ -451,3 +451,38 @@ STAGE/PROGRESS/FILE) не портирован — отложен до фазы 
 ASSUMPTIONS: прямая запись queue.json безопасна при dry-run (владелец не запускает ▶ до
 фазы 7, очередь локальна/пуста); degraded-состояние (projects=[]) приемлемо interim —
 known-bugs, фикс в фазе 7.
+
+## 18. Фаза 5 — studio-theme: стилевой файл (2026-12-06)
+
+DoD C.7 «5 Стилевой файл»: studio-theme + пиксельные примитивы (дизер 4×4) + showcase всех
+17 шаблонов. Реализовано zero-deps крейтом (gpui/serde на уровне workspace НЕ подключены —
+[workspace.dependencies] отсутствует, подтверждено автором и ревьюером): theme/pixel.json
+(схема C.5 ПРОМПТ:557–590; палитры dark/light дословно :562–563), tokens.rs — зеркало с
+якорями файл:строка + структурная сверка 7 тестами через minijson #[cfg(test)]; templates.rs
+— 17 шаблонов (TemplateKey::ALL, порядок :188, сверено со скиллом pixel-style); dither.rs —
+Bayer 4×4 стандартная (рекурсивная B2→B4, проверено ревьюером вручную); pixel.rs — Grid/Mask,
+outline_1px 4-соседство, sprite_shade свет-сверху/тень-снизу (Котик.txt:14), integer_scale/
+nearest (анти-слоп); contrast.rs — WCAG 2.1 (пороги 4.5/3.0; минимум 3.28 = light accent/bg,
+спека :592 — независимый пересчёт ревьюером своим скриптом: 0 падений, мин 3.2797); color.rs —
+строгий #rrggbb. Showcase = headless-тесты (17 per-template + 3 агрегатных): gpui нет →
+визуальный рендер невозможен; ResolvedBlock-формат = то, что ui-qa §7 (:223) будет сверять
+в фазе 6; артефактов достаточно для DoD фазы 5 (оценка ревьюера). Тесты: studio-theme 70
+(50 lib + 20 integration) зелёные; clippy/fmt exit 0. Мутации ×4 (Bayer-ячейка, ключ шаблона,
+hex палитры, type scale) — все краснели, откачены. verify.ps1 — GREEN после закрытия media-WIP
+(Workspace в момент задачи был загрязнён WIP автора studio-media — 2 красных ws::tests::*,
+fmt --all красный только на media-файлах; не регрессия темы). Изолированное ревью 27870c5a
+(~31 мин): «ГОТОВО» — BLOCKER/MAJOR/MINOR нет; NIT-1 (minijson не сверяет prose-поля
+dither.impl/contrast.note), NIT-2 (ASSUMPTIONS подтвердить фазе 6/владельцу), ИНФО (доки в
+том же коммите; gpui-решение за тимлидом). Закоммичено.
+
+UNKNOWN: точные значения не зафиксированы спекой и приняты как ASSUMPTIONS (skeleton=
+Pending templates.rs:352; длительность автоскрытия тоста templates.rs:220; mapping кнопки
+«белый/графитовый» templates.rs:169; outline 4-соседство pixel.rs:190 — минимальное прочтение
+брифа) — подтвердить в фазе 6/владельцу. gpui/gpui-kit/serde wiring — workspace-решение
+тимлида (prerequisite фазы 6; записано в decisions). Бинарный визуальный showcase (живое окно
+375/768/1280 × dark/light) + ui-qa — фаза 6.
+ASSUMPTIONS: zero-deps допустим для DoD фазы 5 (рантайм-консумпция pixel.json не требуется;
+зеркало+тест-гейт закрывает drift); showcase headless достаточен для «showcase всех 17
+шаблонов готов» (визуальная часть ui-qa — фаза 6); Bayer 4×4 стандартная (бриф задаёт только
+имя паттерна); палитры/числа — только из ПРОМПТ:557–592 + Котик.txt (якоря реальны, сверены
+ревьюером).

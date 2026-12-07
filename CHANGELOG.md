@@ -248,6 +248,28 @@
   бинарника: QUEUED/usage/sandbox дословно); MINOR-1 (flake PID-temp → nanos-суффикс) +
   MINOR-3 (BOM recipes.json) исправлены тимлидом. Закоммичено.
 
+- Фаза 5 (крейт studio-theme, стилевой файл — п.4 order_of_work / DoD C.7 «5 Стилевой файл»):
+  `studio-theme` — zero-deps крейт: токены темы, пиксельные примитивы, showcase всех 17
+  шаблонов. `theme/pixel.json` (73 строки, схема C.5 ПРОМПТ:557–590): палитры dark/light
+  (12 hex дословно :562–563), статусы, accent, dither bayer4x4, spacing/border/shadow/type/
+  focus/cursor/scrollbar/disabled/contrast. `src/tokens.rs` (830) — зеркало pixel.json с
+  якорями файл:строка; `src/templates.rs` (548) — 17 шаблонов (TemplateKey::ALL, порядок
+  :188: panel_bezel…queue_readout); `src/dither.rs` (155) — Bayer 4×4 стандартная (B2→B4),
+  threshold/transition без сглаживания; `src/pixel.rs` (382) — Grid/Mask, outline_1px
+  4-соседство, sprite_shade свет-сверху/тень-снизу, integer_scale/nearest (анти-слоп);
+  `src/contrast.rs` (193) — WCAG 2.1 (пороги 4.5 text / 3.0 border-focus; минимум 3.28 =
+  light accent/bg, спека :592 — пересчитано независимо ревьюером); `src/color.rs` (75) —
+  строгий #rrggbb; `src/minijson.rs` (335, #[cfg(test)]) — зеркальная сверка pixel.json
+  7 тестами. gpui/serde на уровне workspace НЕ подключены (нет [workspace.dependencies]) →
+  крейт чистый Rust; showcase = headless-тесты (визуальный рендер невозможен без gpui;
+  ResolvedBlock-формат = что ui-qa §7 будет сверять в фазе 6). Тесты: studio-theme 70
+  (50 lib + 20 integration/showcase) — зелёные; clippy/fmt exit 0. Мутации ×4 (Bayer-ячейка,
+  ключ шаблона, hex палитры, type scale) — все краснели, откачены. verify.ps1 — GREEN после
+  закрытия WIP медиа (тимлид). Изолированное ревью 27870c5a (~31 мин): «ГОТОВО» — независимый
+  пересчёт 20 контрастных пар, 17 ключей в порядке спеки, Bayer вручную, 9 значений токенов
+  построчно, мутации правдоподобны, сканы чисты. ASSUMPTIONS (skeleton=Pending, автоскрытие
+  тоста, mapping кнопки, 4-соседство) — подтвердить в фазе 6/владельцу (NIT-2). Закоммичено.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`
