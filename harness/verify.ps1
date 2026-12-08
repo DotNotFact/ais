@@ -70,6 +70,49 @@ if ($hygApplicable) {
     foreach ($d in $dups) { $hyg += "дубль контента: $(($d.Group.Name) -join ' = ')" }
     if ($hyg.Count) { Write-Host "FAIL hygiene-gate (корень $aiRoot)"; foreach ($h in $hyg) { Write-Host "  - $h" }; $fail++ } else { Write-Host "PASS hygiene-gate ($($rootMd.Count) .md в корне, все в каноне, дублей нет)" }
 } else { Write-Host "SKIP hygiene-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\\)"; $skip++ }
+# routes-gate: таблица маршрутов Router (7.3) = список эндпоинтов 7.3 в IMPLEMENTATION_PLAN.md.
+# Ловит дрейф «код ↔ план» в обе стороны (маршрут без строки в плане и строка без маршрута) +
+# правило 4: запрещённые пути (start/pause/...) не должны быть зарегистрированы вовсе. План читается
+# только между маркерами routes-gate:begin/end (строки GET/POST/FORBID) — проза не влияет.
+# Нет endpoints.rs (клон до 7.3) → SKIP с причиной; есть файл, но нет маркеров/роутера → FAIL (§4: не молчать).
+if (!(Test-Path crates\studio-api\src\endpoints.rs)) { Write-Host 'SKIP routes-gate (нет crates\studio-api\src\endpoints.rs — 7.3 не достигнута)'; $skip++ }
+else {
+    $rgCode = Get-Content crates\studio-api\src\endpoints.rs -Raw
+    $rgPlan = if (Test-Path IMPLEMENTATION_PLAN.md) { Get-Content IMPLEMENTATION_PLAN.md -Raw } else { '' }
+    $rgCodeRoutes = @(); $rgProblems = @()
+    $rgFnAt = $rgCode.IndexOf('pub fn router(')
+    if ($rgFnAt -ge 0) {
+        $rgFn = $rgCode.Substring($rgFnAt); $rgClose = $rgFn.IndexOf("`n}")
+        if ($rgClose -ge 0) { $rgFn = $rgFn.Substring(0, $rgClose) }
+        foreach ($m in [regex]::Matches($rgFn, '\.(get|post)\("(/api/[^"]*)"')) { $rgCodeRoutes += $m.Groups[1].Value.ToUpper() + ' ' + $m.Groups[2].Value }
+    }
+    $rgBegin = $rgPlan.IndexOf('routes-gate:begin'); $rgEnd = $rgPlan.IndexOf('routes-gate:end')
+    $rgPlanRoutes = @(); $rgForbidden = @()
+    if ($rgBegin -ge 0 -and $rgEnd -gt $rgBegin) {
+        foreach ($rgLine in ($rgPlan.Substring($rgBegin, $rgEnd - $rgBegin) -split "`n")) {
+            $rgL = $rgLine.Trim(); $rgMethod = ''; $rgRest = ''
+            if ($rgL -match '^GET\s+(.+)$') { $rgMethod = 'GET'; $rgRest = $Matches[1] }
+            elseif ($rgL -match '^POST\s+(.+)$') { $rgMethod = 'POST'; $rgRest = $Matches[1] }
+            elseif ($rgL -match '^FORBID\s+(.+)$') { $rgMethod = 'FORBID'; $rgRest = $Matches[1] }
+            else { continue }
+            foreach ($m in [regex]::Matches($rgRest, '/api/[A-Za-z0-9/_\-]*(?:\{[^}]+\})?')) {
+                $rgTok = $m.Value; $rgOnes = @()
+                if ($rgTok -match '^(.+)\{([^}]+)\}$') { $rgPre = $Matches[1]; foreach ($rgI in $Matches[2].Split(',')) { $rgOnes += $rgPre + $rgI.Trim() } }
+                elseif ($rgTok -match '^/api/[A-Za-z0-9/_\-]+$') { $rgOnes += $rgTok }
+                foreach ($rgOne in $rgOnes) { if ($rgMethod -eq 'FORBID') { $rgForbidden += $rgOne } else { $rgPlanRoutes += "$rgMethod $rgOne" } }
+            }
+        }
+    }
+    $rgPlanSet = @($rgPlanRoutes | Sort-Object -Unique); $rgCodeSet = @($rgCodeRoutes | Sort-Object -Unique)
+    if (!(Test-Path IMPLEMENTATION_PLAN.md)) { $rgProblems += 'нет IMPLEMENTATION_PLAN.md — сверять не с чем' }
+    elseif ($rgBegin -lt 0 -or $rgEnd -le $rgBegin) { $rgProblems += 'в IMPLEMENTATION_PLAN.md нет маркеров routes-gate:begin/end' }
+    if ($rgFnAt -lt 0) { $rgProblems += 'в endpoints.rs нет pub fn router(' }
+    foreach ($rgR in $rgPlanSet) { if ($rgCodeSet -notcontains $rgR) { $rgProblems += "в плане есть, в Router нет: $rgR" } }
+    foreach ($rgR in $rgCodeSet) { if ($rgPlanSet -notcontains $rgR) { $rgProblems += "в Router есть, в плане нет: $rgR" } }
+    foreach ($rgR in $rgCodeSet) { $rgP = ($rgR -split ' ')[1]; if ($rgForbidden -contains $rgP) { $rgProblems += "запрещённый правилом 4 маршрут зарегистрирован: $rgR" } }
+    if ($rgProblems.Count) { Write-Host "FAIL routes-gate ($($rgProblems.Count)) — сверка IMPLEMENTATION_PLAN.md (7.3) ↔ endpoints.rs"; foreach ($rgP in $rgProblems) { Write-Host "  - $rgP" }; $fail++ }
+    else { Write-Host "PASS routes-gate ($($rgCodeSet.Count) маршрутов = план: $(@($rgCodeSet | Where-Object { $_ -like 'GET *' }).Count) GET + $(@($rgCodeSet | Where-Object { $_ -like 'POST *' }).Count) POST; запрещённых нет)" }
+}
 # Счётчик красных прогонов подряд (review_loops п.8): считает машина в logs\red_streak.json, а не память агента между свежими Ralph-процессами.
 $streak = 0
 if (Test-Path logs\red_streak.json) { try { $streak = [int]((Get-Content logs\red_streak.json -Raw | ConvertFrom-Json).streak) } catch { $streak = 0 } }

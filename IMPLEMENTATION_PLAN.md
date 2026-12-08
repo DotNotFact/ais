@@ -279,16 +279,25 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       c4f7f466 «ГОТОВО». Отложенные follow-up: дубль Host (RFC 9110 §3.2), ведущие нули Content-Length
       (§8.6); serve() обрывается на первой ошибке accept → цикл в 7.4; Request::query() сырой → разбор
       ?path=/?w=1 в хендлерах 7.3. — ai_hours_min: 27, ai_hours_max: 47 (факт ≈2.2 — WORKLOG)
-- [ ] 7.3 HTTP-эндпоинты поверх ReadFacade (studio-api::http, Router)
-      GET /api/state?w=1, /api/recipes, /api/settings, /api/queue, /api/queue/state, /api/projects,
-      /api/version, /api/health, /api/file, /api/thumb; POST /api/run (200/409 + {error,id,group},
-      паритет Dashboard.cs:302–306), /api/queue/cancel, /api/bye, /api/queue/bulk (parity-map:73 —
-      bulk и bye ОБЯЗАНЫ быть exposed). НЕ выставлять: /api/queue/{start,pause,stopnow,retry,remove,
-      move}, /api/webtask, /api/free, /api/launch, /api/action (правило 4; decisions:76–77).
-      /api/file и /api/thumb — только из output/runs через studio-core (Inside() Dashboard.cs:405–409).
-      Снапшот-типы Serialize-only как есть (read.rs:5); тело запроса — serde_json::Map (read.rs:9–10).
+- [x] 7.3 HTTP-эндпоинты поверх ReadFacade (studio-api::http, Router) — принята 08.12.2026:
+      `crates/studio-api/src/endpoints.rs` (10 GET + 4 POST, `pub fn router`), `read.rs` +170
+      (доступ к файлам песочницы), `lib.rs`, `response.rs`, `AGENTS.md`. Приёмка: 13 тестов
+      эндпоинтов (studio-api 71/71), мутации ×2 (thumb без песочницы runs; 409→200 у /api/run)
+      краснели и откачены, routes-gate PASS 14.
+      Данные — только через фасад (REST не дублирует логику: очередь — JobQueue, генерация —
+      BuildJob); `/api/run` → 200/409 + {error,id,group} (паритет Dashboard.cs:302–306);
+      `/api/file` и `/api/thumb` — только из output/runs через studio-core (Inside()
+      Dashboard.cs:405–409); снапшот-типы Serialize-only (read.rs:5), тело запроса —
+      serde_json::Map (read.rs:9–10). Сверку «Router ↔ список ниже» делает routes-gate в
+      harness/verify.ps1: маркеры и строки GET/POST/FORBID машиночитаемы — не переставлять.
+      <!-- routes-gate:begin -->
+      GET /api/state, /api/recipes, /api/settings, /api/queue, /api/queue/state, /api/projects, /api/version, /api/health, /api/file, /api/thumb
+      POST /api/run, /api/queue/cancel, /api/bye, /api/queue/bulk
+      FORBID /api/queue/{start,pause,stopnow,retry,remove,move}, /api/webtask, /api/free, /api/launch, /api/action
+      <!-- routes-gate:end -->
       Оценка тимлида (декомпозиция 9008b001): 20/35 (рычаг: отложить /api/file+/api/thumb → 19/33).
-      — ai_hours_min: 20, ai_hours_max: 35
+      — ai_hours_min: 20, ai_hours_max: 35 (факт ≈0.4 — только приёмка 08.12; время автора
+      вне наблюдаемой сессии — WORKLOG)
 - [ ] 7.4 Daemon: полный API вместо HTTP-200 заглушки + CLI make/ps cutover
       run_daemon (main.rs:169) поднимает HTTP-сервер studio-api; демон-владелец Arc<JobQueue> +
       ReadFacade; порт из Settings.daemon_port (settings.rs:137,212) вместо константы DAEMON_PORT
