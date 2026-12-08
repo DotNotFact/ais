@@ -33,8 +33,15 @@
 //!
 //! Ошибки: `-32700` битый JSON, `-32600` не объект/неизвестное состояние (до
 //! `initialize`), `-32601` неизвестный метод, `-32602` параметры (cwd, prompt, sessionId),
-//! `-32603` транспорт демона. `session/request_permission` (агент → клиент) в v1 baseline
-//! НЕ выдаётся: агент не запускает инструментов, разрешения `ask/never/deny` — задача 7.9.
+//! `-32603` транспорт демона.
+//!
+//! Охрана вызовов (задача 7.9, общая с MCP/HTTP — [`crate::guard`]):
+//!
+//! - `session/prompt` защищён watchdog'ом: тот же текст задачи `N` раз за окно (`Settings::watchdog_repeat_limit`/`watchdog_window_sec`) → `refusal` с объяснением (зациклевший клиент очереди не засыпает).
+//! - Политика `ToolPolicy`: `ask` (по умолчанию) — перед постановкой задачи агент спрашивает клиента `session/request_permission` (`allow_once`/`allow_always`/`reject_once`/`reject_always`), нет ответа за `Settings::acp_permission_timeout_sec` — отказ (fail-closed); `allow_always` — на всю сессию; `never` — без вопросов; `deny` — отказ без вопроса.
+//! - Побочные запросы агента (этот — единственный) идут с СОБСТВЕННЫМИ id (счётчик [`AcpServer`]); ответы клиента (сообщение без `method`) доставляются ожидающему ходу по id, а не считаются запросами.
+//! - Каждое решение и исход — строка в `<AiRoot>/logs/audit.jsonl` (кто = id сессии, когда, действие, исход).
+//!
 //! Расширяемость — `_meta` (клиент), методы с префиксом `_` не поддерживаются в baseline.
 //!
 //! Отклонение от спецификации (зафиксировано в отчёте 7.6): `session/cancel` обрабатывается
@@ -90,6 +97,8 @@ struct Session {
     cancelled: bool,
     /// id последней задачи — отмена по `session/cancel`.
     last_job: Option<String>,
+    /// `allow_always` в разрешениях (7.9): следующие ходы сессии не спрашивают.
+    allowed: bool,
 }
 
 /// ACP-адаптер: клиент живого демона + сессии + путь exe для автозапуска.
@@ -104,6 +113,14 @@ pub struct AcpServer {
     ids: AtomicU64,
     /// `initialize` был: до него прочие запросы → `-32600`.
     initialized: AtomicBool,
+    /// Слой охраны (7.9): watchdog повторов, политика разрешений, журнал аудита.
+    guard: crate::guard::Guard,
+    /// Ответы клиента на НАШИ запросы (`session/request_permission`): id → канал.
+    pending: Mutex<HashMap<u64, std::sync::mpsc::Sender<Value>>>,
+    /// Счётчик id наших запросов (пространства id сторон независимы — JSON-RPC).
+    next_request: AtomicU64,
+    /// Ожидание ответа на разрешение — `Settings::acp_permission_timeout_sec`.
+    permission_timeout: std::time::Duration,
 }
 
 impl AcpServer {
@@ -117,6 +134,15 @@ impl AcpServer {
             sessions: Mutex::new(HashMap::new()),
             ids: AtomicU64::new(0),
             initialized: AtomicBool::new(false),
+            guard: crate::guard::Guard::new(settings),
+            pending: Mutex::new(HashMap::new()),
+            next_request: AtomicU64::new(0),
+            // Число — из конфига; неположительное значение не станет «ждать вечно».
+            permission_timeout: std::time::Duration::from_secs(
+                u64::try_from(settings.acp_permission_timeout_sec)
+                    .unwrap_or(0)
+                    .max(1),
+            ),
         }
     }
 
@@ -167,6 +193,12 @@ impl AcpServer {
             }
             if msg.get("id").is_none_or(Value::is_null) {
                 self.notification(&msg);
+                continue;
+            }
+            // Ответ клиента на НАШ запрос (`session/request_permission`): нет `method` — это
+            // не запрос к нам, а ответ; доставить ожидающему ходу.
+            if msg.get("method").is_none() {
+                self.route_response(&msg);
                 continue;
             }
             // Долгий запрос (ход) — отдельный поток; остальное — по порядку здесь.
@@ -310,6 +342,7 @@ impl AcpServer {
                 recipe,
                 cancelled: false,
                 last_job: None,
+                allowed: false,
             },
         );
         Ok(json!({ "sessionId": session_id }))
@@ -332,6 +365,19 @@ impl AcpServer {
             self.take_cancel(session_id);
             return Ok(json!({ "stopReason": "cancelled" }));
         }
+        // Охрана вызовов (7.9): watchdog повторов + политика разрешений + аудит.
+        let audit_args = json!({ "sessionId": session_id, "text": text, "image": image });
+        let protected = crate::guard::is_protected("prompt");
+        if let Err(block) = self
+            .guard
+            .check("acp", session_id, "prompt", &audit_args, protected)
+        {
+            send_chunk(out, session_id, &block.to_string());
+            return Ok(json!({ "stopReason": "refusal" }));
+        }
+        if let Some(refusal) = self.permission_refusal(out, session_id)? {
+            return Ok(refusal);
+        }
         if let Err(why) = self.ensure_daemon() {
             return Err(RpcError::new(-32603, why));
         }
@@ -346,6 +392,8 @@ impl AcpServer {
             .filter(|text| !text.is_empty())
         {
             // Отказ BuildJob — текст дословно клиенту, ход закрыт (не ошибка RPC).
+            self.guard
+                .record("acp", session_id, "prompt", &audit_args, "refused");
             send_chunk(out, session_id, err);
             return Ok(json!({ "stopReason": "refusal" }));
         }
@@ -386,7 +434,132 @@ impl AcpServer {
                 "status": "completed",
             }),
         );
+        self.guard
+            .record("acp", session_id, "prompt", &audit_args, "ok");
         Ok(json!({ "stopReason": "end_turn" }))
+    }
+
+    /// Спросить клиента, если политика `ask` (7.9).
+    ///
+    /// `Some(refusal)` — готовый ответ хода (`stopReason: refusal`); `None` — можно ставить
+    /// задачу. Для политик `never`/`deny` и после `allow_always` вопроса нет.
+    fn permission_refusal<W: Write>(
+        &self,
+        out: &Mutex<W>,
+        session_id: &str,
+    ) -> Result<Option<Value>, RpcError> {
+        if !self.guard.needs_ask(true) || self.session_allows(session_id) {
+            return Ok(None);
+        }
+        let refusal = json!({ "stopReason": "refusal" });
+        match self.ask_permission(out, session_id)?.as_deref() {
+            Some("allow_once") => {
+                self.guard
+                    .note("acp", session_id, "prompt", "permission_allow_once");
+                Ok(None)
+            }
+            Some("allow_always") => {
+                self.guard
+                    .note("acp", session_id, "prompt", "permission_allow_always");
+                self.remember_allow(session_id);
+                Ok(None)
+            }
+            Some(other) => {
+                self.guard.note(
+                    "acp",
+                    session_id,
+                    "prompt",
+                    &format!("permission_rejected:{other}"),
+                );
+                send_chunk(
+                    out,
+                    session_id,
+                    &format!("Клиент не разрешил действие ({other}) — задача не поставлена."),
+                );
+                Ok(Some(refusal))
+            }
+            None => {
+                self.guard
+                    .note("acp", session_id, "prompt", "permission_timeout");
+                send_chunk(out, session_id, &crate::guard::Block::NoAnswer.to_string());
+                Ok(Some(refusal))
+            }
+        }
+    }
+
+    /// Спросить клиента (`session/request_permission`, ACP v1).
+    ///
+    /// `Some(optionId)` — ответ клиента (включая `"error"` — клиент вернул ошибку RPC),
+    /// `None` — не ответил за [`Settings::acp_permission_timeout_sec`] (fail-closed: отказ).
+    fn ask_permission<W: Write>(
+        &self,
+        out: &Mutex<W>,
+        session_id: &str,
+    ) -> Result<Option<String>, RpcError> {
+        let id = self.next_request.fetch_add(1, Ordering::SeqCst) + 1;
+        let tool_call = json!({
+            "toolCallId": format!("prompt-{id}"),
+            "title": "Постановка задачи в очередь AI Studio",
+            "kind": "other",
+            "status": "pending",
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        lock(&self.pending).insert(id, sender);
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": session_id,
+                "toolCall": tool_call,
+                "options": [
+                    { "optionId": "allow_once", "name": "Разрешить один раз", "kind": "allow_once" },
+                    { "optionId": "allow_always", "name": "Разрешить всегда", "kind": "allow_always" },
+                    { "optionId": "reject_once", "name": "Отклонить", "kind": "reject_once" },
+                    { "optionId": "reject_always", "name": "Отклонить навсегда", "kind": "reject_always" }
+                ]
+            }
+        });
+        write_msg(out, &request).map_err(|err| RpcError::new(-32603, err.to_string()))?;
+        let Ok(response) = receiver.recv_timeout(self.permission_timeout) else {
+            lock(&self.pending).remove(&id);
+            return Ok(None);
+        };
+        if response.get("error").is_some() {
+            return Ok(Some("error".to_string()));
+        }
+        let option = response
+            .get("result")
+            .and_then(|result| result.get("outcome"))
+            .and_then(|outcome| outcome.get("optionId"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        Ok(Some(option))
+    }
+
+    /// Доставить ответ клиента на наш запрос (`session/request_permission`) по id.
+    fn route_response(&self, msg: &Value) {
+        let Some(id) = msg.get("id").and_then(Value::as_u64) else {
+            return;
+        };
+        if let Some(sender) = lock(&self.pending).remove(&id) {
+            let _ = sender.send(msg.clone());
+        }
+    }
+
+    /// `allow_always` уже дан для сессии: спрашивать больше не надо.
+    fn session_allows(&self, session_id: &str) -> bool {
+        lock(&self.sessions)
+            .get(session_id)
+            .is_some_and(|session| session.allowed)
+    }
+
+    /// Запомнить `allow_always` на всю сессию.
+    fn remember_allow(&self, session_id: &str) {
+        if let Some(session) = lock(&self.sessions).get_mut(session_id) {
+            session.allowed = true;
+        }
     }
 
     /// Запомнить задачу сессии; `true` — отмена пришла, пока шёл POST.
@@ -631,7 +804,11 @@ mod tests {
             let settings_path = dir.join("settings.json");
             std::fs::write(
                 &settings_path,
-                format!("{{ \"AiRoot\": \"{ai_root}\", \"DaemonPort\": 0 }}"),
+                // Политика never: базовые тесты — про протокол, не про разрешения;
+                // цикл запроса разрешения проверяется своим тестом на дуплексе.
+                format!(
+                    "{{ \"AiRoot\": \"{ai_root}\", \"DaemonPort\": 0, \"ToolPolicy\": \"never\" }}"
+                ),
             )
             .expect("settings.json");
             std::fs::write(dir.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
@@ -654,6 +831,16 @@ mod tests {
         }
 
         fn server(&self) -> Arc<AcpServer> {
+            self.server_with("never", 5, 100)
+        }
+
+        /// Сервер с политикой разрешений, таймаутом ответа и порогом watchdog.
+        fn server_with(
+            &self,
+            policy: &str,
+            permission_timeout_sec: u64,
+            repeat_limit: usize,
+        ) -> Arc<AcpServer> {
             Arc::new(AcpServer {
                 api: Client::at(self.addr, &self.settings),
                 ai_root: self.settings.ai_root.clone(),
@@ -661,6 +848,15 @@ mod tests {
                 sessions: Mutex::new(HashMap::new()),
                 ids: AtomicU64::new(0),
                 initialized: AtomicBool::new(false),
+                guard: crate::guard::Guard::with(
+                    crate::guard::Policy::parse(policy),
+                    repeat_limit,
+                    std::time::Duration::from_secs(60),
+                    None,
+                ),
+                pending: Mutex::new(HashMap::new()),
+                next_request: AtomicU64::new(0),
+                permission_timeout: std::time::Duration::from_secs(permission_timeout_sec),
             })
         }
 
@@ -970,5 +1166,261 @@ mod tests {
             "не ошибка"
         );
         assert!(env.items().is_empty(), "отменённый ход задачу не ставит");
+    }
+
+    #[test]
+    fn watchdog_stops_repeated_prompt() {
+        let env = Env::new("loop");
+        let cwd = env.cwd();
+        let (mut reader, mut writer, handle) = spawn_duplex(env.server_with("never", 5, 2));
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        );
+        assert_eq!(read_msg(&mut reader)["result"]["sessionId"], "acp-000001");
+        // Ходы последовательные: зацикливание — это повтор, а не гонка потоков.
+        let turn = |id: u64| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                "params": { "sessionId": "acp-000001", "prompt": [
+                    { "type": "text", "text": "нормальный текст задачи" } ] } })
+        };
+        let mut updates = Vec::new();
+        for id in 3..=4u64 {
+            send(&mut writer, &turn(id));
+            loop {
+                let msg = read_msg(&mut reader);
+                if msg.get("method").is_some() {
+                    updates.push(msg);
+                    continue;
+                }
+                if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                    let expected = if id == 3 { "end_turn" } else { "refusal" };
+                    assert_eq!(msg["result"]["stopReason"], expected, "{msg:?}");
+                    break;
+                }
+            }
+        }
+        let watchdog_said = updates
+            .iter()
+            .filter_map(|msg| msg["params"]["update"]["content"]["text"].as_str())
+            .any(|text| text.contains("watchdog"));
+        assert!(watchdog_said, "объяснение клиенту: {updates:?}");
+        assert_eq!(env.items().len(), 1, "второй вызов очередь не тронул");
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+    }
+
+    /// Дуплексный канал (loopback TCP): клиент отвечает ВО ВРЕМЯ запроса — так
+    /// проверяется весь цикл `session/request_permission` (статичный `Cursor` — гонка).
+    fn spawn_duplex(
+        server: Arc<AcpServer>,
+    ) -> (
+        std::io::BufReader<std::net::TcpStream>,
+        std::net::TcpStream,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let client = std::net::TcpStream::connect(addr).expect("connect");
+        let (server_side, _) = listener.accept().expect("accept");
+        let reader = std::io::BufReader::new(server_side.try_clone().expect("clone"));
+        let writer = server_side;
+        let handle = std::thread::spawn(move || {
+            let _ = server.serve(reader, writer);
+        });
+        (
+            std::io::BufReader::new(client.try_clone().expect("clone")),
+            client,
+            handle,
+        )
+    }
+
+    fn read_msg(reader: &mut std::io::BufReader<std::net::TcpStream>) -> Value {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("строка от сервера");
+        assert!(!line.is_empty(), "сервер закрыл поток раньше ответа");
+        serde_json::from_str(&line).unwrap_or_else(|err| panic!("не JSON: {line:?}: {err}"))
+    }
+
+    fn send(writer: &mut std::net::TcpStream, msg: &Value) {
+        writeln!(writer, "{msg}").expect("запись клиента");
+        writer.flush().expect("flush");
+    }
+
+    /// Рукопожатие + сессия + один ход по дуплексу. `answer` — тело `result` ответа на
+    /// `session/request_permission` (`None` — молчать, как сломанный клиент).
+    fn prompt_with_permission(server: Arc<AcpServer>, cwd: &str, answer: Option<&Value>) -> Value {
+        let (mut reader, mut writer, handle) = spawn_duplex(server);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        );
+        let session_id = read_msg(&mut reader)["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                "params": { "sessionId": session_id, "prompt": [
+                    { "type": "text", "text": "нормальный текст задачи" } ] } }),
+        );
+        let reply = loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+                if let Some(answer) = answer {
+                    send(
+                        &mut writer,
+                        &json!({ "jsonrpc": "2.0", "id": msg["id"].clone(), "result": answer }),
+                    );
+                }
+                continue;
+            }
+            if msg.get("id").and_then(Value::as_u64) == Some(3) {
+                break msg;
+            }
+        };
+        // Оба конца клиента закрыть ДО join: иначе серверный `lines()` ждёт EOF вечно.
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+        reply
+    }
+
+    #[test]
+    fn ask_policy_asks_client_and_allow_once_queues() {
+        let env = Env::new("perm-allow");
+        let cwd = env.cwd();
+        let reply = prompt_with_permission(
+            env.server_with("ask", 5, 100),
+            &cwd,
+            Some(&json!({ "outcome": { "outcome": "selected", "optionId": "allow_once" } })),
+        );
+        assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply:?}");
+        assert_eq!(env.items().len(), 1, "разрешено — задача в очереди");
+    }
+
+    #[test]
+    fn ask_policy_reject_answer_refuses() {
+        let env = Env::new("perm-reject");
+        let cwd = env.cwd();
+        let reply = prompt_with_permission(
+            env.server_with("ask", 5, 100),
+            &cwd,
+            Some(&json!({ "outcome": { "outcome": "selected", "optionId": "reject_once" } })),
+        );
+        assert_eq!(reply["result"]["stopReason"], "refusal", "{reply:?}");
+        assert!(env.items().is_empty(), "отклонено — очередь пуста");
+    }
+
+    #[test]
+    fn ask_policy_without_answer_is_refused_by_timeout() {
+        let env = Env::new("perm-timeout");
+        let cwd = env.cwd();
+        // Молчащий клиент: 1 с ожидания → отказ (fail-closed), а не вечное ожидание.
+        let reply = prompt_with_permission(env.server_with("ask", 1, 100), &cwd, None);
+        assert_eq!(reply["result"]["stopReason"], "refusal", "{reply:?}");
+        assert!(env.items().is_empty(), "нет ответа — очередь пуста");
+    }
+
+    #[test]
+    fn allow_always_covers_next_turns_of_session() {
+        let env = Env::new("perm-always");
+        let cwd = env.cwd();
+        let server = env.server_with("ask", 5, 100);
+        let (mut reader, mut writer, handle) = spawn_duplex(server);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        );
+        assert_eq!(read_msg(&mut reader)["result"]["sessionId"], "acp-000001");
+        let turn = |id: u64| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                "params": { "sessionId": "acp-000001", "prompt": [
+                    { "type": "text", "text": "нормальный текст задачи" } ], "_meta": { "group": "Misc" } } })
+        };
+        // Первый ход: клиент разрешает навсегда.
+        send(&mut writer, &turn(3));
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+                send(
+                    &mut writer,
+                    &json!({ "jsonrpc": "2.0", "id": msg["id"].clone(),
+                        "result": { "outcome": { "outcome": "selected", "optionId": "allow_always" } } }),
+                );
+                continue;
+            }
+            if msg.get("id").and_then(Value::as_u64) == Some(3) {
+                assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg:?}");
+                break;
+            }
+        }
+        // Второй ход: спрашивать больше не должны — ответ без запроса разрешения.
+        send(&mut writer, &turn(4));
+        loop {
+            let msg = read_msg(&mut reader);
+            assert_ne!(
+                msg.get("method").and_then(Value::as_str),
+                Some("session/request_permission"),
+                "allow_always помнится в сессии: {msg:?}"
+            );
+            if msg.get("id").and_then(Value::as_u64) == Some(4) {
+                assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg:?}");
+                break;
+            }
+        }
+        assert_eq!(env.items().len(), 2, "оба хода в очереди");
+        // Оба конца клиента закрыть ДО join: иначе серверный `lines()` ждёт EOF вечно.
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn deny_policy_refuses_without_asking() {
+        let env = Env::new("perm-deny");
+        let cwd = env.cwd();
+        let messages = run(
+            &env.server_with("deny", 5, 100),
+            &[
+                init_line(1),
+                new_session_line(2, &cwd),
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"acp-000001\",\"prompt\":[{\"type\":\"text\",\"text\":\"нормальный текст задачи\"}]}}\n".to_string(),
+            ]
+            .concat(),
+        );
+        assert_eq!(reply(&messages, 3)["result"]["stopReason"], "refusal");
+        assert!(env.items().is_empty(), "deny — очередь пуста");
+        let chunks = notifications(&messages, "agent_message_chunk");
+        let text = chunks[0]["params"]["update"]["content"]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(text.contains("запрещено"), "{text}");
     }
 }

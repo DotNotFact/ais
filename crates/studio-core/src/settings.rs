@@ -201,6 +201,22 @@ pub struct Settings {
     /// 600 с — с запасом на холодную сборку.
     pub harness_timeout_sec: i32,
 
+    // ── Слой охраны вызовов (studio-api::guard, задача 7.9) ──
+    // В C# движка разрешений/watchdog нет — Rust-расширение (D-P7-8); числа и политика —
+    // только из конфига (AGENTS.md:30).
+    /// Политика разрешений мостов: `ask` (спрашивать у клиента — по умолчанию), `never`
+    /// (не спрашивать — выполнять), `deny` (запрещать опасные действия). Неизвестное
+    /// значение читается как `ask` (fail-safe: спросить, а не разрешить молча).
+    pub tool_policy: String,
+    /// Watchdog вызовов: сколько раз ОДИН И ТОТ ЖЕ вызов (имя + аргументы) допустим за
+    /// окно `watchdog_window_sec`; при достижении порога вызов останавливается.
+    pub watchdog_repeat_limit: i32,
+    /// Окно watchdog, с (скользящее).
+    pub watchdog_window_sec: i32,
+    /// Сколько секунд ACP-адаптер ждёт ответ на `session/request_permission`; нет ответа —
+    /// отказ (fail-closed, не разрешать молча).
+    pub acp_permission_timeout_sec: i32,
+
     // ── Рантайм-поля (C# [JsonIgnore]; ставит только load) ──
     /// Путь к settings.json (C# `FilePath`, Settings.cs:66,113). Не сериализуется.
     #[serde(skip)]
@@ -262,6 +278,12 @@ impl Default for Settings {
             api_max_header_count: 100,
             // MCP-tools харнеса (7.8): полный verify ~2 мин, 600 с — с запасом.
             harness_timeout_sec: 600,
+            // Охрана вызовов (7.9): спрашивать по умолчанию; 20 одинаковых вызовов за
+            // минуту — уже петля (человек столько не жмёт); ожидание ответа — 2 мин.
+            tool_policy: "ask".to_string(),
+            watchdog_repeat_limit: 20,
+            watchdog_window_sec: 60,
+            acp_permission_timeout_sec: 120,
             file_path: None,
             load_warning: None,
         }
@@ -685,6 +707,11 @@ mod tests {
         assert_eq!(s.api_max_header_bytes, 16_384);
         assert_eq!(s.api_max_header_count, 100);
         assert_eq!(s.harness_timeout_sec, 600, "MCP-tools харнеса (7.8)");
+        // Охрана вызовов (7.9): дефолты Rust-расширения.
+        assert_eq!(s.tool_policy, "ask", "политика по умолчанию — спрашивать");
+        assert_eq!(s.watchdog_repeat_limit, 20);
+        assert_eq!(s.watchdog_window_sec, 60);
+        assert_eq!(s.acp_permission_timeout_sec, 120);
         // Рантайм-поля: до load пусты.
         assert!(s.file_path().is_none());
         assert!(s.load_warning().is_none());

@@ -56,6 +56,7 @@
 
 pub mod acp;
 pub mod endpoints;
+pub mod guard;
 pub mod http;
 pub mod mcp;
 pub mod read;

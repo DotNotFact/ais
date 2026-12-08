@@ -7,8 +7,8 @@
 #     с Origin → 200 и id задачи;
 #   - MCP: initialize + tools/list; tools/call generate с `text_file` ВНЕ песочницы →
 #     isError=true (песочница держит и через мост); рабочий generate → задача в очереди;
-#   - ACP: initialize (protocolVersion «1»), session/new (cwd в песочнице), session/prompt →
-#     end_turn;
+ #   - ACP: initialize (protocolVersion «1»), session/new (cwd в песочнице), session/prompt →
+ #     end_turn (ToolPolicy = never: разрешения 7.9 — не предмет этого гейта);
 #   - очередь на диске: ровно три задачи (HTTP + MCP + ACP), все ждут ▶ владельца
 #     (правило 4: ни одна не запущена), id — 8 hex;
 #   - после остановки демона сирот нет.
@@ -45,7 +45,9 @@ try {
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     $listener.Start(); $port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port; $listener.Stop()
     $slash = { param($p) $p -replace '\\', '/' }
-    $settings = @{ AiRoot = (& $slash $aiRoot); DaemonPort = $port } | ConvertTo-Json -Compress
+    # ToolPolicy = never (7.9): e2e проверяет транспорт, а не диалог разрешений — иначе ACP
+    # ждал бы ответа клиента на session/request_permission до таймаута и получил бы refusal.
+    $settings = @{ AiRoot = (& $slash $aiRoot); DaemonPort = $port; ToolPolicy = 'never' } | ConvertTo-Json -Compress
     # UTF-8 без BOM: с BOM Settings::load тоже справится, но файл должен быть как у владельца.
     [System.IO.File]::WriteAllText((Join-Path $tmp 'settings.json'), $settings, [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::WriteAllText((Join-Path $aiRoot 'app\recipes.json'),

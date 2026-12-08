@@ -152,6 +152,28 @@
 - `session/cancel` — УВЕДОМЛЕНИЕ: снимает последнюю задачу сессии (`/api/queue/cancel`) и
   помечает сессию; ход, не успевший ответить, закрывается `cancelled`.
 - Мост — тот же [`http::Client`] (D-P7-4), автозапуск `--no-window`, `Origin` (D-P7-2).
+- Охрана вызовов (задача 7.9): политика `ask` → перед `session/prompt` агент шлёт
+  `session/request_permission` (`allow_once`/`allow_always`/`reject_once`/`reject_always`);
+  `allow_always` помнится в [`Session`] (`allowed`); ожидание — `Settings::AcpPermissionTimeoutSec`,
+  нет ответа → `refusal` (fail-closed). Собственные id агента — отдельный счётчик; ответ клиента
+  (сообщение БЕЗ `method`) роутится по id ожидающему ходу, а не считается запросом. Watchdog
+  повторов — тот же [`crate::guard`], что у MCP/HTTP (окно — на `session/prompt`).
+
+## Модуль `guard` — охрана вызовов (задача 7.9, фаза 7)
+
+- `Guard` (`src/guard.rs`) — ОДИН слой на три входа. `check(channel, actor, action, args, protected)`
+  зовётся ДО действия: watchdog (имя + канонический JSON аргументов; `WatchdogRepeatLimit` за
+  `WatchdogWindowSec`, скользящее окно) и запрет `ToolPolicy: deny` для `protected` (опасные —
+  [`is_protected`]: `generate`/`prompt`/`run`/`verify`). `needs_ask(protected)` — политика `ask`
+  (канал решает, как спросить: умеет только ACP). `record(...)`/`note(...)` — строка аудита после
+  решения. Числа — ТОЛЬКО из `Settings` (D-P7-8); неизвестная политика → `ask` (fail-safe).
+- Журналы — `<AiRoot>/logs/audit.jsonl` (когда, канал, кто, действие, хеш + начало аргументов,
+  исход) и `<AiRoot>/logs/incidents.jsonl` (срабатывания watchdog: count/limit/window — читает
+  владелец). Запись best-effort: сбой диска вызов не ломает.
+- Поведение каналов при срабатывании: MCP — `isError` с объяснением, ACP — `stopReason: refusal`
+  + чанк с причиной, HTTP — 429 `{error}`; в очередь при этом ничего не встаёт.
+- Тесты — юнит (порог, окно, разные аргументы, deny/ask, парсинг) + интеграция в каждом канале;
+  ACP-диалог — дуплекс на loopback `TcpStream` (`Cursor` не может ответить во время запроса).
   Запросы выполняются в потоках, рукопожатие — по порядку в потоке чтения.
 - Тесты — живой контур (HTTP-сервер 7.3 на ephemeral-порту + реальный `queue.json`);
   песочница проверяется отказом до постановки в очередь.

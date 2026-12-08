@@ -37,11 +37,13 @@
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use studio_core::Settings;
 
+use crate::guard::{self, Guard};
 use crate::http::{Client, url_encode};
 
 /// Версия протокола MCP по умолчанию (паритет C# `Mcp.cs:150`: эхо клиента или это).
@@ -156,6 +158,10 @@ pub struct McpServer {
     harness: Option<PathBuf>,
     /// Таймаут harness-скриптов — [`Settings::harness_timeout_sec`] (числа из конфига).
     harness_timeout: Duration,
+    /// Слой охраны (7.9): watchdog повторов, политика разрешений, журнал аудита.
+    guard: Guard,
+    /// Имя клиента из `initialize` (`clientInfo.name`) — столбец «кто» в аудите.
+    client: Mutex<String>,
 }
 
 impl McpServer {
@@ -185,6 +191,8 @@ impl McpServer {
             exe: std::env::current_exe().ok(),
             harness: find_harness(),
             harness_timeout: Duration::from_secs(secs),
+            guard: Guard::new(settings),
+            client: Mutex::new("mcp".to_string()),
         }
     }
 
@@ -241,6 +249,20 @@ impl McpServer {
             ));
         };
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
+        // Имя клиента — для аудита («кто вызвал инструмент»).
+        if method == "initialize" {
+            if let Some(name) = params
+                .get("clientInfo")
+                .and_then(|info| info.get("name"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+            {
+                *self
+                    .client
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = name.to_string();
+            }
+        }
         let reply = match method {
             "initialize" => Ok(json!({
                 "protocolVersion": params
@@ -272,6 +294,25 @@ impl McpServer {
             .get("arguments")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
+        // Охрана вызовов (7.9): watchdog одинаковых вызовов + политика разрешений + аудит.
+        let actor = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let audit_args = Value::Object(args.clone());
+        let protected = guard::is_protected(name);
+        if let Err(block) = self
+            .guard
+            .check("mcp", &actor, name, &audit_args, protected)
+        {
+            return Ok(ToolResult::error(block.to_string()).json());
+        }
+        if self.guard.needs_ask(protected) {
+            // У MCP нет запроса сервер → клиент (7.9): политика ask здесь работает как never —
+            // в аудите видно, что разрешение не спрашивалось (TODO волны 2 — elicitation).
+            self.guard.note("mcp", &actor, name, "ask_without_channel");
+        }
         // Харнес-инструменты демон НЕ нужны: очередь не трогается. Генерация/очередь — нужен.
         let result = match name {
             "repo_snapshot" => self.repo_snapshot(),
@@ -290,6 +331,13 @@ impl McpServer {
                 return Ok(ToolResult::error(format!("Нет такого инструмента: {other}")).json());
             }
         };
+        self.guard.record(
+            "mcp",
+            &actor,
+            name,
+            &audit_args,
+            if result.is_ok() { "ok" } else { "error" },
+        );
         Ok(match result {
             Ok(text) => ToolResult::ok(text),
             Err(text) => ToolResult::error(text),
@@ -862,6 +910,8 @@ mod tests {
                 exe: None,
                 harness: None,
                 harness_timeout: Duration::from_secs(5),
+                guard: Guard::with(guard::Policy::Never, 100, Duration::from_secs(60), None),
+                client: Mutex::new("test".to_string()),
             }
         }
 
@@ -874,6 +924,8 @@ mod tests {
                 exe: None,
                 harness: Some(harness),
                 harness_timeout: Duration::from_secs(timeout_sec),
+                guard: Guard::with(guard::Policy::Never, 100, Duration::from_secs(60), None),
+                client: Mutex::new("test".to_string()),
             }
         }
 

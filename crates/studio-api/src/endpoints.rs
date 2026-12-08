@@ -38,6 +38,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use studio_queue::BulkOp;
 
+use crate::guard::Guard;
 use crate::http::{HttpError, Request, Response, Router};
 use crate::read::{ApiError, ReadFacade};
 
@@ -47,6 +48,8 @@ use crate::read::{ApiError, ReadFacade};
 /// `Arc` себе (`'static` для потоков обработчиков).
 #[must_use]
 pub fn router(facade: &Arc<ReadFacade>) -> Router {
+    // Охрана вызовов (7.9): один слой на роутер — watchdog/политика/аудит HTTP-действий.
+    let guard = Arc::new(Guard::new(facade.settings()));
     Router::new()
         // ── GET (чтение; Origin-гейт не применяется — D-P7-2) ──
         .get("/api/state", {
@@ -92,7 +95,8 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
         // ── POST (действия; Origin-гейт — в Router, D-P7-2) ──
         .post("/api/run", {
             let f = Arc::clone(facade);
-            move |req| handle_run(&f, req)
+            let g = Arc::clone(&guard);
+            move |req| handle_run(&f, &g, req)
         })
         .post("/api/queue/cancel", {
             let f = Arc::clone(facade);
@@ -252,17 +256,37 @@ fn content_type_for(path: &Path) -> &'static str {
 /// ошибка записи очереди → 500 (C#: исключение Add → catch, Dashboard.cs:396–398).
 /// G10: auto-политика — как в фасаде (decisions:148 п.4 ПРИНЯТ: одиночная auto=true,
 /// «▶» — только владелец); новая политика не выдумана.
-fn handle_run(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+///
+/// Охрана 7.9: одинаковые тела `WatchdogRepeatLimit` раз за окно либо `ToolPolicy: deny` →
+/// 429 `{error}` (задача в очередь НЕ встаёт); каждое решение — строка в аудите.
+fn handle_run(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, HttpError> {
     let payload = req.json_object()?;
+    let audit_args = Value::Object(payload.clone());
+    if let Err(block) = guard.check("http", "dashboard", "run", &audit_args, true) {
+        return Ok(Response::json(
+            429,
+            &json!({
+                "error": block.to_string(),
+                "id": Value::Null,
+                "group": Value::Null,
+            }),
+        ));
+    }
     match f.enqueue(&payload) {
-        Ok(item) => Ok(Response::json(
-            200,
-            &json!({ "error": Value::Null, "id": item.id, "group": item.group }),
-        )),
-        Err(ApiError::Build(err)) => Ok(Response::json(
-            409,
-            &json!({ "error": err.to_string(), "id": Value::Null, "group": Value::Null }),
-        )),
+        Ok(item) => {
+            guard.record("http", "dashboard", "run", &audit_args, "ok");
+            Ok(Response::json(
+                200,
+                &json!({ "error": Value::Null, "id": item.id, "group": item.group }),
+            ))
+        }
+        Err(ApiError::Build(err)) => {
+            guard.record("http", "dashboard", "run", &audit_args, "refused");
+            Ok(Response::json(
+                409,
+                &json!({ "error": err.to_string(), "id": Value::Null, "group": Value::Null }),
+            ))
+        }
         Err(ApiError::Queue(err)) => Err(HttpError::Internal(format!("очередь: {err}"))),
     }
 }
@@ -755,6 +779,51 @@ mod tests {
         let (status, _, body) = post(addr, "/api/run", Some(&origin(addr, "127.0.0.1")), &payload);
         assert_eq!(status, 409);
         assert!(json_body(&body)["error"].is_string());
+    }
+
+    #[test]
+    fn guard_stops_run_spam_and_denied_policy() {
+        // 7.9: одинаковые /api/run сверх порога → 429 (watchdog), политика deny — тоже 429.
+        let f = Fixture::new("guard", "\"WatchdogRepeatLimit\": 2");
+        let addr = f.spawn_server();
+        let payload = serde_json::to_vec(&valid_payload()).expect("json");
+        let orig = origin(addr, "localhost");
+        let (status, _, _) = post(addr, "/api/run", Some(&orig), &payload);
+        assert_eq!(status, 200, "первый вызов проходит");
+        let (status, _, body) = post(addr, "/api/run", Some(&orig), &payload);
+        assert_eq!(status, 429, "второй тот же вызов — стоп");
+        let body = json_body(&body);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("watchdog"),
+            "объяснение клиенту: {body}"
+        );
+        let text = fs::read_to_string(f.settings.queue_file()).expect("queue.json");
+        let q: Value = serde_json::from_str(&text).expect("json");
+        assert_eq!(
+            q["items"].as_array().map_or(0, Vec::len),
+            1,
+            "заблокированный вызов очередь не тронул"
+        );
+        // Политика deny: опасное действие отказывается без подсчёта повторов.
+        let deny = Fixture::new("guard-deny", "\"ToolPolicy\": \"deny\"");
+        let addr = deny.spawn_server();
+        let (status, _, body) = post(
+            addr,
+            "/api/run",
+            Some(&origin(addr, "localhost")),
+            &serde_json::to_vec(&valid_payload()).expect("json"),
+        );
+        assert_eq!(status, 429, "deny — отказ");
+        assert!(
+            json_body(&body)["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("запрещено"),
+            "объяснение политики"
+        );
     }
 
     #[test]

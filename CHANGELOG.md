@@ -6,6 +6,18 @@
 ## [Unreleased]
 
 ### Добавлено
+- **Охрана вызовов: watchdog, разрешения, аудит (08.12.2026, задача 7.9).** Новый модуль
+  `studio-api::guard` — один слой на три входа (MCP, ACP, HTTP). Watchdog: один и тот же
+  вызов (имя + хеш аргументов) `WatchdogRepeatLimit` раз за скользящее окно
+  `WatchdogWindowSec` → вызов останавливается с объяснением (MCP — `isError`, ACP — `refusal`,
+  HTTP — 429) и пишется в `logs/incidents.jsonl` (файл для владельца); легитимные повторы с
+  другими аргументами и повторы после окна не режутся. Политика `ToolPolicy`: `ask` (по
+  умолчанию) — ACP спрашивает клиента `session/request_permission` (`allow_once`/
+  `allow_always`/`reject_*`, ожидание `AcpPermissionTimeoutSec`, нет ответа — отказ),
+  `allow_always` запоминается на сессию; `never` — без вопросов; `deny` — опасные действия
+  (`generate`/`prompt`/`run`/`verify`) запрещаются сразу. Каждое решение и исход — строка в
+  `logs/audit.jsonl` (когда, канал, кто, действие, хеш и начало аргументов, исход). Четыре новых
+  ключа `Settings` (D-P7-8), неизвестная политика читается как `ask` (fail-safe).
 - **MCP-инструменты харнеса (08.12.2026, задача 7.8).** В `studio-api::mcp` — два инструмента:
   `repo_snapshot` (запуск `harness/hydrate.ps1` без аргументов → текст `harness/repo_snapshot.md`)
   и `verify` (`harness/verify.ps1`, аргумент `gates` — ТОЛЬКО имена из whitelist `VERIFY_GATES`,
