@@ -465,7 +465,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       владельцу (журнал инцидента + уведомление); N и окно — из конфига. Место — фасадный слой
       (MCP/ACP/HTTP единообразно), не путать с процессным watchdog studio-proc. Тесты: зацикливание →
       останов + отчёт; легитимные повторы (разные аргументы/окно) не режутся.
-      — ai_hours_min: 18, ai_hours_max: 32 (факт ≈1.6 — WORKLOG; commit 66409fe-рядом)
+      — ai_hours_min: 18, ai_hours_max: 32 (факт ≈1.6 — WORKLOG; commit ff3f0bb)
 - [ ] 7.10 Контракт универсальных AGENTS.md/skills + скилл studio-access (был черновик 7.6):
       `.agents/skills/`, frontmatter agentskills.io, hb п.4; как ЛЮБОЙ клиент подключается —
       repo_snapshot → задача → queue_status; точки входа ACP/MCP; правило «генерация только очередью,
