@@ -466,12 +466,26 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       (MCP/ACP/HTTP единообразно), не путать с процессным watchdog studio-proc. Тесты: зацикливание →
       останов + отчёт; легитимные повторы (разные аргументы/окно) не режутся.
       — ai_hours_min: 18, ai_hours_max: 32 (факт ≈1.6 — WORKLOG; commit ff3f0bb)
-- [ ] 7.10 Контракт универсальных AGENTS.md/skills + скилл studio-access (был черновик 7.6):
+- [x] 7.10 Контракт универсальных AGENTS.md/skills + скилл studio-access (был черновик 7.6):
       `.agents/skills/`, frontmatter agentskills.io, hb п.4; как ЛЮБОЙ клиент подключается —
       repo_snapshot → задача → queue_status; точки входа ACP/MCP; правило «генерация только очередью,
       ▶ владелец». Обновить docs/README.md и docs/ARCHITECTURE.md (секции MCP/ACP); зеркало
       `.claude/skills/` — только через harness/skills-link.ps1 (junction на канон).
-      — ai_hours_min: 6.5, ai_hours_max: 9
+      ФАКТ 08.12: скилл `.agents/skills/studio-access/SKILL.md` (frontmatter `name`+`description`,
+      стандарт agentskills.io) — четыре входа (MCP `mcp` с 5 инструментами, ACP `acp` v1 с
+      `initialize`/`session/new`/`session/prompt`/`session/cancel`, HTTP `127.0.0.1:<DaemonPort>`
+      10 GET + 4 POST с Origin, CLI `make`), образец `.mcp.json`, поток `repo_snapshot` → задача →
+      `queue_status` → файл в `output\<Kind>\<тема>`, границы (песочница, движки только через
+      очередь, ▶ владельца, запрет start/pause/resume/stop), охрана 7.9 и смысл
+      `isError`/`refusal`/429 (не повторять молча). Раздел «Скиллы: один канон» (канон
+      `.agents/skills`, junction, skills-gate) и чек-лист нового клиента (свой `AGENTS.md` ≤ 10
+      строк, строка в `docs/agent/README.md`). Junction `.claude/skills/studio-access` создан
+      `harness/skills-link.ps1` (8 OK + 1 LINK, exit 0; в git не версионируется). Доки:
+      `docs/ARCHITECTURE.md` — раздел «Мосты клиентов» (таблица входов, поток, охрана),
+      `docs/README.md` — раздел «Как подключить клиента», `studio-rs/AGENTS.md` — имя скилла в
+      «Куда смотреть». Код не менялся — поведение уже есть (7.2–7.9); проверка — skills-gate
+      в `verify.ps1` (скилл виден через `.claude/skills`).
+      — ai_hours_min: 6.5, ai_hours_max: 9 (факт ≈0.7 — WORKLOG; commit — этот)
 
 Бюджет (D-P7-7): Σmin/Σmax оценок 7.2–7.7 = 141.5/240.5 ИИ-часов (7.1 закрыт фактом; факт 7.1 ≈0.9,
 7.2 ≈2.2 — WORKLOG) — нижняя граница 120 покрыта, верхняя 240 впритык (+1; рычаг: отложить

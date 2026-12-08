@@ -25,6 +25,28 @@ studio-cli    → все — бинарь aistudio-rs (make|ps|selftest|mcp|ui)
 - CLI `make`/`ps` ходит в живой daemon через `127.0.0.1:<порт>` или поднимает его (Р23).
 - Один инстанс: порт + PID-лок. Порт до cutover — 8191.
 
+## Мосты клиентов (MCP, ACP, HTTP, CLI)
+Один демон, одна очередь. Мосты — тонкие адаптеры: они не пишут `queue.json` и не строят
+`Job`, а ходят к живому демону по HTTP (D-P7-4) с обязательным `Origin` (D-P7-2).
+Контракт для внешних клиентов — скилл `studio-access`.
+
+| Вход | Код | Протокол | Что отдаёт |
+|---|---|---|---|
+| HTTP | `studio-api::http` + `::endpoints` | рукописный HTTP/1.1, `127.0.0.1:<DaemonPort>` | 10 GET + 4 POST (`/api/run`, `/api/queue/cancel`, `/api/queue/bulk`, `/api/bye`) |
+| MCP | `studio-api::mcp` | stdio, JSON-RPC 2.0 (построчно) | инструменты `generate`, `queue_status`, `cancel`, `repo_snapshot`, `verify` |
+| ACP | `studio-api::acp` | stdio, ACP v1 (студия = агент) | `initialize`, `session/new`, `session/prompt`, `session/cancel` |
+| CLI | `studio-cli` | HTTP к демону | `make`, `selftest`, `mcp`, `acp`, `--no-window` |
+
+Путь клиента: `repo_snapshot` (или `/api/health`) → задача (`generate` / `session/prompt` /
+`POST /api/run`) → `queue_status`/`/api/queue` → файл в `D:\AI\output\<Kind>\<тема>\`.
+▶ нажимает владелец: `session/prompt` отвечает `end_turn` сразу после постановки в очередь.
+Эндпоинтов и инструментов start/pause/resume/stop нет (правило 4), песочница проверяется
+в `BuildJob` (общая для всех входов).
+
+Охрана вызовов — `studio-api::guard` (задача 7.9), один слой на все входы: watchdog повторов
+(`WatchdogRepeatLimit`/`WatchdogWindowSec`), политика `ToolPolicy` (`ask`/`never`/`deny`),
+журналы `logs/audit.jsonl` и `logs/incidents.jsonl`. Все числа — из `Settings` (D-P7-8).
+
 ## Данные и портативность
 - Настройки/очередь/логи: `%APPDATA%\ai-studio-rs\` по умолчанию; портативный режим —
   маркер `portable.txt` рядом с exe (или флаг CLI), тогда `data\` рядом с exe.
