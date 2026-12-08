@@ -6,6 +6,17 @@
 ## [Unreleased]
 
 ### Добавлено
+- **e2e-гейт фазы 7 (08.12.2026, задача 7.7).** `harness/e2e-phase7.ps1` — новый гейт
+  `verify.ps1`: HTTP, MCP и ACP в ОДНОМ прогоне на живом демоне (DoD C.7 «7 API»). 18 проверок:
+  `/api/health`, `/api/queue`, POST `/api/run` без Origin → 403 (D-P7-2) и с Origin → 200 + id;
+  MCP `initialize`/`tools/list`, `generate` с `text_file` вне песочницы → `isError`, рабочий
+  `generate` → задача с id; ACP `initialize` (`protocolVersion "1"`), `session/new`,
+  `session/prompt` → `end_turn`; одна очередь на три входа — ровно 3 задачи, все `waiting`
+  (правило 4: ничего не запущено); демон жив после трёх входов; после остановки 0 сирот.
+  Изоляция: временный `AiRoot`, свободный `DaemonPort` из своего `settings.json`, копия exe —
+  очередь и порт 8191 владельца не трогаются. В `verify.ps1` — после routes-gate; нет exe →
+  FAIL (не SKIP). Проверено мутациями 08.12.2026: `text_file` не пробрасывается → 2 FAIL;
+  ACP отвечает `max_tokens` → FAIL. Детали — `docs/ai-architecture/harness-internals.md` §2.1.
 - **ACP-адаптер (08.12.2026, задача 7.6 фазы 7).** `studio-api::acp` + команда `aistudio-rs acp`
   (stdio, построчный JSON-RPC 2.0, протокол ACP v1 — stable): studio-rs = АГЕНТ, Orca/Zed/Cursor
   = КЛИЕНТ. `initialize` → `protocolVersion "1"`, `agentCapabilities` (`loadSession: false`,

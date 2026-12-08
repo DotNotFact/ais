@@ -398,12 +398,23 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       статус `cancelled` в queue.json, демон остановлен. Отложено (TODO): длинный ход
       (вариант 2), `session/request_permission` (7.9), ACP v2, e2e в гейт 7.7.
       — ai_hours_min: 27, ai_hours_max: 46 (факт ≈1.5 — WORKLOG; commit 12b5ed8)
-- [ ] 7.7 E2E-гейт фазы 7 (черновик 7.7 + HTTP-часть): DoD C.7 «7 API» (мастер-промт:613) — e2e HTTP,
+- [x] 7.7 E2E-гейт фазы 7 (черновик 7.7 + HTTP-часть): DoD C.7 «7 API» (мастер-промт:613) — e2e HTTP,
       MCP и ACP зелёные; MCP initialize + tools/call с файлом вне песочницы → корректный isError
       (мастер-промт:272); ACP session/new + session/prompt; Origin-проверка (403 без Origin); гейт
       вне whitelist → отказ (7.8, если к тому моменту сделан); отчёт с фактическими часами (WORKLOG).
-      Оценка 16.5/25.5.
-      — ai_hours_min: 16.5, ai_hours_max: 25.5
+      ФАКТ 08.12: `harness/e2e-phase7.ps1` — новый гейт verify: 18 проверок в одном прогоне на
+      живом демоне: HTTP (`/api/health`, `/api/queue`, POST `/api/run` без Origin → 403, с Origin →
+      200+id), MCP (`initialize`, `tools/list` = 3, `generate` с `text_file` вне песочницы →
+      `isError`, рабочий `generate` → задача с id), ACP (`initialize` → `protocolVersion "1"`,
+      `session/new` → sessionId, `session/prompt` → `end_turn`), одна очередь: ровно 3 задачи
+      HTTP+MCP+ACP, все `waiting` (правило 4), демон жив, после стопа 0 сирот. Изоляция — временный
+      `AiRoot` + свободный `DaemonPort` из своего `settings.json` + копия exe: очередь и порт 8191
+      владельца не трогаются. Гейт в `verify.ps1` после routes-gate (нет exe — FAIL, не SKIP);
+      мутации ×2 (MCP не пробрасывает `text_file` → 2 FAIL; ACP отвечает `max_tokens` → FAIL)
+      краснели с точной причиной, файлы восстановлены (`cmp`); `verify.ps1` GREEN exit 0,
+      e2e-phase7 PASS 18. Отложено (TODO): e2e с живыми движками (SKIP — фаза 4/6, железо
+      владельца); живой ACP-хост (Orca v1 / Zed) — SKIP; MCP-tool `verify` (7.8) в гейт.
+      — ai_hours_min: 16.5, ai_hours_max: 25.5 (факт ≈1.1 — WORKLOG; commit 7.7)
 
 Волна 2 (ОТЛОЖЕНО — D-P7-6: DoD C.7 «7 API» не требует; харнесс-контур не user-facing parity):
 

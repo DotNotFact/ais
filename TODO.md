@@ -60,8 +60,12 @@
       (allow_once/allow_always/reject_once/reject_always) — задача 7.9 (политика ask/never/deny
       + аудит); ACP v2 (Preview, не frozen) — по решению владельца; `session/load`
       (`loadSession: false`) — нужен persistent-снимок сессий, сейчас сессии живут в процессе;
-      ACP-e2e живым хостом (Orca v1 / Zed) — железо владельца, иначе SKIP; ACP-e2e в гейт 7.7
-      (`initialize` + `session/new` + `session/prompt`).
+      ACP-e2e живым хостом (Orca v1 / Zed) — железо владельца, иначе SKIP;       ACP-e2e в гейт 7.7
+      (`initialize` + `session/new` + `session/prompt`) — СДЕЛАНО в 7.7 (`harness/e2e-phase7.ps1`).
+- [ ] 7.7 deferred (08.12.2026): e2e с ЖИВЫМИ движками (ComfyUI/TTS/Blender) — SKIP: генерация
+      только через очередь + ▶ владельца (правило 4), железо владельца; живой ACP-хост (Orca v1 /
+      Zed) — SKIP с причиной (SKIP ≠ PASS); MCP-tool `verify` (задача 7.8) в e2e-гейт — когда 7.8
+      будет сделана; e2e фазы 6 (UI) — отдельный гейт.
 - [ ] 7.4 deferred (08.12.2026): Ctrl+C в `--wait` → `POST /api/queue/cancel` + «CANCELLED» exit 130 (Program.cs:1427,1432) — нужен обработчик сигналов (внешняя зависимость или свой SetConsoleCtrlHandler); `ps` → `/api/services` + `/api/health` (эндпоинта нет, полный health требует studio-proc — за границей api); Seed projects.json на диск при старте демона (поведение фасада 6.0b не менялось); автозапуск демона из CLI пишет stdout в null — лог старта виден только при ручном `--no-window`.
 - [ ] studio-theme deferred: gpui/gpui-kit/serde wiring на уровне workspace ([workspace.dependencies] нет) — prerequisite фазы 6, решение тимлида (decisions 2026-12-06); ui-qa гейт на showcase (живое окно 375/768/1280 × dark/light) — после подключения gpui (фаза 6); ASSUMPTIONS подтвердить владельцу/фазе 6: skeleton=Pending (templates.rs:352), автоскрытие тоста (templates.rs:220), mapping кнопки «белый/графитовый» (templates.rs:169), outline 4-соседство (pixel.rs:190); NIT-1: миниjson не сверяет prose-поля dither.impl/contrast.note; рантайм-консумпция pixel.json — workspace-решение (serde_json), не блок фазы 5.
 - [ ] studio-media deferred: живые подключения движков + VRAM-замеры на живом железе — отложено до cutover (ПРОМПТ:620, правило 2); EnsureStartedAsync/подъём движков — волна studio-proc (C.7 «4 Движки») + daemon-режим (фаза 7); E2E-генерация через очередь — волна studio-queue/api; plan()←BuiltJob — шов не построен (plan.rs документирует EngineSink+RunItem); idle-line таймаут llm.chat (60 с между NDJSON-строками) — дыра покрытия; порядок WS-кадров живого ComfyUI — неизвестен (эталон модель C#); вынос MediaConfig в settings.json — UNKNOWN (владелец/тимлид); криптостойкость random_key (nanos^pid LCG) — UNKNOWN (нужен ли rand); коллизии put_input при конкурентных копированиях — UNKNOWN; независимая реализация accept-key в WS-харнессе — будущее (щит сейчас: RFC-векторы, known-bugs [Open]).

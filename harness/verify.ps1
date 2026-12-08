@@ -113,6 +113,11 @@ else {
     if ($rgProblems.Count) { Write-Host "FAIL routes-gate ($($rgProblems.Count)) — сверка IMPLEMENTATION_PLAN.md (7.3) ↔ endpoints.rs"; foreach ($rgP in $rgProblems) { Write-Host "  - $rgP" }; $fail++ }
     else { Write-Host "PASS routes-gate ($($rgCodeSet.Count) маршрутов = план: $(@($rgCodeSet | Where-Object { $_ -like 'GET *' }).Count) GET + $(@($rgCodeSet | Where-Object { $_ -like 'POST *' }).Count) POST; запрещённых нет)" }
 }
+# e2e-гейт фазы 7 (7.7): HTTP + MCP + ACP в одном прогоне на живом демоне — свой временный AiRoot,
+# свой порт, свой exe (очередь и порт 8191 владельца не трогаются). Скрипт — harness\e2e-phase7.ps1.
+if (-not (Test-Path harness\e2e-phase7.ps1)) { Write-Host 'SKIP e2e-phase7 (нет harness\e2e-phase7.ps1 — 7.7 не достигнута)'; $skip++ }
+elseif (-not (Test-Path .\target\release\aistudio-rs.exe)) { Write-Host 'FAIL e2e-phase7 (exe не собран — смотри build-гейт выше)'; $fail++ }
+else { Run 'e2e-phase7' 'harness\e2e-phase7.ps1' { pwsh -NoProfile -ExecutionPolicy Bypass -File harness\e2e-phase7.ps1 } }
 # Счётчик красных прогонов подряд (review_loops п.8): считает машина в logs\red_streak.json, а не память агента между свежими Ralph-процессами.
 $streak = 0
 if (Test-Path logs\red_streak.json) { try { $streak = [int]((Get-Content logs\red_streak.json -Raw | ConvertFrom-Json).streak) } catch { $streak = 0 } }
