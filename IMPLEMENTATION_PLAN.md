@@ -418,13 +418,29 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
 
 Волна 2 (ОТЛОЖЕНО — D-P7-6: DoD C.7 «7 API» не требует; харнесс-контур не user-facing parity):
 
-- [ ] 7.8 MCP-tools харнеса (был черновик 7.4): repo_snapshot (обёртка harness/hydrate.ps1, read-only,
+- [x] 7.8 MCP-tools харнеса (был черновик 7.4): repo_snapshot (обёртка harness/hydrate.ps1, read-only,
       без аргументов) и verify (обёртка harness/verify.ps1: whitelist имён гейтов, никакого произвольного
       shell и пользовательских аргументов, таймаут из конфига, лок «один verify разом»; запуск cargo —
       НЕ напрямую из studio-api (studio-proc за границей api → core+queue+media) — делегирование живому
       демону либо фиксированному harness-скрипту; лог logs/verify.log, red_streak общий с харнесом).
       Тесты: аргумент вне whitelist → отказ; таймаут → прерывание без сирот.
-      — ai_hours_min: 15, ai_hours_max: 23
+      ФАКТ 08.12: инструменты в `studio-api::mcp` — `repo_snapshot` (hydrate.ps1 без аргументов →
+      текст `repo_snapshot.md`) и `verify` (`-Only <гейты>` в `harness/verify.ps1`; whitelist
+      `VERIFY_GATES` = 13 имён; свободного shell нет — произвольная строка клиента до командной
+      строки не доходит). Таймаут — новый ключ `Settings::HarnessTimeoutSec` (600 с, D-P7-8),
+      вывод — в `logs/mcp-<имя>.log` (файлы, не pipe: большой вывод cargo не блокирует), по
+      таймауту дерево снимается `taskkill /T /F`. Лок «один verify разом» — в САМОМ скрипте
+      (`logs/verify.lock` + PID): занят → код 3 → мост отдаёт isError; протухший лок снимается.
+      Харнес ищется от exe/родителей/cwd (нового ключа-пути нет). UTF-8 для stdout скриптов
+      (иначе без консоли вывод в OEM-кодировке и хвост лога не читался). Тесты 6 (92 в
+      studio-api): repo_snapshot из пластикового харнеса, verify только whitelist + FAIL-код,
+      отказ чужого гейта (скрипт НЕ запущен), таймаут 1 с против `Start-Sleep 30` (<20 с ответ),
+      без харнеса → isError; мутации ×2 (whitelist снят; таймаут снят — 30 с) краснели и
+      откачены; живой smoke: `mcp` на настоящем харнесе — 5 инструментов, snapshot,
+      `verify OK (fmt)`, `rm -rf /` → «Гейт вне whitelist», verify во время другого verify →
+      «уже идёт» (код 3), лок снят. Отложено (TODO): e2e-гейт 7.8? нет — e2e не запускает
+      verify (рекурсия), проверка — smoke + лок двумя прогонами.
+      — ai_hours_min: 15, ai_hours_max: 23 (факт ≈1.4 — WORKLOG; commit 7.8)
 - [ ] 7.9 Watchdog вызовов + разрешения ask/never/deny + журнал аудита (был черновик 7.5 + остаток 7.1):
       одинаковый вызов (имя + хеш аргументов) N раз за окно → останов (isError с объяснением) + отчёт
       владельцу (журнал инцидента + уведомление); N и окно — из конфига. Место — фасадный слой

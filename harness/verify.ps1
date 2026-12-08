@@ -1,41 +1,88 @@
 # Проверки фиксированы (harness_bootstrap п.7); пути/крейты подгони под workspace.
 # Запуск из pwsh 7+. SKIP ≠ PASS: пропущенный шаг логируется явно и не считается пройденным.
+# -Only <имена>: частичный прогон для MCP-инструмента `verify` (задача 7.8). Имена — из списка
+# $knownGates ниже (он же whitelist моста, studio-api/src/mcp.rs:VERIFY_GATES); без -Only — все гейты.
+param([string[]]$Only)
+# Из командной строки (MCP → `-Only fmt,test`) имена приходят одной строкой — разбить по запятым.
+$Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+# UTF-8 для вывода: без консоли (вызов из MCP-моста) PowerShell пишет OEM-кодировкой и лог/ответ
+# читаются мусором; try — без консоли установка может быть недоступна, тогда не падаем.
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $root = Split-Path $PSScriptRoot -Parent; Set-Location $root
 if (!(Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 $fail = 0; $skip = 0
+# Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
+$knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
+                'skills-gate','hygiene-gate','routes-gate','e2e-phase7')
+if ($Only) {
+    foreach ($o in $Only) {
+        if ($knownGates -notcontains $o) { Write-Host "FAIL -Only: неизвестный гейт «$o» (имена: $($knownGates -join ', '))"; exit 1 }
+    }
+}
+# Выбран ли гейт в этом прогоне; не выбран — явный SKIP (SKIP ≠ PASS).
+function Want([string]$name) {
+    if (-not $Only -or $Only -contains $name) { return $true }
+    Write-Host "SKIP $name (-Only: не выбран)"; $script:skip++; return $false
+}
 function Run($name, $prereq, [scriptblock]$sb) {
+    if (-not (Want $name)) { return }
     if (-not (Test-Path $prereq)) { Write-Host "SKIP $name (нет $($prereq) — фаза не достигнута)"; $script:skip++; return }
     Write-Host "== $name"
     $global:LASTEXITCODE = $null   # сброс: если команда не найдена, $LASTEXITCODE останется null → FAIL, а не протухший PASS
     & $sb 2>&1 | Tee-Object -Append logs\verify.log
     if ($LASTEXITCODE -ne 0) { Write-Host "FAIL $name (exit $LASTEXITCODE)"; $script:fail++ } else { Write-Host "PASS $name" }
 }
+# Лок «один verify разом» (задача 7.8): MCP-инструмент `verify` (harness/e2e вызывает скрипт),
+# ручной запуск и pre-commit делят один приёмочный гейт. В файле — PID: живой процесс → отказ
+# с кодом 3 (мост отдаёт isError «verify уже идёт»); умерший (снят по таймауту) — лок снимается.
+$lockPath = 'logs\verify.lock'
+if (Test-Path $lockPath) {
+    $holder = "$((Get-Content $lockPath -ErrorAction SilentlyContinue | Select-Object -First 1))".Trim()
+    $holderPid = 0
+    if ($holder) { [void][int]::TryParse($holder, [ref]$holderPid) }
+    if ($holderPid -gt 0 -and (Get-Process -Id $holderPid -ErrorAction SilentlyContinue)) {
+        Write-Host "FAIL verify уже идёт (PID $holderPid, $lockPath) — дождись или останови тот процесс"
+        exit 3
+    }
+    Remove-Item $lockPath -Force -ErrorAction SilentlyContinue
+}
+"$PID" | Set-Content $lockPath -Encoding utf8
+try {
 Run 'fmt'         'Cargo.toml'       { cargo fmt --check }
 Run 'clippy'      'Cargo.toml'       { cargo clippy --all-targets -- -D warnings }
 Run 'build'       'Cargo.toml'       { cargo build --release }
 Run 'test'        'Cargo.toml'       { cargo test --workspace }
 Run 'ui-headless' 'crates\studio-ui' { cargo test -p studio-ui }   # ввод → state → focus → layout → AccessKit
+if (Want 'selftest') {
 if (-not (Test-Path Cargo.toml)) { Write-Host 'SKIP selftest (workspace — скелет)'; $skip++ }
 elseif (Test-Path .\target\release\aistudio-rs.exe) { Run 'selftest' 'target\release\aistudio-rs.exe' { & ".\target\release\aistudio-rs.exe" selftest } }
 else { Write-Host 'FAIL selftest (workspace есть, exe нет — сборка или имя крейта неверны)'; $fail++ }
+}
 # 0 сирот: живой только тот, что в service.pid (пустой pid-файл → пустая строка, без падения)
+if (Want 'orphans') {
 $svc = if (Test-Path harness\service.pid) { (Get-Content harness\service.pid -ErrorAction SilentlyContinue | Select-Object -First 1) } else { '' }
 if ($svc) { $svc = "$svc".Trim() }
 $orph = Get-CimInstance Win32_Process -Filter "Name='aistudio-rs.exe'" | Where-Object { "$($_.ProcessId)" -ne $svc }
 if ($orph) { Write-Host "FAIL orphans: $($orph.ProcessId -join ',')"; $fail++ } else { Write-Host 'PASS orphans' }
+}
 # hex-гейт: в studio-ui только токены. Паттерн с кавычкой-якорем — #123 в комментарии не ложное срабатывание.
+if (Want 'hex-gate') {
 if (Test-Path crates\studio-ui) {
     $hex = Get-ChildItem crates\studio-ui -Recurse -Filter *.rs | Select-String -Pattern '"#[0-9a-fA-F]{3,8}'
     if ($hex) { Write-Host "FAIL hex-gate ($($hex.Count))"; $fail++ } else { Write-Host 'PASS hex-gate' }
 } else { Write-Host 'SKIP hex-gate (нет crates\studio-ui — фаза не достигнута)'; $skip++ }
+}
 # size-гейт (D.8): промпт не раздувается волнами. Файлов нет в workspace — SKIP (гейт живёт там, где лежат промпты).
+if (Want 'size-gate') {
 foreach ($g in @(@('docs\prompts\RUST-STUDIO-ПРОМПТ.md', 900), @('docs\prompts\RUST-STUDIO-BOOTSTRAP.md', 160))) {
     if (Test-Path $g[0]) { $n = (Get-Content $g[0]).Count; if ($n -gt $g[1]) { Write-Host "FAIL size-gate: $($g[0]) = $n > $($g[1]) строк"; $fail++ } else { Write-Host "PASS size-gate $($g[0]) ($n/$($g[1]))" } }
     else { Write-Host "SKIP size-gate $($g[0]) (нет файла в workspace)"; $skip++ }
 }
+}
 # skills-gate: скиллы существуют физически один раз. Канон — .agents\skills; Claude Code читает только
 # .claude\skills, где обязаны быть ссылки В ЭТОТ репозиторий. Ссылки не версионируются, поэтому на
 # чистом клоне гейт краснеет (SKIP запрещён: робота без скиллов не должна выглядеть зелёной).
+if (Want 'skills-gate') {
 if (Test-Path .agents\skills) {
     $skillFail = @(); $skillOk = 0
     foreach ($d in Get-ChildItem .agents\skills -Directory) {
@@ -54,12 +101,14 @@ if (Test-Path .agents\skills) {
     if ($skillFail.Count) { Write-Host "FAIL skills-gate ($($skillFail.Count)) — починка: pwsh harness\skills-link.ps1"; foreach ($s in $skillFail) { Write-Host "  - $s" }; $fail++ }
     else { Write-Host "PASS skills-gate ($skillOk скиллов видны через .claude\skills)" }
 } else { Write-Host 'FAIL skills-gate (нет .agents\skills — канон скиллов удалён: восстанови из git, это DoD фазы 0)'; $fail++ }
+}
 # hygiene-гейт: корень D:\AI (parent $root) — без неиндексированных временных .md и дублей контента.
 # Канон — явный список (детерминированно, без эвристик); любой .md вне канона или дубль → FAIL.
 # Гейт применим только к живому корню D:\AI: признак — рядом AGENTS.md (канон) и app\ (C#-студия).
 # Клон репозитория в другой папке имеет другого «родителя»: канона там нет, проверять нечего —
 # SKIP с причиной (не молчаливая зелень: гейт корня продолжает работать в D:\AI\studio-rs).
 $aiRoot = Split-Path $root -Parent
+if (Want 'hygiene-gate') {
 $hygApplicable = (Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app'))
 if ($hygApplicable) {
     $canon = @('README.md','РУКОВОДСТВО.md','AGENTS.md','CLAUDE.md','CHANGELOG.md','TODO.md','ИНВЕНТАРЬ.md')
@@ -70,11 +119,13 @@ if ($hygApplicable) {
     foreach ($d in $dups) { $hyg += "дубль контента: $(($d.Group.Name) -join ' = ')" }
     if ($hyg.Count) { Write-Host "FAIL hygiene-gate (корень $aiRoot)"; foreach ($h in $hyg) { Write-Host "  - $h" }; $fail++ } else { Write-Host "PASS hygiene-gate ($($rootMd.Count) .md в корне, все в каноне, дублей нет)" }
 } else { Write-Host "SKIP hygiene-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\\)"; $skip++ }
+}
 # routes-gate: таблица маршрутов Router (7.3) = список эндпоинтов 7.3 в IMPLEMENTATION_PLAN.md.
 # Ловит дрейф «код ↔ план» в обе стороны (маршрут без строки в плане и строка без маршрута) +
 # правило 4: запрещённые пути (start/pause/...) не должны быть зарегистрированы вовсе. План читается
 # только между маркерами routes-gate:begin/end (строки GET/POST/FORBID) — проза не влияет.
 # Нет endpoints.rs (клон до 7.3) → SKIP с причиной; есть файл, но нет маркеров/роутера → FAIL (§4: не молчать).
+if (Want 'routes-gate') {
 if (!(Test-Path crates\studio-api\src\endpoints.rs)) { Write-Host 'SKIP routes-gate (нет crates\studio-api\src\endpoints.rs — 7.3 не достигнута)'; $skip++ }
 else {
     $rgCode = Get-Content crates\studio-api\src\endpoints.rs -Raw
@@ -113,11 +164,18 @@ else {
     if ($rgProblems.Count) { Write-Host "FAIL routes-gate ($($rgProblems.Count)) — сверка IMPLEMENTATION_PLAN.md (7.3) ↔ endpoints.rs"; foreach ($rgP in $rgProblems) { Write-Host "  - $rgP" }; $fail++ }
     else { Write-Host "PASS routes-gate ($($rgCodeSet.Count) маршрутов = план: $(@($rgCodeSet | Where-Object { $_ -like 'GET *' }).Count) GET + $(@($rgCodeSet | Where-Object { $_ -like 'POST *' }).Count) POST; запрещённых нет)" }
 }
+}
 # e2e-гейт фазы 7 (7.7): HTTP + MCP + ACP в одном прогоне на живом демоне — свой временный AiRoot,
 # свой порт, свой exe (очередь и порт 8191 владельца не трогаются). Скрипт — harness\e2e-phase7.ps1.
+if (Want 'e2e-phase7') {
 if (-not (Test-Path harness\e2e-phase7.ps1)) { Write-Host 'SKIP e2e-phase7 (нет harness\e2e-phase7.ps1 — 7.7 не достигнута)'; $skip++ }
 elseif (-not (Test-Path .\target\release\aistudio-rs.exe)) { Write-Host 'FAIL e2e-phase7 (exe не собран — смотри build-гейт выше)'; $fail++ }
 else { Run 'e2e-phase7' 'harness\e2e-phase7.ps1' { pwsh -NoProfile -ExecutionPolicy Bypass -File harness\e2e-phase7.ps1 } }
+}
+} finally {
+    # Лок снимается на любом выходе из гейтов (успех/красный/исключение).
+    Remove-Item $lockPath -Force -ErrorAction SilentlyContinue
+}
 # Счётчик красных прогонов подряд (review_loops п.8): считает машина в logs\red_streak.json, а не память агента между свежими Ralph-процессами.
 $streak = 0
 if (Test-Path logs\red_streak.json) { try { $streak = [int]((Get-Content logs\red_streak.json -Raw | ConvertFrom-Json).streak) } catch { $streak = 0 } }

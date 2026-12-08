@@ -18,13 +18,26 @@
 //! `tools/call` без имени → `-32602` (C# молча пропускал битые строки — расхождение:
 //! JSON-RPC 2.0 требует ответ на parse error; отмечено в отчёте 7.5).
 //!
+//! Инструменты ХАРНЕСА (задача 7.8, волна 2): `repo_snapshot` — обёртка
+//! `harness/hydrate.ps1` (без аргументов, только чтение → текст `repo_snapshot.md`);
+//! `verify` — обёртка `harness/verify.ps1` с WHITELIST имён гейтов ([`VERIFY_GATES`]) и
+//! `-Only <имена>`: свободного shell нет, произвольные строки клиента не доходят до
+//! командной строки. Таймаут — `Settings::harness_timeout_sec`; по истечении дерево
+//! процессов снимается (`taskkill /T /F`), сирот не остаётся. Лок «один verify разом» —
+//! `logs/verify.lock` внутри самого скрипта (действует для MCP, ручного запуска и
+//! pre-commit): занят → код 3 → isError «verify уже идёт». `logs/verify.log` и
+//! `logs/red_streak.json` ведёт harness, мост их не дублирует. Запуск cargo идёт НЕ из
+//! studio-api, а из фиксированного harness-скрипта (studio-proc за границей крейта).
+//!
 //! Безопасность: аргументы инструмента проходят WHITELIST (см. [`GENERATE_ARGS`]) —
 //! произвольные ключи клиента в `POST /api/run` НЕ попадают (нельзя задать `force`,
 //! `promptFile`, `project` в обход UI). `text_file`/`extra_file` песочничит `BuildJob`
 //! на сервере (Р29, Mcp.cs:191); `prompt_file` в MCP НЕТ (parity-map:48).
 
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use studio_core::Settings;
@@ -55,6 +68,33 @@ const GENERATE_ARGS: [&str; 14] = [
     "extra_file",
     "queue_group",
 ];
+
+/// Гейты `harness/verify.ps1` — WHITELIST инструмента `verify`. Источник имён — `$knownGates`
+/// в самом скрипте: переименование гейта синхронизируется с этим списком.
+const VERIFY_GATES: [&str; 13] = [
+    "fmt",
+    "clippy",
+    "build",
+    "test",
+    "ui-headless",
+    "selftest",
+    "orphans",
+    "hex-gate",
+    "size-gate",
+    "skills-gate",
+    "hygiene-gate",
+    "routes-gate",
+    "e2e-phase7",
+];
+
+/// Шаг ожидания завершения harness-скрипта.
+const HARNESS_POLL: Duration = Duration::from_millis(200);
+
+/// Сколько последних строк вывода вернуть клиенту (полный лог — `logs/verify.log`).
+const HARNESS_TAIL_LINES: usize = 40;
+
+/// Сколько секунд ждать, если конфиг задал неположительный `HarnessTimeoutSec`.
+const FALLBACK_HARNESS_TIMEOUT_SEC: u64 = 600;
 
 /// Один ответ инструмента (C# `Text(string, bool error)` — Mcp.cs:170).
 #[derive(Debug, PartialEq, Eq)]
@@ -111,6 +151,11 @@ pub struct McpServer {
     /// Путь к `aistudio-rs`: демон не поднят → `--no-window` (Mcp.cs:325). `None` — не
     /// поднимать (тесты).
     exe: Option<PathBuf>,
+    /// Каталог `harness` студии (7.8) — найден от exe/рабочего каталога. `None` — харнеса
+    /// нет (портативный exe): харнес-инструменты отвечают isError.
+    harness: Option<PathBuf>,
+    /// Таймаут harness-скриптов — [`Settings::harness_timeout_sec`] (числа из конфига).
+    harness_timeout: Duration,
 }
 
 impl McpServer {
@@ -131,10 +176,15 @@ impl McpServer {
                     .collect()
             },
         );
+        let secs = u64::try_from(settings.harness_timeout_sec)
+            .unwrap_or(FALLBACK_HARNESS_TIMEOUT_SEC)
+            .max(1);
         Self {
             api: Client::new(settings),
             recipes,
             exe: std::env::current_exe().ok(),
+            harness: find_harness(),
+            harness_timeout: Duration::from_secs(secs),
         }
     }
 
@@ -222,13 +272,20 @@ impl McpServer {
             .get("arguments")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
-        if let Err(why) = self.ensure_daemon() {
-            return Ok(ToolResult::error(why).json());
-        }
+        // Харнес-инструменты демон НЕ нужны: очередь не трогается. Генерация/очередь — нужен.
         let result = match name {
-            "generate" => self.generate(args),
-            "queue_status" => self.queue_status(args),
-            "cancel" => self.cancel(args),
+            "repo_snapshot" => self.repo_snapshot(),
+            "verify" => self.verify(args),
+            "generate" | "queue_status" | "cancel" => {
+                if let Err(why) = self.ensure_daemon() {
+                    return Ok(ToolResult::error(why).json());
+                }
+                match name {
+                    "generate" => self.generate(args),
+                    "queue_status" => self.queue_status(args),
+                    _ => self.cancel(args),
+                }
+            }
             other => {
                 return Ok(ToolResult::error(format!("Нет такого инструмента: {other}")).json());
             }
@@ -393,7 +450,127 @@ impl McpServer {
         Ok("Отменяю".to_string())
     }
 
-    /// `tools/list` — три инструмента D-P7-5; enum рецептов — из recipes.json.
+    /// Каталог `harness` + корень репозитория (его родитель); харнеса нет — текст отказа.
+    fn harness_dirs(&self) -> Result<(PathBuf, PathBuf), String> {
+        let harness = self.harness.clone().ok_or_else(|| {
+            "Харнес студии не найден (нужен harness/verify.ps1 рядом с exe, у его родителей
+или в рабочем каталоге) — харнес-инструменты доступны только в репозитории студии."
+                .to_string()
+        })?;
+        let root = harness
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| format!("у {} нет родительского каталога", harness.display()))?;
+        Ok((harness, root))
+    }
+
+    /// Запуск ФИКСИРОВАННОГО harness-скрипта: `pwsh -NoProfile -File <скрипт> [аргументы]`.
+    /// Свободного shell нет — аргументы собирает мост (whitelist гейтов). Вывод — в
+    /// `logs/mcp-<имя>.log` (файл, а не pipe: большой вывод cargo не блокирует процесс),
+    /// таймаут — из конфига; по истечении дерево процессов снимается.
+    fn run_script(&self, script: &Path, args: &[String]) -> Result<(i32, String), String> {
+        let (_, root) = self.harness_dirs()?;
+        let logs = root.join("logs");
+        std::fs::create_dir_all(&logs).map_err(|err| format!("каталог logs: {err}"))?;
+        let stem = script
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("harness");
+        // ДВА файла, а не два дескриптора на один: независимые позиции записи теряли строки.
+        let log_path = logs.join(format!("mcp-{stem}.log"));
+        let err_path = logs.join(format!("mcp-{stem}.err.log"));
+        let log = std::fs::File::create(&log_path).map_err(|err| format!("журнал: {err}"))?;
+        let errors = std::fs::File::create(&err_path).map_err(|err| format!("журнал: {err}"))?;
+        let mut child = Command::new("pwsh")
+            .arg("-NoProfile")
+            .arg("-ExecutionPolicy")
+            .arg("Bypass")
+            .arg("-File")
+            .arg(script)
+            .args(args)
+            .current_dir(&root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(errors))
+            .spawn()
+            .map_err(|err| format!("не удалось запустить pwsh: {err}"))?;
+        let deadline = Instant::now() + self.harness_timeout;
+        let code = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code().unwrap_or(-1),
+                Ok(None) => {}
+                Err(err) => {
+                    kill_tree(&mut child);
+                    return Err(format!("ожидание процесса: {err}"));
+                }
+            }
+            if Instant::now() >= deadline {
+                kill_tree(&mut child);
+                return Err(format!(
+                    "таймаут {} с — процесс снят вместе с деревом (HarnessTimeoutSec)",
+                    self.harness_timeout.as_secs()
+                ));
+            }
+            std::thread::sleep(HARNESS_POLL);
+        };
+        // Читаем байты и декодируем lossy: чужой файл (не наш скрипт) может быть не в UTF-8,
+        // а пустой ответ хуже, чем хвост с заменёнными символами.
+        let mut text = std::fs::read(&log_path).map_or_else(
+            |_| String::new(),
+            |b| String::from_utf8_lossy(&b).into_owned(),
+        );
+        let errors = std::fs::read(&err_path).map_or_else(
+            |_| String::new(),
+            |b| String::from_utf8_lossy(&b).into_owned(),
+        );
+        if !errors.is_empty() {
+            text.push_str(&errors);
+        }
+        Ok((code, text))
+    }
+
+    /// `repo_snapshot` → `harness/hydrate.ps1` (без аргументов) → текст `repo_snapshot.md`.
+    fn repo_snapshot(&self) -> Result<String, String> {
+        let (harness, _) = self.harness_dirs()?;
+        let (code, _) = self.run_script(&harness.join("hydrate.ps1"), &[])?;
+        if code != 0 {
+            return Err(format!("harness/hydrate.ps1 завершился с кодом {code}"));
+        }
+        let path = harness.join("repo_snapshot.md");
+        std::fs::read_to_string(&path)
+            .map_err(|err| format!("снимок не записан ({}): {err}", path.display()))
+    }
+
+    /// `verify` → `harness/verify.ps1 [-Only <гейты>]`: весь прогон или выбранные гейты.
+    fn verify(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let gates = verify_gates(args)?;
+        let (harness, _) = self.harness_dirs()?;
+        let mut extra: Vec<String> = Vec::new();
+        if !gates.is_empty() {
+            extra.push("-Only".to_string());
+            extra.push(gates.join(","));
+        }
+        let (code, output) = self.run_script(&harness.join("verify.ps1"), &extra)?;
+        // Код 3 — лок харнеса: verify уже идёт (ручной запуск или другая сессия).
+        if code == 3 {
+            return Err("verify уже идёт: занят harness/logs/verify.lock".to_string());
+        }
+        let scope = if gates.is_empty() {
+            "все гейты".to_string()
+        } else {
+            gates.join(", ")
+        };
+        let tail = tail_lines(&output, HARNESS_TAIL_LINES);
+        if code == 0 {
+            Ok(format!("verify OK ({scope})\n{tail}"))
+        } else {
+            Err(format!(
+                "verify FAIL, код {code} ({scope})\n{tail}\nполный лог: logs/verify.log"
+            ))
+        }
+    }
+
+    /// `tools/list` — три инструмента D-P7-5 + два харнеса (7.8); enum рецептов — из recipes.json.
     fn tools(&self) -> Value {
         let keys: Vec<Value> = self
             .recipes
@@ -450,8 +627,94 @@ impl McpServer {
                     "required": ["id"],
                 },
             },
+            {
+                "name": "repo_snapshot",
+                "description": "Снимок репозитория студии (harness/hydrate.ps1 → harness/repo_snapshot.md): ветка/статус git, дерево, первая незакрытая задача. Только чтение, без аргументов.",
+                "inputSchema": { "type": "object", "properties": {} },
+            },
+            {
+                "name": "verify",
+                "description": "Приёмочный гейт студии (harness/verify.ps1): fmt, clippy, build, test и остальные проверки. Гейты — только из списка; без gates — весь прогон (долго). Один verify разом (лок харнеса), таймаут из настроек. Вывод — хвост лога, полный — logs/verify.log.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "gates": {
+                            "type": "array",
+                            "items": { "type": "string", "enum": VERIFY_GATES },
+                            "description": "Имена гейтов (подмножество); пусто или нет — все",
+                        },
+                    },
+                },
+            },
         ])
     }
+}
+
+/// Аргумент `gates`: только имена из [`VERIFY_GATES`] — произвольная строка клиента до
+/// командной строки НЕ доходит (никакого свободного shell).
+fn verify_gates(args: &Map<String, Value>) -> Result<Vec<String>, String> {
+    let Some(value) = args.get("gates") else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err("Аргумент gates — массив имён гейтов".to_string());
+    };
+    let mut gates: Vec<String> = Vec::new();
+    for item in items {
+        let Some(name) = item.as_str() else {
+            return Err("Аргумент gates — массив имён гейтов".to_string());
+        };
+        if !VERIFY_GATES.contains(&name) {
+            return Err(format!(
+                "Гейт вне whitelist: «{name}» (можно: {})",
+                VERIFY_GATES.join(", ")
+            ));
+        }
+        gates.push(name.to_string());
+    }
+    Ok(gates)
+}
+
+/// Найти каталог `harness` студии: рядом с exe, у его родителей или в рабочем каталоге.
+/// Нет харнеса (портативный exe вне репозитория) — `None`: инструменты скажут почему.
+fn find_harness() -> Option<PathBuf> {
+    let mut starts: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            starts.push(dir.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    for start in starts {
+        for dir in start.ancestors() {
+            let candidate = dir.join("harness");
+            if candidate.join("verify.ps1").is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Последние `count` строк вывода (полный лог — в файле).
+fn tail_lines(text: &str, count: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let skip = lines.len().saturating_sub(count);
+    lines[skip..].join("\n")
+}
+
+/// Снять процесс вместе с деревом (`pwsh` → `cargo`): после таймаута сирот нет.
+fn kill_tree(child: &mut Child) {
+    let pid = child.id().to_string();
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid, "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Строка задачи в ответе `queue_status`. C# (Mcp.cs:199–208) показывает процент/этап/
@@ -597,6 +860,20 @@ mod tests {
                 api: Client::at(self.addr, &self.settings),
                 recipes: vec![("photo".to_string(), "Фото".to_string())],
                 exe: None,
+                harness: None,
+                harness_timeout: Duration::from_secs(5),
+            }
+        }
+
+        /// Тот же мост, но с ЛОЖНЫМ харнесом во временном каталоге: тест не должен
+        /// запускать настоящий `verify.ps1` — тот рекурсивно позовёт `cargo test`.
+        fn harness_server(&self, harness: PathBuf, timeout_sec: u64) -> McpServer {
+            McpServer {
+                api: Client::at(self.addr, &self.settings),
+                recipes: Vec::new(),
+                exe: None,
+                harness: Some(harness),
+                harness_timeout: Duration::from_secs(timeout_sec),
             }
         }
 
@@ -676,7 +953,23 @@ mod tests {
         );
         let tools = replies[0]["result"]["tools"].as_array().expect("tools");
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-        assert_eq!(names, ["generate", "queue_status", "cancel"], "D-P7-5");
+        assert_eq!(
+            names,
+            [
+                "generate",
+                "queue_status",
+                "cancel",
+                "repo_snapshot",
+                "verify"
+            ],
+            "D-P7-5 (три) + харнес 7.8 (два)"
+        );
+        let verify = &tools[4];
+        assert_eq!(
+            verify["inputSchema"]["properties"]["gates"]["items"]["enum"],
+            json!(VERIFY_GATES),
+            "whitelist гейтов — из константы моста"
+        );
         let generate = &tools[0];
         assert_eq!(
             generate["inputSchema"]["required"],
@@ -802,5 +1095,128 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{}}\n",
         );
         assert_eq!(replies[0]["error"]["code"], -32602);
+    }
+
+    // ── Инструменты харнеса (задача 7.8) ──
+
+    /// Заглушка `verify.ps1`: пишет выбор гейтов в `gates.txt` корня и падает на `build`.
+    const VERIFY_STUB: &str = concat!(
+        "param([string[]]$Only)\n",
+        "$root = Split-Path $PSScriptRoot -Parent\n",
+        "New-Item -ItemType Directory -Force (Join-Path $root 'logs') | Out-Null\n",
+        "Set-Content -LiteralPath (Join-Path $root 'gates.txt') -Value ($Only -join ',') -Encoding utf8\n",
+        "Write-Host \"gates: $($Only -join ',')\"\n",
+        // Латиница: заглушка не зависит от кодировки консоли (реальные скрипты ставят UTF-8).
+        "if ($Only -contains 'build') { Write-Host 'build failed'; exit 1 }\n",
+        "exit 0\n",
+    );
+
+    /// Заглушка, которая не заканчивается: проверка таймаута и снятия процесса.
+    const SLEEP_STUB: &str = "Write-Host 'sleeping'\nStart-Sleep -Seconds 30\n";
+
+    /// Ложный харнес во временном каталоге (свой `verify.ps1` + `hydrate.ps1`).
+    fn fake_harness(tag: &str, verify_src: &str) -> PathBuf {
+        let dir = tmp_dir(tag);
+        let harness = dir.join("harness");
+        std::fs::create_dir_all(&harness).expect("каталог harness");
+        std::fs::write(harness.join("verify.ps1"), verify_src).expect("verify.ps1");
+        std::fs::write(
+            harness.join("hydrate.ps1"),
+            concat!(
+                "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'repo_snapshot.md') ",
+                "-Value \"# snapshot`nветка: master\" -Encoding utf8\n",
+            ),
+        )
+        .expect("hydrate.ps1");
+        harness
+    }
+
+    #[test]
+    fn repo_snapshot_returns_markdown_from_harness() {
+        let env = Env::new("snapshot");
+        let harness = fake_harness("snapshot", VERIFY_STUB);
+        let server = env.harness_server(harness, 30);
+        let reply = call(&server, 1, "repo_snapshot", &json!({}));
+        let result = &reply["result"];
+        assert_eq!(result["isError"], false, "ответ: {result}");
+        let text = result["content"][0]["text"].as_str().expect("текст");
+        assert!(text.starts_with("# snapshot"), "{text}");
+        assert!(text.contains("ветка: master"), "{text}");
+    }
+
+    #[test]
+    fn verify_runs_only_whitelisted_gates() {
+        let env = Env::new("verify");
+        let harness = fake_harness("verify", VERIFY_STUB);
+        let root = harness.parent().expect("корень").to_path_buf();
+        let server = env.harness_server(harness, 30);
+
+        let reply = call(&server, 1, "verify", &json!({ "gates": ["fmt", "test"] }));
+        assert_eq!(reply["result"]["isError"], false, "ответ: {reply}");
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("verify OK (fmt, test)")),
+            "{reply}"
+        );
+        let gates = std::fs::read_to_string(root.join("gates.txt")).expect("gates.txt");
+        assert_eq!(gates.trim(), "fmt,test", "в скрипт ушли только имена");
+
+        // Ненулевой код скрипта — isError с хвостом вывода.
+        let failed = call(&server, 2, "verify", &json!({ "gates": ["build"] }));
+        assert_eq!(failed["result"]["isError"], true);
+        let text = failed["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст");
+        assert!(text.contains("verify FAIL, код 1"), "{text}");
+        assert!(text.contains("build failed"), "хвост вывода: {text}");
+    }
+
+    #[test]
+    fn verify_rejects_gate_outside_whitelist() {
+        let env = Env::new("whitelist-gate");
+        let harness = fake_harness("whitelist-gate", VERIFY_STUB);
+        let root = harness.parent().expect("корень").to_path_buf();
+        let server = env.harness_server(harness, 30);
+        let reply = call(&server, 1, "verify", &json!({ "gates": ["rm -rf /"] }));
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "ответ: {result}");
+        let text = result["content"][0]["text"].as_str().expect("текст");
+        assert!(text.contains("Гейт вне whitelist"), "{text}");
+        assert!(!root.join("gates.txt").exists(), "скрипт НЕ запускался");
+    }
+
+    #[test]
+    fn verify_timeout_kills_script() {
+        let env = Env::new("timeout");
+        let harness = fake_harness("timeout", SLEEP_STUB);
+        let server = env.harness_server(harness, 1);
+        let started = Instant::now();
+        let reply = call(&server, 1, "verify", &json!({ "gates": ["fmt"] }));
+        let elapsed = started.elapsed();
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "ответ: {result}");
+        let text = result["content"][0]["text"].as_str().expect("текст");
+        assert!(text.contains("таймаут"), "{text}");
+        assert!(
+            elapsed < Duration::from_secs(20),
+            "скрипт со `Start-Sleep 30` не был снят: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn harness_tools_report_missing_harness() {
+        let env = Env::new("no-harness");
+        let server = env.server(); // harness: None
+        for (id, tool) in [(1u64, "repo_snapshot"), (2, "verify")] {
+            let reply = call(&server, id, tool, &json!({}));
+            assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
+            assert!(
+                reply["result"]["content"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("Харнес студии не найден")),
+                "{tool}: {reply}"
+            );
+        }
     }
 }

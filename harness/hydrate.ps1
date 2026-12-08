@@ -1,5 +1,6 @@
 # Подкладывается в промт КАЖДОЙ итерации. Модель не угадывает факты — только отсюда.
 # Запуск из pwsh 7+: Windows PowerShell 5.1 добавляет BOM при -Encoding UTF8 и портит кириллицу в BOM-less скриптах.
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }   # UTF-8 для stdout без консоли (MCP 7.8)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot -Parent; Set-Location $root
 $L=@("# repo_snapshot","# generated $(Get-Date -Format o)","")
 $L+="## git"

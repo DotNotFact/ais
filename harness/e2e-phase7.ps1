@@ -18,6 +18,7 @@
 # Запускается из verify.ps1 (Run 'e2e-phase7'); в одиночку — pwsh harness/e2e-phase7.ps1.
 # SKIP ≠ PASS: нет exe — FAIL на уровне verify, нет скрипта — явный SKIP.
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }   # UTF-8 для stdout без консоли (MCP 7.8)
 $root = Split-Path $PSScriptRoot -Parent; Set-Location $root
 $exe = Join-Path $root 'target\release\aistudio-rs.exe'
 if (!(Test-Path $exe)) { Write-Host "FAIL e2e-phase7 (нет $exe — сначала cargo build --release)"; exit 1 }
@@ -103,8 +104,9 @@ try {
     }
     Check 'MCP initialize → serverInfo ai-studio' `
         ($mcpBy.ContainsKey('1') -and $mcpBy['1'].result.serverInfo.name -eq 'ai-studio') "ответ: $($mcpRaw['1'])"
-    Check 'MCP tools/list → 3 инструмента D-P7-5' `
-        ($mcpBy.ContainsKey('2') -and @($mcpBy['2'].result.tools).Count -eq 3) "ответ: $($mcpRaw['2'])"
+    $toolNames = @($mcpBy['2'].result.tools | ForEach-Object { "$($_.name)" })
+    Check 'MCP tools/list → 5 инструментов (D-P7-5 + харнес 7.8)' `
+        ($mcpBy.ContainsKey('2') -and ($toolNames -join ',') -eq 'generate,queue_status,cancel,repo_snapshot,verify') "имена: $($toolNames -join ',')"
     Check 'MCP generate с text_file вне песочницы → isError' `
         ($mcpBy.ContainsKey('3') -and $mcpBy['3'].result.isError -eq $true) "ответ: $($mcpRaw['3'])"
     $mcpText = if ($mcpBy.ContainsKey('4')) { "$($mcpBy['4'].result.content[0].text)" } else { '' }

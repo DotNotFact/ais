@@ -123,6 +123,12 @@
 - Whitelist аргументов [`GENERATE_ARGS`]: чужие ключи клиента в `POST /api/run` не попадают
   (нельзя задать `force`, `prompt_file`, `project` в обход UI). `text_file`/`extra_file`
   песочничит `BuildJob` (Р29); `prompt_file` в MCP НЕТ (parity-map:48).
+- Инструменты ХАРНЕСА (задача 7.8): `repo_snapshot` (hydrate.ps1 → текст снимка) и `verify`
+  (`harness/verify.ps1` c `-Only <гейты>`; whitelist [`VERIFY_GATES`], 13 имён). Свободного shell
+  нет — допускаются только имена гейтов; таймаут `Settings::HarnessTimeoutSec`, по истечении
+  дерево снимается (`taskkill /T /F`). Вывод — в `logs/mcp-<имя>.log`, ответ — хвост; полный лог
+  `logs/verify.log` ведёт harness. Лок «один verify разом» — в самом скрипте (`logs/verify.lock`
+  + PID), мост код 3 отдаёт как «verify уже идёт». Харнес ищется от exe/родителей/cwd.
 - `queue_status` без процента/этапа/остатка (`leftSec`/`startsInSec`) — их даёт движковый
   воркер (G8, не реализован); строка — статус/тема/файлы/шаги. Расхождение формы — отчёт 7.5.
 - Тесты — живой контур: HTTP-сервер 7.3 на ephemeral-порту + реальный `queue.json` (моков

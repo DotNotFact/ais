@@ -195,6 +195,11 @@ pub struct Settings {
     pub api_max_header_bytes: i64,
     /// Максимальное число строк заголовков; больше → 431.
     pub api_max_header_count: i32,
+    /// Таймаут MCP-инструментов харнеса (`repo_snapshot`/`verify`, задача 7.8), с: дольше —
+    /// процесс снимается вместе с деревом (`taskkill /T /F`), ответ — isError. В C# таких
+    /// инструментов нет; ключ — Rust-расширение (D-P7-8). Полный `verify.ps1` идёт ~2 мин,
+    /// 600 с — с запасом на холодную сборку.
+    pub harness_timeout_sec: i32,
 
     // ── Рантайм-поля (C# [JsonIgnore]; ставит только load) ──
     /// Путь к settings.json (C# `FilePath`, Settings.cs:66,113). Не сериализуется.
@@ -255,6 +260,8 @@ impl Default for Settings {
             api_max_body_bytes: 1_048_576,
             api_max_header_bytes: 16_384,
             api_max_header_count: 100,
+            // MCP-tools харнеса (7.8): полный verify ~2 мин, 600 с — с запасом.
+            harness_timeout_sec: 600,
             file_path: None,
             load_warning: None,
         }
@@ -677,6 +684,7 @@ mod tests {
         assert_eq!(s.api_max_body_bytes, 1_048_576);
         assert_eq!(s.api_max_header_bytes, 16_384);
         assert_eq!(s.api_max_header_count, 100);
+        assert_eq!(s.harness_timeout_sec, 600, "MCP-tools харнеса (7.8)");
         // Рантайм-поля: до load пусты.
         assert!(s.file_path().is_none());
         assert!(s.load_warning().is_none());
