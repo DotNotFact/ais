@@ -16,6 +16,10 @@ anyhow = "1"
 # очередь — studio-queue (JobQueue.Add; путь queue.json из Settings — 3.4).
 studio-core = { path = "../studio-core" }
 studio-queue = { path = "../studio-queue" }
+# Задача 7.4: демон поднимает HTTP-сервер studio-api (ядро 7.2 + эндпоинты 7.3) поверх
+# живого ReadFacade; CLI ходит к нему по HTTP. Зависимость только у бинаря (сборка
+# агрегата), циклов нет: studio-api зависит от core+queue, не от cli.
+studio-api = { path = "../studio-api" }
 # queue.json — тот же serde_json, что у studio-queue; preserve_order — порядок ключей
 # payload как у C# JsonObject (System.Text.Json.Nodes хранит порядок вставки).
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -7,33 +7,47 @@
 //! (Program.cs:186–197). Сама CLI ничего не генерирует (правило 4 CLAUDE.md: агент
 //! лишь ставит в очередь, ▶ запускает только владелец — parity-map:53).
 //!
-//! Скоуп dry-run (задача 3.7): постановка НАПРЯМУЮ через [`build_job`] +
-//! [`JobQueue::add`] — тот же путь, что `Enqueue` окна (parity-map:62); проверки
-//! песочницы/лицензий внутри `BuildJob` и здесь НЕ дублируются. HTTP-путь к окну
-//! (демон/фасад studio-api) и ход-вывод (STAGE/PROGRESS/FILE, Program.cs:1409) —
-//! отложены до фазы 7. `ps` (`ShowProcs`, Program.cs:1166) — отдельная задача
-//! (studio-proc, parity-map:115).
+//! Задача 7.4: постановка идёт HTTP-путём к живому демону — `POST /api/run`
+//! (паритет C# `RemoteMake`, Program.cs:1414–1416; parity-map:59–63). `BuildJob` и
+//! очередь — НА СЕРВЕРЕ (Program.cs:186–197): CLI больше не пишет `queue.json` сам
+//! (снята interim-гонка known-bugs «Load + Add»), проверки песочницы/лицензий
+//! остаются в `BuildJob` и здесь НЕ дублируются. Демон не поднят — CLI поднимает
+//! его (`--no-window`) и ждёт `/api/health` (Mcp.cs:321–328).
 //!
-//! Коды возврата (parity-map:59): справка/нет рецепта → 2, ошибка → 1 («ERROR …»),
-//! успех → 0 («QUEUED …»); 130 («CANCELLED») — только follow-loop `--wait`
-//! (Ctrl+C, Program.cs:1432) — отложен с ним до фазы 7.
+//! `--wait`: follow-цикл опроса `/api/queue` с сообщениями партнёра C#
+//! (parity-map:60: «WAITING …», «PAUSED …», «FILE путь», «ERROR окно AI Studio
+//! закрылось», «ERROR задачу убрали из очереди»). Полноценный STAGE/PROGRESS
+//! (Program.cs:1409) требует воркера очереди — открытый вопрос G8 (план фазы 7).
+//! `ps` (`ShowProcs`, Program.cs:1166) — отдельная задача (studio-proc, parity-map:115).
+//!
+//! Коды возврата (parity-map:59): справка/нет рецепта → 2, ошибка/отказ → 1 («ERROR …»),
+//! успех → 0 («QUEUED …»); 130 («CANCELLED», Ctrl+C) — отложен: обработчика сигналов
+//! в std нет, вводить зависимость ради него 7.4 не стал (отчёт 7.4).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value};
 
-use studio_core::load::{BrokenEntry, LoadedRecipes, load_recipes};
+use studio_core::load::{BrokenEntry, load_recipes};
 use studio_core::recipe::{Engine, Recipe, resolve_recipe_path};
 use studio_core::sandbox::{FsFacts, Project, Sandbox, full_path};
-use studio_core::{
-    BuildContext, BuildError, BuildRequest, BuiltJob, FileTexts, Settings, build_job,
-};
-use studio_queue::{JobQueue, RestoreResult};
+use studio_core::{BuildContext, BuildError, BuildRequest, FileTexts, Settings, build_job};
+use studio_queue::RestoreResult;
+
+use crate::client::{Client, ClientError, ensure_daemon};
 
 /// Строчный лимит глубины ссылок (симлинк/junction): структурная защита от циклов,
 /// не число студии (AGENTS.md «числа из конфига» — про порты/таймауты/пороги).
 const MAX_LINK_DEPTH: usize = 32;
+
+/// Шаг опроса `/api/queue` в follow-цикле `--wait` — паритет C# Program.cs:1431 (2 с).
+/// В тестах — 50 мс: иначе тест follow-цикла ждёт секундами.
+#[cfg(not(test))]
+const FOLLOW_POLL: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const FOLLOW_POLL: Duration = Duration::from_millis(50);
 
 /// Справка `make` — дословно C# (Program.cs:1325–1327). «aistudio» — имя программы
 /// из C# (дословный паритет сообщений; Rust-бинарь — `aistudio-rs`).
@@ -98,9 +112,15 @@ impl FileTexts for DiskTexts {
 ///
 /// Порядок — как в C#: `Settings.Load` (+`LoadWarning`, Program.cs:21) → recipes.json
 /// (+`Broken`, Program.cs:23; Recipes.cs:79: `AppDir\recipes.json`) → разбор аргументов
-/// → `BuildJob` → `JobQueue.Add`. Ошибки разбора/постановки → «ERROR …» + exit 1
-/// (Program.cs:1371).
+/// → payload → `POST /api/run` живому демону (Program.cs:1414–1416). Ошибки
+/// разбора/постановки → «ERROR …» + exit 1 (Program.cs:1371).
 pub fn run(args: &[String], settings_path: &Path) -> MakeOutcome {
+    run_with(args, settings_path, true)
+}
+
+/// То же, но с явным флагом автозапуска демона: тесты поднимают демон сами (иначе
+/// `ensure_daemon` породил бы тестовый бинарь с `--no-window`).
+pub fn run_with(args: &[String], settings_path: &Path, autostart: bool) -> MakeOutcome {
     let s = Settings::load(settings_path);
     let mut out = MakeOutcome::default();
     if let Some(w) = s.load_warning() {
@@ -114,41 +134,22 @@ pub fn run(args: &[String], settings_path: &Path) -> MakeOutcome {
         out.stderr.push(format!("ERROR {err}"));
         return out;
     }
-    // C# Recipes.cs:79–83: чтение AppDir\recipes.json; ошибка чтения → broken-запись.
-    let recipes_path = s.app_dir().join("recipes.json");
-    let loaded = match std::fs::read_to_string(&recipes_path) {
-        Ok(text) => {
-            // C# File.ReadAllText (Recipes.cs:82) снимает BOM через StreamReader;
-            // std::fs::read_to_string — нет, снимаем вручную для паритета (ревью 3.7 MINOR-3).
-            load_recipes(text.strip_prefix('\u{FEFF}').unwrap_or(text.as_str()))
-        }
-        Err(err) => LoadedRecipes {
-            recipes: Vec::new(),
-            broken: vec![BrokenEntry {
-                what: "recipes.json".to_string(),
-                why: format!("не читается: {err}"),
-            }],
-        },
-    };
     // C# Program.cs:23: битый рецепт не роняет старт — владелец получает предупреждение.
-    for b in &loaded.broken {
+    let (recipes, broken) = load_recipes_from_disk(&s);
+    for b in &broken {
         out.stderr
             .push(format!("recipes.json: {} — {}", b.what, b.why));
     }
-    let recipes = loaded.recipes;
 
     // C# Program.cs:1323–1330: справка (exit 2) — до try-блока.
     if args.is_empty() || args[0].starts_with("--") || !recipes.iter().any(|r| r.key == args[0]) {
         return usage_outcome(&recipes);
     }
-    // C# Program.cs:1331–1371: try/catch — ошибка → «ERROR …» + exit 1.
-    match enqueue(args, &s, &recipes) {
-        Ok(ok) => {
-            // Предупреждения старта (Настройки/broken recipes) сохраняются: enqueue их не затирает.
-            out.stdout.extend(ok.stdout);
-            out.stderr.extend(ok.stderr);
-            out
-        }
+    // C# Program.cs:1331–1371: try/catch — ошибка → «ERROR …» + exit 1. Вывод
+    // накапливается в `out` по ходу (C# печатает сразу): строки, напечатанные ДО
+    // ошибки follow-цикла («QUEUED», «WAITING»), не теряются при exit 1.
+    match enqueue(args, &s, &recipes, autostart, &mut out) {
+        Ok(()) => out,
         Err(err) => {
             out.exit = 1;
             // C# Program.cs:1371: «ERROR » + (ex.ToString() при --debug, иначе ex.Message).
@@ -177,10 +178,39 @@ fn usage_outcome(recipes: &[Recipe]) -> MakeOutcome {
     out
 }
 
-/// Тело `Cli` после проверки справки: payload → `BuildJob` → `JobQueue.Add` →
-/// «QUEUED {id}» (C# Program.cs:1333–1371 + `Enqueue` 186–197 + `RemoteMake` без follow).
+/// Рецепты с диска (`AppDir\recipes.json`, Recipes.cs:79–83): ошибка чтения →
+/// broken-запись (старт не роняет). Общий код CLI `make` и демона (7.4): оба читают
+/// один файл с одинаковым BOM-обходом (ревью 3.7 MINOR-3).
+#[must_use]
+pub(crate) fn load_recipes_from_disk(s: &Settings) -> (Vec<Recipe>, Vec<BrokenEntry>) {
+    let path = s.app_dir().join("recipes.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            // C# File.ReadAllText (Recipes.cs:82) снимает BOM через StreamReader;
+            // std::fs::read_to_string — нет, снимаем вручную для паритета.
+            let loaded = load_recipes(text.strip_prefix('\u{FEFF}').unwrap_or(text.as_str()));
+            (loaded.recipes, loaded.broken)
+        }
+        Err(err) => (
+            Vec::new(),
+            vec![BrokenEntry {
+                what: "recipes.json".to_string(),
+                why: format!("не читается: {err}"),
+            }],
+        ),
+    }
+}
+
+/// Тело `Cli` после проверки справки: payload → `POST /api/run` → «QUEUED {id}»
+/// (C# Program.cs:1333–1371 + `Enqueue` 186–197 + `RemoteMake` 1412–1452).
 #[allow(clippy::too_many_lines)] // Дословный порт C# Cli(): порядок разбора и сообщений — часть паритета.
-fn enqueue(args: &[String], s: &Settings, recipes: &[Recipe]) -> Result<MakeOutcome> {
+fn enqueue(
+    args: &[String],
+    s: &Settings,
+    recipes: &[Recipe],
+    autostart: bool,
+    out: &mut MakeOutcome,
+) -> Result<()> {
     let key = args[0].as_str(); // рецепт проверен в run() (Program.cs:1323)
     // C# Program.cs:1334: --llm — разовая модель переписчика (settings.json не меняется).
     // Dry-run: переписчика нет — флаг принят и проигнорирован (UNKNOWN — отчёт 3.7).
@@ -314,85 +344,134 @@ fn enqueue(args: &[String], s: &Settings, recipes: &[Recipe]) -> Result<MakeOutc
         }
     }
 
-    // C# Program.cs:1368 → Enqueue (188): BuildJob — единая точка входа; песочница/лицензии
-    // внутри (parity-map:62) — здесь НЕ дублируются.
-    let req = build_request_from_payload(&payload);
-    let existing = existing_files(&req, Some(r));
-    let facts = DiskFacts;
-    let texts = DiskTexts;
-    // projects.json (реестр проектов — корни песочницы и резолв) — отложен (TODO 3.5):
-    // песочница = только AiRoot; UNKNOWN/deferred — отчёт 3.7.
-    let projects: [Project; 0] = [];
-    let output_root = s.output_root().to_string_lossy().into_owned();
-    let sandbox = Sandbox {
-        facts: &facts,
-        ai_root: &s.ai_root,
-        projects: &projects,
-    };
-    let ctx = build_ctx(recipes, &sandbox, &existing, s.default_count, &output_root);
-    let job = build_job(&ctx, &texts, &req).map_err(anyhow::Error::new)?;
-
-    // C# Enqueue (Program.cs:190–195): projectId закрепляется, topic нормализован,
-    // группа, Add. `start` в payload CLI нет (Program.cs:190 — Remove для окна).
-    payload.insert(
-        "projectId".to_string(),
-        job.project_id.clone().map_or(Value::Null, Value::String),
-    );
-    payload.insert("topic".to_string(), Value::String(job.topic.clone()));
-    // C# Program.cs:194: группа — --group (trim) или DefaultGroup (урок: «тема / раздел»).
-    let group_raw = payload.get("group").and_then(Value::as_str).unwrap_or("");
-    let group = nonempty(group_raw.trim()).map_or_else(|| default_group(&job), str::to_string);
-    // C# Program.cs:191–192: CLI всегда enqueue=true → batch → auto=false: ▶ только владелец
-    // (правило 4 CLAUDE.md; parity-map:53).
-    let mode = payload
-        .get("mode")
+    // C# Program.cs:1368 → Enqueue (188): `BuildJob` — единая точка входа, но теперь НА
+    // СЕРВЕРЕ (Program.cs:186–197; parity-map:62): CLI ставит задачу живому демону
+    // `POST /api/run` (Program.cs:1414–1416), очередь владельца не пишется напрямую
+    // (снята interim-гонка known-bugs «Load + Add»).
+    let api = Client::new(s);
+    if autostart {
+        ensure_daemon(&api).map_err(anyhow::Error::msg)?;
+    }
+    let (status, resp) = api
+        .post_json("/api/run", &Value::Object(payload))
+        .map_err(|err| anyhow::Error::msg(api_message(&err)))?;
+    // Отказ `BuildJob` → 409 `{error, id: null, group: null}` (Dashboard.cs:302–306):
+    // текст дословно C# — построчный вывод остаётся «ERROR {текст}» + exit 1.
+    if status == 409 {
+        let msg = resp
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("задача отклонена (BuildJob)");
+        bail!("{msg}");
+    }
+    if status != 200 {
+        bail!("демон вернул HTTP {status}");
+    }
+    let id = resp
+        .get("id")
         .and_then(Value::as_str)
-        .unwrap_or("local")
+        .unwrap_or_default()
+        .to_string();
+    let group = resp
+        .get("group")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
         .to_string();
 
-    let queue = JobQueue::default_with_file(s.queue_file());
-    // Очередь владельца поднимается с диска ДО Add — иначе Add затёр бы queue.json
-    // (C#: JobQueue.Load — Program.cs:56; восстановление Job — BuildJob, Queue.cs:89).
-    let restore = |v: &Value| restore_job(v, s, recipes);
-    queue.load(&restore).map_err(anyhow::Error::new)?;
-    let item = queue
-        .add(
-            Some(job),
-            mode,
-            Value::Object(payload),
-            group,
-            false,
-            now_iso(),
-        )
-        .map_err(anyhow::Error::new)?;
-
-    let mut out = MakeOutcome::default();
     if flag(args, "--wait") {
         // C# Program.cs:1425 (--wait).
         out.stdout.push(format!(
-            "QUEUED {} — задача в очереди окна AI Studio (раздел «Очередь»)",
-            item.id
+            "QUEUED {id} — задача в очереди окна AI Studio (раздел «Очередь»)"
         ));
-        // Follow-loop (STAGE/PROGRESS/FILE — Program.cs:1409, 1429–1451) печатает окно/демон
-        // (владелец очереди, ▶). Прямой dry-run-скоуп (order_of_work п.3) — отложен до фазы 7
-        // (studio-api); отмена по Ctrl+C («CANCELLED»/130, Program.cs:1432) — отложена вместе с ним.
-        out.stdout.push(
-            "ожидание хода (STAGE/PROGRESS/FILE) — окно/демон AI Studio; отложено до фазы 7 (studio-api)"
-                .to_string(),
-        );
+        follow(&api, &id, out)?;
     } else {
         // C# Program.cs:1422 (без --wait) — дословно. Группа — та, что встала в очередь.
         out.stdout.push(format!(
-            "QUEUED {} — ждёт ▶ в окне AI Studio (вкладка «Очередь», группа «{}»)",
-            item.id, item.group
+            "QUEUED {id} — ждёт ▶ в окне AI Studio (вкладка «Очередь», группа «{group}»)"
         ));
     }
-    Ok(out)
+    Ok(())
+}
+
+/// Текст ошибки клиента в терминах C# (parity-map:60): недоступный демон —
+/// «окно AI Studio закрылось» (Program.cs:1435), остальное — как есть.
+fn api_message(err: &ClientError) -> String {
+    match err {
+        ClientError::NotRunning => "окно AI Studio закрылось".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Follow-цикл `--wait`: опрос `/api/queue` → сообщения C# (parity-map:60).
+/// Возврат — задача дошла до `done`; отмена/ошибка/исчезновение/закрытие окна → `Err`
+/// (вызывающая сторона печатает «ERROR …» и отдаёт exit 1 — Program.cs:1435–1437).
+fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<()> {
+    let mut last: Option<String> = None;
+    loop {
+        let (status, body) = api
+            .get_json("/api/queue")
+            .map_err(|err| anyhow::Error::msg(api_message(&err)))?;
+        if status != 200 {
+            bail!("демон вернул HTTP {status}");
+        }
+        let row = body.get("rows").and_then(Value::as_array).and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+        });
+        // C# Program.cs:1437: задача исчезла из очереди (убрали/почистили).
+        let Some(row) = row else {
+            bail!("задачу убрали из очереди");
+        };
+        let state = row
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        // Строки статуса печатаются на смене состояния (не каждые 2 с — вывод не спамится).
+        if last.as_deref() != Some(state.as_str()) {
+            match state.as_str() {
+                "waiting" => out
+                    .stdout
+                    .push("WAITING ждёт ▶ в окне AI Studio".to_string()),
+                "paused" => out
+                    .stdout
+                    .push("PAUSED на паузе — ▶ в окне AI Studio".to_string()),
+                _ => {}
+            }
+            last = Some(state.clone());
+        }
+        match state.as_str() {
+            // C# Program.cs:1448: «FILE путь» на каждый готовый файл.
+            "done" => {
+                for file in row
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(file) = file.as_str() {
+                        out.stdout.push(format!("FILE {file}"));
+                    }
+                }
+                return Ok(());
+            }
+            "cancelled" => bail!("задачу убрали из очереди"),
+            "error" => {
+                let msg = row
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("задача завершилась ошибкой");
+                bail!("{msg}");
+            }
+            _ => {}
+        }
+        std::thread::sleep(FOLLOW_POLL);
+    }
 }
 
 /// Восстановление Job из payload при `JobQueue.Load` (Queue.cs:73/89 builder — C# передаёт
 /// `BuildJob`). Err → error-карточка (Queue.cs:106; parity-map:38,50).
-fn restore_job(v: &Value, s: &Settings, recipes: &[Recipe]) -> RestoreResult {
+pub(crate) fn restore_job(v: &Value, s: &Settings, recipes: &[Recipe]) -> RestoreResult {
     let Some(obj) = v.as_object() else {
         return Err("payload — не объект".to_string());
     };
@@ -530,18 +609,6 @@ fn build_request_from_payload(b: &Map<String, Value>) -> BuildRequest {
     }
 }
 
-/// C#: `DefaultGroup` (Program.cs:200–201): у урока с «Раздел/Урок» — «Тема / Раздел»,
-/// у остального — тема. `job.name` уже нормализован `BuildJob` (частки через «/»).
-fn default_group(job: &BuiltJob) -> String {
-    if job.recipe.engine == Engine::Film {
-        let parts: Vec<&str> = job.name.split('/').filter(|p| !p.is_empty()).collect();
-        if parts.len() > 1 {
-            return format!("{} / {}", job.topic, parts[0]);
-        }
-    }
-    job.topic.clone()
-}
-
 /// C#: `Opt(k, d)` (Program.cs:1321): первое вхождение ключа, значение — следующий аргумент,
 /// иначе дефолт (ключ последний — тоже дефолт).
 fn opt_val<'a>(args: &'a [String], key: &str, default: &'a str) -> &'a str {
@@ -611,42 +678,21 @@ fn valid_topic(v: &str) -> bool {
         })
 }
 
-/// Текущее время в формате «s» ISO 8601 (Queue.cs:127 `Added = DateTime.Now` → «s»).
-/// Зеркало приватного `now_iso` studio-queue (queue.rs:571 — UTC; C# — локальное время;
-/// конвенция Rust-кода — за крейтом очереди, унификация — отдельная задача).
-fn now_iso() -> String {
-    let d = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = d.as_secs();
-    let days = secs / 86_400;
-    let rem = secs % 86_400;
-    let (y, m, day) = civil_from_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!(
-        "{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
-}
-
-/// Дни с 1970-01-01 → (год, месяц, день) — алгоритм Howard Hinnant (без зависимостей);
-/// зеркало studio-queue queue.rs:589.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
-    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    use studio_api::ReadFacade;
+    use studio_api::endpoints;
+    use studio_api::http::HttpServer;
+    use studio_queue::JobQueue;
+
+    /// `make` в тестах — без автозапуска демона: тестовый бинарь с `--no-window`
+    /// не должен подниматься (демон в тестах — [`Env::start_daemon`]).
+    fn run(args: &[String], settings_path: &Path) -> MakeOutcome {
+        run_with(args, settings_path, false)
+    }
 
     /// Тест-рецепты (минимальный inline-JSON — как в тестах studio-core): photo (comfy),
     /// 3d (mesh, уровни детализации), lesson (film, пакетная). Песочница живая: `AiRoot` —
@@ -716,6 +762,37 @@ mod tests {
         }
     }
 
+    /// Живой демон на ephemeral-порту: `DaemonPort` пишется в settings.json, и `make`
+    /// ходит в него по HTTP (задача 7.4 — настоящий путь, не мок).
+    struct TestDaemon {
+        facade: Arc<ReadFacade>,
+    }
+
+    impl Env {
+        fn start_daemon(&self) -> TestDaemon {
+            let mut s = Settings::load(&self.settings);
+            // Свободный порт подбираем ОС (8191 — контракт живого демона, тесты его не трогают).
+            let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("свободный порт");
+            s.daemon_port = probe.local_addr().expect("addr").port();
+            drop(probe);
+            std::fs::write(
+                &self.settings,
+                serde_json::to_string_pretty(&s).expect("json"),
+            )
+            .expect("settings.json с DaemonPort");
+            let (recipes, _broken) = super::load_recipes_from_disk(&s);
+            let queue = Arc::new(JobQueue::default_with_file(s.queue_file()));
+            queue
+                .load(&|v: &Value| super::restore_job(v, &s, &recipes))
+                .expect("queue.load");
+            let facade = Arc::new(ReadFacade::open(s.clone(), queue));
+            let server =
+                HttpServer::bind(s.daemon_port, endpoints::router(&facade), &s).expect("bind");
+            server.spawn().expect("поток сервера");
+            TestDaemon { facade }
+        }
+    }
+
     /// id задачи — 8 hex (Queue.cs:30; parity-map:56): «QUEUED {id} — …».
     fn queued_id(line: &str) -> &str {
         line.strip_prefix("QUEUED ")
@@ -743,9 +820,10 @@ mod tests {
 
     #[test]
     fn make_test_recipe_reaches_queue_and_prints_queued() {
-        // DoD 3.7 вертикальный срез: make с тест-рецептом → BuildJob ок → JobQueue.Add в
+        // DoD 3.7/7.4: make → `POST /api/run` живому демону → BuildJob + JobQueue.Add в
         // реальный временный queue.json → «QUEUED {id}» (Program.cs:1422 дословно).
         let env = Env::new("queued");
+        let _daemon = env.start_daemon();
         let out = run(
             &argv(&[
                 "photo",
@@ -798,6 +876,8 @@ mod tests {
         // отказ дословным сообщением (parity-map:30; Program.cs:244); очередь владельца НЕ
         // засоряется: отказ ДО Load+Add (Program.cs:188–189).
         let env = Env::new("sandbox");
+        // Отказ приходит от СЕРВЕРНОГО BuildJob (409 + текст) — CLI его не дублирует.
+        let _daemon = env.start_daemon();
         let outside =
             std::env::temp_dir().join(format!("studio-cli-37-{}-outside", std::process::id()));
         std::fs::create_dir_all(&outside).expect("каталог");
@@ -827,8 +907,8 @@ mod tests {
             "дословно Program.cs:244 / parity-map:30"
         );
         assert!(
-            !env.queue_file().exists(),
-            "отказ ДО JobQueue.Add: queue.json не создан"
+            env.items().is_empty(),
+            "отказ ДО JobQueue.Add: очередь пуста (сам файл пишет load демона — паритет Queue.cs:112)"
         );
     }
 
@@ -872,6 +952,7 @@ mod tests {
         // --detail: известный уровень → как дан (Program.cs:1352; BuildJob Program.cs:231);
         // без --detail — пустая строка в payload (C# Opt-дефолт). Мутационная точка 3.7.
         let env = Env::new("detail");
+        let _daemon = env.start_daemon();
         let out = run(
             &argv(&[
                 "3d",
@@ -911,6 +992,7 @@ mod tests {
         // film (lesson): --text-file → payload.textFile полным путём (песочница — BuildJob);
         // группа по умолчанию — «тема / раздел» (DefaultGroup, Program.cs:200–201).
         let env = Env::new("lesson");
+        let _daemon = env.start_daemon();
         let doc = env.root.join("doc.md");
         std::fs::write(&doc, "длинный текст урока больше двадцати символов").expect("doc.md");
         let out = run(
@@ -954,6 +1036,7 @@ mod tests {
         // Очередь владельца поднимается с диска ДО Add (JobQueue.Load — Program.cs:56):
         // второй make не затирает первый (иначе Add затёр бы queue.json).
         let env = Env::new("twice");
+        let _daemon = env.start_daemon();
         let out1 = run(
             &argv(&["photo", "--topic", "Один", "--text", "первая задача"]),
             &env.settings,
@@ -972,23 +1055,38 @@ mod tests {
     }
 
     #[test]
-    fn make_wait_prints_queued_and_defers_follow() {
-        // --wait: формат C# Program.cs:1425; follow (STAGE/PROGRESS/FILE — Program.cs:1409)
-        // требует окно/демон — отложен до фазы 7 (отчёт 3.7, ASSUMPTIONS).
+    fn make_wait_follows_queue_and_reports_cancellation() {
+        // --wait: формат C# Program.cs:1425 + follow-цикл опроса `/api/queue` (parity-map:60):
+        // WAITING печатается на ожидании ▶; отмена владельцем → «ERROR задачу убрали из
+        // очереди» + exit 1 (Program.cs:1437). Моков нет: живой демон и настоящая отмена.
         let env = Env::new("wait");
-        let out = run(
-            &argv(&[
-                "photo",
-                "--topic",
-                "Коты",
-                "--text",
-                "нормальный текст задачи",
-                "--wait",
-            ]),
-            &env.settings,
+        let daemon = env.start_daemon();
+        let settings = env.settings.clone();
+        let args = argv(&[
+            "photo",
+            "--topic",
+            "Коты",
+            "--text",
+            "нормальный текст задачи",
+            "--wait",
+        ]);
+        let handle = std::thread::spawn(move || run(&args, &settings));
+        // Ждём постановки (id появляется в queue.json).
+        let id = loop {
+            if let Some(item) = env.items().first() {
+                break item["id"].as_str().expect("id задачи").to_string();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Даём follow-циклу увидеть waiting (шаг в тестах — 50 мс), затем отменяем задачу.
+        std::thread::sleep(Duration::from_millis(250));
+        daemon.facade.cancel(&id).expect("отмена задачи");
+        let out = handle.join().expect("поток make не паникует");
+        assert_eq!(
+            out.exit, 1,
+            "отмена → exit 1: stdout {:?}, stderr {:?}",
+            out.stdout, out.stderr
         );
-        assert_eq!(out.exit, 0, "{:?}", out.stderr);
-        assert_eq!(out.stdout.len(), 2);
         assert!(
             out.stdout[0].contains("QUEUED")
                 && out.stdout[0].contains("задача в очереди окна AI Studio (раздел «Очередь»)"),
@@ -996,11 +1094,34 @@ mod tests {
             out.stdout[0]
         );
         assert!(
-            out.stdout[1].contains("отложено") && out.stdout[1].contains("studio-api"),
-            "пометка об отложении хода (фаза 7): {}",
-            out.stdout[1]
+            out.stdout
+                .iter()
+                .any(|line| line == "WAITING ждёт ▶ в окне AI Studio"),
+            "follow печатает статус ожидания (parity-map:60): {:?}",
+            out.stdout
         );
-        assert_eq!(env.items().len(), 1, "задача поставлена");
+        assert_eq!(
+            out.stderr,
+            vec!["ERROR задачу убрали из очереди".to_string()],
+            "дословно Program.cs:1437"
+        );
+    }
+
+    #[test]
+    fn make_without_daemon_reports_closed_window() {
+        // Демон не поднят и автозапуск выключен (как в тестах): ошибка — терминами C#
+        // (Program.cs:1435), а не сырой io-текст.
+        let env = Env::new("no-daemon");
+        let out = run(
+            &argv(&["photo", "--topic", "Коты", "--text", "текст задачи"]),
+            &env.settings,
+        );
+        assert_eq!(out.exit, 1, "{:?}", out.stdout);
+        assert_eq!(
+            out.stderr,
+            vec!["ERROR окно AI Studio закрылось".to_string()],
+            "недоступный демон — дословно Program.cs:1435"
+        );
     }
 
     #[test]
@@ -1011,6 +1132,7 @@ mod tests {
             "broken",
             r#"[ { "key": "photo", "engine": "comfy", "kind": "Images" }, { "takes": "not-a-number" } ]"#,
         );
+        let _daemon = env.start_daemon();
         let out = run(
             &argv(&[
                 "photo",

@@ -229,6 +229,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "serde_json",
+ "studio-api",
  "studio-core",
  "studio-queue",
 ]

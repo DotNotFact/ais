@@ -28,6 +28,20 @@
   `docs/ai-architecture/harness-internals.md` §2.1, строка routes-gate в таблице гейтов.
 
 ### Изменено
+- **Демон и CLI `make` через HTTP (08.12.2026, задача 7.4 фазы 7).** `--no-window` больше не
+  отдаёт HTTP-200 заглушку: это настоящий API (ядро 7.2 + эндпоинты 7.3) поверх живого
+  `ReadFacade`, порт — `Settings::DaemonPort` (константа `DAEMON_PORT` убрана), PID-лок
+  `harness\service.pid` (контракт `START.bat`/`STOP.bat`; штатный выход убирает файл, `taskkill` —
+  нет), accept-цикл переживает ошибку приёма и продолжает слушать. `make` ставит задачу
+  `POST /api/run` (паритет Program.cs:1414–1416): `BuildJob` и очередь — на сервере, CLI
+  `queue.json` не пишет (снята interim-гонка known-bugs «Load+Add»); демон не поднят — CLI
+  поднимает `--no-window` и ждёт `/api/health` (30×500 мс, Mcp.cs:321–328). `--wait` —
+  follow-цикл `/api/queue` 2 с с сообщениями «WAITING …», «PAUSED …», «FILE …»,
+  «ERROR задачу убрали из очереди», «ERROR окно AI Studio закрылось» (parity-map:60). Клиент
+  шлёт `Origin` (D-P7-2). Отложено: Ctrl+C → 130 (в std нет обработчика сигналов),
+  `ps` (нужен `/api/services` — studio-proc), Seed projects.json на диск. Проверено: 16 тестов
+  studio-cli, мутации ×2, живой smoke (health 200, POST без Origin 403, PID-файл снят, порт
+  освобождён), `verify.ps1` GREEN.
 - **Слой агента (08.12.2026, запрос владельца).** Мастер-промт `RUST-STUDIO-ПРОМПТ.md` и срез
   `RUST-STUDIO-BOOTSTRAP.md` перенесены из корня `D:\AI` в `docs/prompts/` — size-гейт
   `harness/verify.ps1` больше не уходит в SKIP (файлы снова в workspace). `REVIEW-phase-2.md` →

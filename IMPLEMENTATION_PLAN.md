@@ -298,18 +298,23 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       Оценка тимлида (декомпозиция 9008b001): 20/35 (рычаг: отложить /api/file+/api/thumb → 19/33).
       — ai_hours_min: 20, ai_hours_max: 35 (факт ≈0.4 — только приёмка 08.12; время автора
       вне наблюдаемой сессии — WORKLOG)
-- [ ] 7.4 Daemon: полный API вместо HTTP-200 заглушки + CLI make/ps cutover
-      run_daemon (main.rs:169) поднимает HTTP-сервер studio-api; демон-владелец Arc<JobQueue> +
-      ReadFacade; порт из Settings.daemon_port (settings.rs:137,212) вместо константы DAEMON_PORT
-      (main.rs:44); PID-лок harness\service.pid (START.bat:15); Seed projects.json на диск при старте;
-      serve() обернуть в персистентный цикл (см. 7.2). CLI: make → POST /api/run живому демону (снимает
-      interim-гонку known-bugs:25–30 и дубли glue REPORT:793–794 OQ6; триггер decisions:140); HTTP-клиент
-      в CLI (studio-cli std-based, tokio нет — std-клиент или добавить); демон не поднят → поднять
-      --no-window + poll (Mcp.cs:321–328, 30×500 мс); follow-цикл poll /api/queue 2 с (Program.cs:1431),
-      сообщения дословно (parity-map:60), Ctrl+C → /api/queue/cancel → «CANCELLED» exit 130 (:1427,1432);
-      коды 0/1/2/130 (parity-map:59); ps → /api/services+/api/health (NotImplemented main.rs:83).
-      BuildJob остаётся на СЕРВЕРЕ. Оценка тимлида: 26/44.
-      — ai_hours_min: 26, ai_hours_max: 44
+- [x] 7.4 Daemon: полный API вместо HTTP-200 заглушки + CLI make cutover (принята 08.12.2026)
+      `run_daemon` поднимает HTTP-сервер studio-api (ядро 7.2 + эндпоинты 7.3) поверх живого
+      `ReadFacade`: демон-владелец `Arc<JobQueue>` + фасад, порт — `Settings::daemon_port` вместо
+      константы `DAEMON_PORT`, PID-лок `harness\service.pid` (контракт `START.bat`:15/`STOP.bat`:4),
+      `serve()` в retry-цикле (персистентность D-P7-4; ошибка accept → лог + пересоздание листенера).
+      CLI: `make` → payload → `POST /api/run` живому демону (паритет Program.cs:1414–1416; `BuildJob`
+      на СЕРВЕРЕ — interim-гонка known-bugs:25–30 и дубли glue сняты); std-клиент (`TcpStream`,
+      `Origin` обязателен — D-P7-2); демон не поднят → автозапуск `--no-window` + опрос `/api/health`
+      30×500 мс (Mcp.cs:321–328). `--wait` → follow-цикл `/api/queue` 2 с (Program.cs:1431), сообщения
+      parity-map:60 («WAITING …», «PAUSED …», «FILE путь», «ERROR окно AI Studio закрылось»,
+      «ERROR задачу убрали из очереди»); коды 0/1/2. Отложено: Ctrl+C → `/api/queue/cancel` → «CANCELLED»
+      exit 130 (в std нет обработчика сигналов — зависимость ради него не вводилась); `ps` →
+      `/api/services+/api/health` (эндпоинта нет — задача studio-proc); Seed projects.json на диск при
+      старте (поведение фасада 6.0b не менялось). 16 тестов studio-cli (демон на ephemeral-порту +
+      постановка по HTTP + PID-лок + follow/отмена), мутации ×2 (чужой Origin в клиенте; PID-лок пишет 0)
+      краснели/откачены; живой smoke бинаря 08.12: `/api/health` 200, POST без Origin 403, PID-файл
+      создан и снят, порт после остановки свободен. — ai_hours_min: 26, ai_hours_max: 44 (факт ≈1.6 — WORKLOG)
 - [ ] 7.5 MCP-сервер (studio-api::mcp; был черновик 7.2): `aistudio-rs mcp`, stdio JSONL (построчный
       JSON-RPC 2.0 — паритет C# Mcp.cs:135–166); initialize, ping, tools/list, tools/call; неизвестный
       метод → -32601; уведомления без ответа; whitelist аргументов; демон не поднят → поднять
