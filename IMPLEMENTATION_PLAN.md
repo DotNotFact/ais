@@ -414,7 +414,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       краснели с точной причиной, файлы восстановлены (`cmp`); `verify.ps1` GREEN exit 0,
       e2e-phase7 PASS 18. Отложено (TODO): e2e с живыми движками (SKIP — фаза 4/6, железо
       владельца); живой ACP-хост (Orca v1 / Zed) — SKIP; MCP-tool `verify` (7.8) в гейт.
-      — ai_hours_min: 16.5, ai_hours_max: 25.5 (факт ≈1.1 — WORKLOG; commit 7.7)
+      — ai_hours_min: 16.5, ai_hours_max: 25.5 (факт ≈1.1 — WORKLOG; commit 8c88090)
 
 Волна 2 (ОТЛОЖЕНО — D-P7-6: DoD C.7 «7 API» не требует; харнесс-контур не user-facing parity):
 
