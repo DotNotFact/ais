@@ -349,7 +349,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       smoke бинаря 08.12: initialize/tools/list/generate/queue_status/cancel по stdio,
       id 8cd10000 в queue.json, демон :8193 остановлен, `/api/health` 200. Отложено (TODO):
       10 инструментов волны 2; процент/ETA в `queue_status` (G8); e2e в гейт 7.7.
-      — ai_hours_min: 25, ai_hours_max: 43 (факт ≈1.4 — WORKLOG)
+      — ai_hours_min: 25, ai_hours_max: 43 (факт ≈1.4 — WORKLOG; commit 80df350)
 - [ ] 7.6 ACP-адаптер (studio-api::acp + команда `acp` в studio-cli; был черновик 7.3)
       G1 закрыт (research 08.12): v1 — STABLE («current stable ACP protocol version is 1»), v2 — Preview
       (не frozen); совместимость — согласование protocolVersion в initialize; официальная рекомендация:
