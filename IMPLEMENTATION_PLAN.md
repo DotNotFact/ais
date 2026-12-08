@@ -241,89 +241,172 @@ showcase (визуальная часть — фаза 6, gpui не подклю
       ASSUMPTIONS (skeleton=Pending, тост, mapping кнопки, 4-соседство) — подтвердить фазе 6/
       владельцу. Детали — CHANGELOG/decisions/REPORT §18.
 
-### Фаза 7 — API и мосты: ACP-адаптер + единый MCP-контур (ЧЕРНОВИК для тимлида)
+### Фаза 7 — API и мосты: HTTP-ядро, MCP, ACP (декомпозиция 9008b001, 2026-12-08; решения D-P7-1…8)
 
-Архитектура зафиксирована в `docs/decisions.md` (записи 2026-12-06: ACP-адаптер, единый
-MCP-контур, разрешения, hydrate+verify как MCP-tools, watchdog, универсальные AGENTS.md/skills,
-общий контекст моделей). Фаза 7 по `<time_budget>` (мастер-промт:76): бюджет 120–240 ИИ-часов
-и покрывает HTTP-часть — задачи ниже (черновик архитектора, 2026-12-06) её не вычерпывают;
-финальная декомпозиция и пересчёт min/max — за тимлидом (time_budget правила 1–2, план §«Фазы 3–12»).
-Зависимости: 7.1 требует фазу 3 (песочница/BuildJob, studio-core); 7.2/7.3 работают на скелете
-фасада сразу; реальная генерация через `generate` — с фазы 3 (очередь), живые движки — фаза 4
-+ железо владельца (в чистом окружении e2e-генерации помечать SKIP, движки не запускать).
-Порядок: 7.1 → (7.2 ∥ 7.3) → 7.4 ∥ 7.5 → 7.6 → 7.7. Числа (порт моста, таймауты, пороги
-watchdog, лимиты ресурсов) — из конфига (AGENTS.md), в задачах не финализируются.
+Бюджет фазы `<time_budget>` (мастер-промт:76): 120–240 ИИ-часов. Фаза 7 НЕ зависит от gpui/фазы 6
+(UI потребляет in-process ReadFacade, а не HTTP). Архитектура — `docs/decisions.md` (записи
+2026-12-06: ACP-адаптер, единый MCP-контур, разрешения, hydrate+verify как MCP-tools, watchdog,
+универсальные AGENTS.md/skills, общий контекст моделей) + решения тимлида 2026-12-08 (D-P7-1…8).
+Порядок: 7.2 → 7.3 → 7.4 → (7.5 ∥ 7.6) → 7.7 — мосты зовут живой демон по HTTP, поэтому HTTP-ядро
+первым (отклонение от черновика архитектора, где 7.1 ∥ 7.2). Зависимости: 7.1 — фаза 3
+(песочница/BuildJob, studio-core); 7.2 → 7.3 → 7.4 последовательны; 7.5/7.6 — поверх HTTP-демона;
+7.7 — последним. Числа (порт, таймауты, лимиты тела, N/окно watchdog) — только из конфига
+(AGENTS.md), в задачах не финализируются; новые ключи — ТОЛЬКО полями структуры Settings (D-P7-8;
+known-bugs:44–49 — Settings::load стирает неизвестные ключи с диска).
 
-- [ ] 7.1 (черновик) Фасад студии — единый сервисный слой studio-api для всех мостов
-      (HTTP/MCP/ACP): постановка в очередь (enqueue=true; «start» не принимается — ▶ только
-      владелец, parity-map.md:53), чтение очереди/health/рецептов; генерация — только через
-      BuildJob (единая точка входа, parity-map.md:62); политика разрешений ask/never/deny
-      из конфига + журнал аудита (мастер-промт:631). Разбивка: анализ 2–4 ч, навигация 1–2 ч,
-      подход 1–2 ч, код 4–8 ч, самопроверка 1–2 ч, ревью ×5 = 5–10 ч, скрытые баги 2–4 ч,
-      доки 1 ч → точная сумма частей (правило 4) — ai_hours_min: 17, ai_hours_max: 33
-- [ ] 7.2 (черновик) MCP-сервер (studio-api, модуль `mcp`): `aistudio-rs mcp`, stdio JSONL
-      (построчный JSON-RPC 2.0 — паритет C# Mcp.cs:135-166); `initialize`, `tools/list`,
-      `tools/call`; 13 паритет-инструментов (parity-map.md:61; в MCP — `text_file`, НЕ
-      `prompt_file` — parity-map.md:48); неизвестный метод → -32601; уведомления без ответа;
-      whitelist аргументов инструментов; демон не поднят — поднять (--no-window; Mcp.cs:325,
-      урок Р23); e2e — файловый редирект, не pipe (known-bugs: EPERM). Разбивка: анализ 2–4 ч,
-      навигация 1–2 ч, подход 1 ч, код 8–12 ч (13 инструментов), самопроверка 2–3 ч,
-      ревью ×5–8 = 8–16 ч, скрытые баги 2–4 ч, доки 1 ч → точная сумма частей (правило 4) —
-      ai_hours_min: 25, ai_hours_max: 43
-- [ ] 7.3 (черновик) ACP-адаптер (studio-api, модуль `acp`): `aistudio-rs acp`, stdio
-      JSON-RPC 2.0; контракт ACP v1 (stable): `initialize`, `session/new`, `session/prompt`,
-      `session/update`, `session/request_permission` — эти 5 из мастер-промта:158;
-      `session/cancel` — из спецификации ACP v1 (agentclientprotocol.com), не из цитаты;
-      agent-capabilities (promptCapabilities; tool-calls через фасад 7.1); сверка
-      совместимости с v2 (существование v2 подтверждено вебом 2026-12-06 — детали v2
-      UNKNOWN до сверки); e2e: тестовый stdio-клиент; живой клиент (Orca/Cursor) — на железе
-      владельца, иначе SKIP с причиной. Разбивка: анализ 3–5 ч (спецификация — новая
-      территория), навигация 1–2 ч, подход 2–3 ч, код 8–12 ч, самопроверка 2–3 ч,
-      ревью ×8 = 8–16 ч (сложная — 8 циклов, time_budget правило 2), скрытые баги 2–4 ч,
-      доки 1 ч → точная сумма частей (правило 4) — ai_hours_min: 27, ai_hours_max: 46
-- [ ] 7.4 (черновик) MCP-tools харнеса: `repo_snapshot` (обёртка harness/hydrate.ps1,
-      read-only, без аргументов) и `verify` (обёртка harness/verify.ps1: whitelist имён
-      гейтов, никакого произвольного shell и пользовательских аргументов, таймаут из конфига,
-      лок «один verify разом»; запуск cargo — НЕ напрямую из studio-api (границы api →
-      core+queue+media: studio-proc недоступен) — делегирование живому daemon (в нём
-      studio-proc: Job Object, лимиты ресурсов из конфига, 0 сирот) либо фиксированному
-      harness-скрипту; лог logs/verify.log, red_streak общий с харнесом). Тесты: аргумент
-      вне whitelist → отказ; таймаут → прерывание без сирот. Разбивка: анализ 2–3 ч,
-      навигация 1 ч, код 4–6 ч, самопроверка 1–2 ч, ревью ×5 = 5–8 ч, скрытые баги 1–2 ч,
-      доки 1 ч → точная сумма частей (правило 4) — ai_hours_min: 15, ai_hours_max: 23
-- [ ] 7.5 (черновик) Watchdog вызовов инструментов: одинаковый вызов (имя + хеш аргументов)
-      N раз за окно → останов вызова (isError с объяснением) + отчёт владельцу (журнал
-      инцидента + уведомление; политика сессии — из конфига). N и окно — из конфига
-      (значения задаёт тимлид). Место — фасад 7.1 (MCP/ACP/HTTP единообразно); не путать с
-      процессным watchdog studio-proc. Тесты: зацикливание → останов + отчёт; легитимные
-      повторные вызовы (разные аргументы/окно) не режутся. Разбивка: анализ 1–2 ч,
-      навигация 1 ч, код 2–4 ч, самопроверка 1 ч, ревью ×5 = 5–8 ч, скрытые баги 1–2 ч,
-      доки 0.5 ч → точная сумма частей (правило 4) — ai_hours_min: 11.5, ai_hours_max: 18.5
-- [ ] 7.6 (черновик) Контракт универсальных AGENTS.md/skills + скилл `studio-access`
-      (`.agents/skills/`, frontmatter agentskills.io, hb п.4): как ЛЮБОЙ клиент подключается —
-      repo_snapshot → задача → queue_status; точки входа ACP/MCP; правило «генерация только
-      очередью, ▶ владелец». Обновить docs/README.md и docs/ARCHITECTURE.md (секции MCP/ACP);
-      зеркало `.claude/skills/` — только `npx skills update` (docs/README.md:19-22).
-      Разбивка: анализ 1 ч, подход 0.5–1 ч, код/текст 1–2 ч, самопроверка 0.5 ч,
-      ревью ×3 = 3–4 ч (тривиальная — 3 цикла), доки 0.5 ч → точная сумма частей (правило 4) —
-      ai_hours_min: 6.5, ai_hours_max: 9
-- [ ] 7.7 (черновик) E2E-гейт фазы 7 (часть ACP/MCP): MCP `initialize` + `tools/call` с
-      файлом вне песочницы → корректный isError (мастер-промт:272); ACP session/new +
-      session/prompt; watchdog-сценарий; verify-tool: гейт вне whitelist → отказ; DoD C.7
-      «7 API» (мастер-промт:613) — в отчёт с фактическими часами (WORKLOG). HTTP-часть DoD —
-      отдельная декомпозиция тимлида. Разбивка: анализ 1–2 ч, навигация 1 ч, код 2–4 ч,
-      самопроверка 1 ч, ревью ×5 = 5–8 ч, скрытые баги 1–2 ч → точная сумма частей (правило 4) —
-      ai_hours_min: 11, ai_hours_max: 18
+Перенумерация относительно черновика архитектора 2026-12-06 (та же работа — новый номер):
+7.1 read-фасад (остаток → 7.9); 7.2 HTTP-ядро (новое — HTTP-часть бюджета); 7.3 HTTP-эндпоинты
+(новое); 7.4 daemon + CLI cutover (новое); 7.5 MCP (был 7.2); 7.6 ACP (был 7.3); 7.7 E2E (был 7.7);
+7.8 MCP-tools харнеса (был 7.4); 7.9 watchdog + разрешения ask/never/deny + аудит (был 7.5 + остаток
+7.1); 7.10 контракт AGENTS.md/skills + скилл studio-access (был 7.6).
 
-Декомпозиция (черновик): Σmin 113 / Σmax 190.5 ИИ-часов — точная сумма частей каждой задачи
-(правило 4 мастер-промта:91: задача не может стоить меньше суммы min-частей). Честно о бюджете:
-ACP/MCP-часть НЕ покрывает нижнюю границу фазы 7 (120; мастер-промт:76) — Σmin 113 < 120,
-значит HTTP-часть фазы 7 (отдельная декомпозиция тимлида) должна дать ≥ 7 мин-часов, чтобы
-фаза достигла нижней границы бюджета; Σmax 190.5 < 240 — запас на HTTP-часть и скрытые баги
-укладывается в верхнюю границу фазы.
-Ревью изолировано (code-reviewer/rust-reviewer, свежий контекст); verify-гейт на каждую
-задачу; Surplus Hardening Gate — по правилу 3. Задачи НЕ выдавать до утверждения тимлидом
-(черновик архитектора 2026-12-06; UNKNOWN — v2-совместимость ACP, см. 7.3).
+- [x] 7.1 Read-фасад + постановка в очередь (studio-api::read; выполнен под номером «6.0b», пререквизит
+      фазы 6 — коммит bef1790)
+      Снимок очереди/рецептов/настроек/проектов для вкладок UI и мостов; enqueue только через BuildJob
+      (паритет C# Enqueue Program.cs:186–197; parity-map:53,62); restore-builder; start/pause/resume/
+      stop НЕ выставляются (правило 4); типы Serialize-only; очередь — только через JobQueue API.
+      Остаток черновика (политика разрешений ask/never/deny + журнал аудита, мастер-промт:631)
+      перенесён в 7.9. — ai_hours_min: 17, ai_hours_max: 33 (факт ≈0.9 — WORKLOG)
+- [x] 7.2 HTTP-ядро (studio-api::http — коммит 51791bf, 2026-12-08)
+      Рукописный HTTP/1.1 (D-P7-1: без hyper/reqwest/axum — нулевые новые зависимости), bind только
+      127.0.0.1, порт из Settings.daemon_port, порт-лок (один инстанс), персистентный accept-цикл
+      (D-P7-4), thread-per-connection; парсинг с лимитами из конфига (431/413/400/501, request
+      smuggling, bounded read_line); Origin-гейт 403 на всех не-GET (D-P7-2 — строже C#); таймауты
+      408/503; keep-alive + ошибки → close (паритет Response.Close()); маршрутизация + GET-whitelist →
+      405 (паритет Dashboard.cs:132); тело POST → serde_json::Map под ReadFacade::enqueue.
+      Cross-crate: studio-core/settings.rs +5 полей (D-P7-8). 58 тестов studio-api (42 http), мутации
+      ×3 автора + ×5 ревьюера + ×2 добивки, фазз ревьюера (120 клиентов) — краши 0; изолир. ревью
+      c4f7f466 «ГОТОВО». Отложенные follow-up: дубль Host (RFC 9110 §3.2), ведущие нули Content-Length
+      (§8.6); serve() обрывается на первой ошибке accept → цикл в 7.4; Request::query() сырой → разбор
+      ?path=/?w=1 в хендлерах 7.3. — ai_hours_min: 27, ai_hours_max: 47 (факт ≈2.2 — WORKLOG)
+- [ ] 7.3 HTTP-эндпоинты поверх ReadFacade (studio-api::http, Router)
+      GET /api/state?w=1, /api/recipes, /api/settings, /api/queue, /api/queue/state, /api/projects,
+      /api/version, /api/health, /api/file, /api/thumb; POST /api/run (200/409 + {error,id,group},
+      паритет Dashboard.cs:302–306), /api/queue/cancel, /api/bye, /api/queue/bulk (parity-map:73 —
+      bulk и bye ОБЯЗАНЫ быть exposed). НЕ выставлять: /api/queue/{start,pause,stopnow,retry,remove,
+      move}, /api/webtask, /api/free, /api/launch, /api/action (правило 4; decisions:76–77).
+      /api/file и /api/thumb — только из output/runs через studio-core (Inside() Dashboard.cs:405–409).
+      Снапшот-типы Serialize-only как есть (read.rs:5); тело запроса — serde_json::Map (read.rs:9–10).
+      Оценка тимлида (декомпозиция 9008b001): 20/35 (рычаг: отложить /api/file+/api/thumb → 19/33).
+      — ai_hours_min: 20, ai_hours_max: 35
+- [ ] 7.4 Daemon: полный API вместо HTTP-200 заглушки + CLI make/ps cutover
+      run_daemon (main.rs:169) поднимает HTTP-сервер studio-api; демон-владелец Arc<JobQueue> +
+      ReadFacade; порт из Settings.daemon_port (settings.rs:137,212) вместо константы DAEMON_PORT
+      (main.rs:44); PID-лок harness\service.pid (START.bat:15); Seed projects.json на диск при старте;
+      serve() обернуть в персистентный цикл (см. 7.2). CLI: make → POST /api/run живому демону (снимает
+      interim-гонку known-bugs:25–30 и дубли glue REPORT:793–794 OQ6; триггер decisions:140); HTTP-клиент
+      в CLI (studio-cli std-based, tokio нет — std-клиент или добавить); демон не поднят → поднять
+      --no-window + poll (Mcp.cs:321–328, 30×500 мс); follow-цикл poll /api/queue 2 с (Program.cs:1431),
+      сообщения дословно (parity-map:60), Ctrl+C → /api/queue/cancel → «CANCELLED» exit 130 (:1427,1432);
+      коды 0/1/2/130 (parity-map:59); ps → /api/services+/api/health (NotImplemented main.rs:83).
+      BuildJob остаётся на СЕРВЕРЕ. Оценка тимлида: 26/44.
+      — ai_hours_min: 26, ai_hours_max: 44
+- [ ] 7.5 MCP-сервер (studio-api::mcp; был черновик 7.2): `aistudio-rs mcp`, stdio JSONL (построчный
+      JSON-RPC 2.0 — паритет C# Mcp.cs:135–166); initialize, ping, tools/list, tools/call; неизвестный
+      метод → -32601; уведомления без ответа; whitelist аргументов; демон не поднят → поднять
+      (--no-window; Mcp.cs:325, урок Р23); мост — тонкий адаптер к живому демону, ОБЯЗАН слать Origin
+      (D-P7-2); e2e — файловый редирект, не pipe (known-bugs: EPERM, 17–18). Песочница НЕ дублируется
+      (text_file → BuildJob, Mcp.cs:191; в MCP — `text_file`, НЕ `prompt_file`, parity-map:48).
+      13 паритет-инструментов сверены (parity-map:61 ↔ Mcp.cs:181–298): generate, queue_status, pc_health,
+      whats_running, recent_files, free_pc, cancel, review_create, voices_list, voices_add, tts_prepare,
+      dict_add, review_result. D-P7-5: в фазе 7 экспонируются generate + queue_status + cancel (фасад
+      готов); остальные 10 — волна 2 (pc_health/whats_running/free_pc требуют daemon-эндпоинтов поверх
+      studio-proc — api НЕ может звать proc, decisions:85–87; review_*/voices_*/dict_add/recent_files —
+      отложенные домен-модули Reviews/Voices/Dict/Gallery). Оценка 25/43 покрывала все 13 — переоценка
+      на старте задачи (time_budget правило 1).
+      — ai_hours_min: 25, ai_hours_max: 43
+- [ ] 7.6 ACP-адаптер (studio-api::acp + команда `acp` в studio-cli; был черновик 7.3)
+      G1 закрыт (research 08.12): v1 — STABLE («current stable ACP protocol version is 1»), v2 — Preview
+      (не frozen); совместимость — согласование protocolVersion в initialize; официальная рекомендация:
+      держать v1 и добавлять v2 рядом. Реализуем v1 baseline, v2 — опциональное позднее расширение.
+      Транспорт: stdio, JSON-RPC 2.0, newline-delimited (вложенные переводы строк запрещены, UTF-8),
+      stdout — только ACP-сообщения, stderr — логи, батчи запрещены, ключи camelCase / дискриминаторы
+      snake_case, пути абсолютные, строки 1-based.
+      Контракт v1 (studio-rs = АГЕНТ; клиент — Orca/Zed/Cursor): initialize (clientCapabilities/
+      clientInfo → protocolVersion + agentCapabilities{loadSession, promptCapabilities, mcpCapabilities,
+      sessionCapabilities, auth} + agentInfo + authMethods; studio-rs: authMethods [], fs/terminal НЕ
+      advertise; до initialize прочие запросы → -32600), session/new (cwd ОБЯЗАТЕЛЕН — валидировать
+      песочницей D:\AI, паритет MCP text_file; mcpServers — непустой список отклонять: запуск
+      произвольных процессов из клиентского запроса = поверхность атаки; → sessionId), session/prompt
+      (prompt: ContentBlock[] baseline text+resource_link; result один раз в конце хода — stopReason
+      end_turn|max_tokens|max_turn_requests|refusal|cancelled), session/update (уведомление без id:
+      agent_message_chunk / tool_call / tool_call_update / plan / available_commands_update /
+      session_info_update / usage_update; capability-gated варианты не слать), session/request_permission
+      (agent→client: toolCall ОБЯЗАТЕЛЕН, options allow_once|allow_always|reject_once|reject_always;
+      remember-решения хранит агент; политика ask/never/deny из конфига + аудит → 7.9), session/cancel —
+      УВЕДОМЛЕНИЕ (не request): отменить джоб и ответить на висящий prompt stopReason "cancelled" (не
+      ошибкой). Ошибки: -32700/-32600/-32601/-32602/-32603/-32800/-32000/-32002. Расширяемость: _meta,
+      методы с префиксом «_». Семантика хода (решение на старте): ВАРИАНТ 1 — end_turn сразу после
+      постановки в очередь + стрим статусов через agent_message_chunk, session/cancel → отмена джоба
+      (согласуется с «постановка + ▶ владелец», правило 4); ВАРИАНТ 2 — ход живёт до конца джоба (долгий
+      turn, cancel сложнее). Открытый вопрос: ручной JSON-RPC vs Rust-SDK `agent-client-protocol`
+      (проверенный рантайм + TCK vs политика зависимостей deny.toml и привязка SDK к schema-релизам).
+      Путь acp→очередь — как у MCP-моста: тонкий адаптер к живому демону по HTTP (D-P7-4), не прямая
+      запись queue.json и не in-process. e2e: headless stdio-клиент через файловый редирект (EPERM,
+      known-bugs:17–18); живой хост (Orca v1 / Zed) — железо владельца, иначе SKIP с причиной (SKIP ≠ PASS).
+      — ai_hours_min: 27, ai_hours_max: 46
+- [ ] 7.7 E2E-гейт фазы 7 (черновик 7.7 + HTTP-часть): DoD C.7 «7 API» (мастер-промт:613) — e2e HTTP,
+      MCP и ACP зелёные; MCP initialize + tools/call с файлом вне песочницы → корректный isError
+      (мастер-промт:272); ACP session/new + session/prompt; Origin-проверка (403 без Origin); гейт
+      вне whitelist → отказ (7.8, если к тому моменту сделан); отчёт с фактическими часами (WORKLOG).
+      Оценка 16.5/25.5.
+      — ai_hours_min: 16.5, ai_hours_max: 25.5
+
+Волна 2 (ОТЛОЖЕНО — D-P7-6: DoD C.7 «7 API» не требует; харнесс-контур не user-facing parity):
+
+- [ ] 7.8 MCP-tools харнеса (был черновик 7.4): repo_snapshot (обёртка harness/hydrate.ps1, read-only,
+      без аргументов) и verify (обёртка harness/verify.ps1: whitelist имён гейтов, никакого произвольного
+      shell и пользовательских аргументов, таймаут из конфига, лок «один verify разом»; запуск cargo —
+      НЕ напрямую из studio-api (studio-proc за границей api → core+queue+media) — делегирование живому
+      демону либо фиксированному harness-скрипту; лог logs/verify.log, red_streak общий с харнесом).
+      Тесты: аргумент вне whitelist → отказ; таймаут → прерывание без сирот.
+      — ai_hours_min: 15, ai_hours_max: 23
+- [ ] 7.9 Watchdog вызовов + разрешения ask/never/deny + журнал аудита (был черновик 7.5 + остаток 7.1):
+      одинаковый вызов (имя + хеш аргументов) N раз за окно → останов (isError с объяснением) + отчёт
+      владельцу (журнал инцидента + уведомление); N и окно — из конфига. Место — фасадный слой
+      (MCP/ACP/HTTP единообразно), не путать с процессным watchdog studio-proc. Тесты: зацикливание →
+      останов + отчёт; легитимные повторы (разные аргументы/окно) не режутся.
+      — ai_hours_min: 18, ai_hours_max: 32
+- [ ] 7.10 Контракт универсальных AGENTS.md/skills + скилл studio-access (был черновик 7.6):
+      `.agents/skills/`, frontmatter agentskills.io, hb п.4; как ЛЮБОЙ клиент подключается —
+      repo_snapshot → задача → queue_status; точки входа ACP/MCP; правило «генерация только очередью,
+      ▶ владелец». Обновить docs/README.md и docs/ARCHITECTURE.md (секции MCP/ACP); зеркало
+      `.claude/skills/` — только через harness/skills-link.ps1 (junction на канон).
+      — ai_hours_min: 6.5, ai_hours_max: 9
+
+Бюджет (D-P7-7): Σmin/Σmax оценок 7.2–7.7 = 141.5/240.5 ИИ-часов (7.1 закрыт фактом; факт 7.1 ≈0.9,
+7.2 ≈2.2 — WORKLOG) — нижняя граница 120 покрыта, верхняя 240 впритык (+1; рычаг: отложить
+/api/file+/api/thumb −2 max либо принять «на границе»). С волной 2 (7.8–7.10 ≈39.5/64) Σ ≈181/305 —
+перебор 240, поэтому волна 2 вне фазы 7 (D-P7-6). Всего по фазе закрыто ≈3.1 ИИ-часа факта (08.12.2026).
+
+Решения тимлида 2026-12-08 (полные формулировки — docs/decisions.md, запись 08.12):
+D-P7-1 HTTP-стек — рукописный HTTP/1.1 (прецедент studio-media decisions:144 п.4; без hyper/reqwest/
+axum; малая поверхность зависимостей, размер exe 159,5 КБ, демон local-only 127.0.0.1), конкурентность —
+std threads (прецедент std-демона studio-cli, нативные socket-таймауты); фолбэк на hyper — только
+решением тимлида, в 7.2 не потребовался (2 бага найдены и покрыты тестами: потеря хвоста chunk-а в
+bounded read_line; Windows ErrorKind::TimedOut vs WouldBlock).
+D-P7-2 Origin — Rust СТРОЖЕ C#: 403 даже БЕЗ Origin на всех не-GET (decisions:72–74; C# пропускал без
+Origin — parity-map:53, осознанное расхождение); allowlist http://localhost:<порт> и
+http://127.0.0.1:<порт>, порт из конфига; мосты MCP/CLI/ACP ОБЯЗАНЫ слать Origin (прецедент Mcp.cs:134,
+Program.cs:1415); bind только 127.0.0.1.
+D-P7-3 Экспозиция — правило 4: «start» внешним клиентам НЕ принимается (decisions:76–77; parity-map:53);
+bulk ОБЯЗАН быть exposed (parity-map:73, паритет C#-UI); cancel/hold/bulk — операции владельца,
+семантика паритет C# (cancel queue.rs:416, set_hold:437, bulk лимит 500).
+D-P7-4 Daemon-модель — ПЕРСИСТЕНТНЫЙ демон (жив до STOP, решение фазы 0; НЕ самозакрытие C# 120/150 с
+Program.cs:135–173; parity-map:52 «changed»).
+D-P7-5 MCP-подмножество фазы 7 — generate + queue_status + cancel (см. 7.5).
+D-P7-6/D-P7-7 — волна 2 (7.8–7.10) вне фазы 7; ядро 7.1–7.7 принято по бюджету.
+D-P7-8 Config-ключи — только поля структуры Settings, не свободные ключи settings.json (known-bugs:44–49).
+
+Вопросы владельцу (не блокируют 7.3): G10 — auto-политика внешних постановок (паритет C# auto=true
+одиночной, decisions:148 п.4, принято в фасаде, vs «всё ждёт ▶»; влияет на 7.3 enqueue и 6.3 UI);
+G4 — START.bat:18 открывает браузер на :8191, а в Rust web-UI нет (GET `/` сейчас 404); G8 — воркер
+очереди (RunItem-аналог / EngineSink, studio-media/src/plan.rs:3–17) НЕ реализован: DoD C.7 «7 API» не
+блокирует (живые движки SKIP до cutover), но без него нет e2e «генерация произошла».
+
+Ревью изолировано (code-reviewer/rust-reviewer, свежий контекст); verify-гейт на каждую задачу;
+Surplus Hardening Gate — по правилу 3. Исходные research-заметки — logs/_md/phase7_plan.txt и
+logs/_md/phase7_acp.md (scratch, в .gitignore); актуальная декомпозиция фазы 7 — этот раздел.
 
 ## Отложенное / неизвестное
 

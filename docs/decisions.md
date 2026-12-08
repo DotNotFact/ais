@@ -52,7 +52,8 @@
   `session/prompt`, `session/update`, `session/request_permission` — этих 5 — набор
   мастер-промта; `session/cancel` — из спецификации ACP v1 (agentclientprotocol.com), НЕ из
   цитаты мастер-промта; существует и v2 (agentclientprotocol.com/protocol/v2) — совместимость
-  сверить в задаче 7.3, до сверки UNKNOWN. Команды `acp` в C# НЕТ — паритет «changed»
+  сверить в задаче 7.6 (ACP; в нумерации черновика 06.12 это была 7.3 — декомпозиция 9008b001,
+  08.12), до сверки UNKNOWN. Команды `acp` в C# НЕТ — паритет «changed»
   (этой записью). Границы не нарушены: api → core+queue+media; cli → бинарь → все |
   owner (директива 2026-12-06 п.1) + архитектор (проектный черновик, сессия 2026-12-06) |
   мастер-промт `<architecture>` (RUST-STUDIO-ПРОМПТ.md:142, :158); docs/ARCHITECTURE.md:16;
