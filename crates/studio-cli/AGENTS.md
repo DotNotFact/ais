@@ -2,6 +2,9 @@
 
 - Бинарь `aistudio-rs`: `make | ps | selftest | mcp | ui` — паритет UX сообщений с C#
   («QUEUED id», «ERROR …»); код возврата — паритет.
+- `mcp` (задача 7.5) — MCP-сервер на stdio: протокол в `studio_api::mcp`, здесь только
+  `stdin.lock()`/`stdout.lock()`; stdout — только JSONL протокола, логи — в stderr
+  (лишняя строка ломает сессию агента).
 - `make`/`ps` ходят в живой daemon через `127.0.0.1:<DaemonPort>` или поднимают его
   (урок C# known-bugs Р23); один инстанс: порт + PID-лок.
   С 7.4 так и есть: демон (`--no-window`, [`daemon`]) — HTTP-сервер studio-api

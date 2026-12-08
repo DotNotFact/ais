@@ -37,8 +37,17 @@
 //! studio-core ([`ReadFacade::allowed_output_file`]); Origin-гейт/таймауты — ядро (D-P7-2).
 //! Интеграция в daemon `run_daemon` — 7.4.
 
+//! Задача 7.5 (фаза 7, третья) — [`mcp`]: MCP-сервер на stdio (построчный JSON-RPC 2.0):
+//! `initialize`, `ping`, `tools/list`, `tools/call`; инструменты D-P7-5 — `generate`
+//! (`POST /api/run`, только в очередь), `queue_status` (`/api/queue`), `cancel`
+//! (`/api/queue/cancel`). Мост — тонкий адаптер к живому демону ([`http::Client`], `Origin`
+//! обязателен — D-P7-2); демон не поднят → `--no-window` (Mcp.cs:321–328). Аргументы —
+//! whitelist; песочница `text_file` — в `BuildJob`. 10 остальных паритет-инструментов —
+//! волна 2.
+
 pub mod endpoints;
 pub mod http;
+pub mod mcp;
 pub mod read;
 
 pub use read::{

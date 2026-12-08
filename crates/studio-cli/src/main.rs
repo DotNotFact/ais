@@ -19,6 +19,7 @@
 mod client;
 mod daemon;
 mod make;
+mod mcp;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,6 +43,8 @@ enum Invocation {
     /// `--no-window`: персистентный демон (задача 2.1 + API 7.4).
     Daemon,
     Selftest,
+    /// `mcp`: MCP-сервер на stdio (задача 7.5) — инструменты `generate`/`queue_status`/`cancel`.
+    Mcp,
     /// `make <рецепт> …`: постановка задачи в очередь (задача 3.7); аргументы после `make`.
     Make(Vec<String>),
     /// Команда известна, но появится в одной из фаз 2–8.
@@ -61,7 +64,8 @@ fn parse_invocation(args: &[String]) -> Invocation {
         Some("selftest") => Invocation::Selftest,
         // C# Program.cs:60: `make` → `Cli(args[1..])` — аргументы рецепта после слова `make`.
         Some("make") => Invocation::Make(args.iter().skip(1).cloned().collect()),
-        Some(cmd @ ("ps" | "mcp" | "ui")) => Invocation::NotImplemented(cmd.to_owned()),
+        Some("mcp") => Invocation::Mcp,
+        Some(cmd @ ("ps" | "ui")) => Invocation::NotImplemented(cmd.to_owned()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
 }
@@ -102,6 +106,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Invocation::Mcp => match mcp::run(&default_settings_path()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("{err:#}");
+                ExitCode::FAILURE
+            }
+        },
         Invocation::Make(args) => {
             // Задача 3.7/7.4: `make` → POST /api/run → «QUEUED {id}» (parity-map:59–63).
             let out = make::run(&args, &default_settings_path());
@@ -163,8 +174,10 @@ mod tests {
             parse_invocation(&argv(&["make", "photo", "--topic", "Коты"])),
             Invocation::Make(argv(&["photo", "--topic", "Коты"]))
         );
-        // `ps` (ShowProcs — studio-proc, parity-map:115) и mcp/ui остаются за фаз 2–8.
-        for cmd in ["ps", "mcp", "ui"] {
+        // Задача 7.5: `mcp` — своя ветка (MCP-сервер на stdio).
+        assert_eq!(parse_invocation(&argv(&["mcp"])), Invocation::Mcp);
+        // `ps` (ShowProcs — studio-proc, parity-map:115) и ui остаются за фаз 2–8.
+        for cmd in ["ps", "ui"] {
             assert_eq!(
                 parse_invocation(&argv(&[cmd])),
                 Invocation::NotImplemented(cmd.to_owned())

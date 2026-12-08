@@ -316,7 +316,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       краснели/откачены; живой smoke бинаря 08.12: `/api/health` 200, POST без Origin 403, PID-файл
       создан и снят, порт после остановки свободен. — ai_hours_min: 26, ai_hours_max: 44
       (факт ≈1.6 — WORKLOG; commit a0ecccd)
-- [ ] 7.5 MCP-сервер (studio-api::mcp; был черновик 7.2): `aistudio-rs mcp`, stdio JSONL (построчный
+- [x] 7.5 MCP-сервер (studio-api::mcp; был черновик 7.2) — принята 08.12.2026: `aistudio-rs mcp`, stdio JSONL (построчный
       JSON-RPC 2.0 — паритет C# Mcp.cs:135–166); initialize, ping, tools/list, tools/call; неизвестный
       метод → -32601; уведомления без ответа; whitelist аргументов; демон не поднят → поднять
       (--no-window; Mcp.cs:325, урок Р23); мост — тонкий адаптер к живому демону, ОБЯЗАН слать Origin
@@ -327,9 +327,29 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       dict_add, review_result. D-P7-5: в фазе 7 экспонируются generate + queue_status + cancel (фасад
       готов); остальные 10 — волна 2 (pc_health/whats_running/free_pc требуют daemon-эндпоинтов поверх
       studio-proc — api НЕ может звать proc, decisions:85–87; review_*/voices_*/dict_add/recent_files —
-      отложенные домен-модули Reviews/Voices/Dict/Gallery). Оценка 25/43 покрывала все 13 — переоценка
+      отложенные домен-модули Reviews/Voices/Dict/Gallery).       Оценка 25/43 покрывала все 13 — переоценка
       на старте задачи (time_budget правило 1).
-      — ai_hours_min: 25, ai_hours_max: 43
+
+      Факт 08.12.2026: `crates/studio-api/src/mcp.rs` (`McpServer::{new, without_autostart,
+      serve, handle, call, generate, queue_status, cancel, tools}`; `row_line`/`steps`/
+      `url_encode`; `ToolResult`, `RpcError`); HTTP-клиент 7.4 переехал в
+      `crates/studio-api/src/http/client.rs` (нужен мосту; studio-cli/src/client.rs — тонкий
+      re-export + автозапуск из `current_exe`); `crates/studio-cli/src/mcp.rs` (stdlib-цикл
+      stdin/stdout), `main.rs` — ветка `Mcp`. Скоуп D-P7-5: `generate` + `queue_status` +
+      `cancel`. Сверх паритета C#: аргументы `generate` проходят WHITELIST [`GENERATE_ARGS`]
+      (произвольные ключи клиента в `POST /api/run` не попадают; `prompt_file` в MCP НЕТ —
+      parity-map:48); битый JSON → `-32700`, не-объект → `-32600`, `tools/call` без имени →
+      `-32602` (C# молча пропускал строки — расхождение, JSON-RPC 2.0 требует ответ).
+      `queue_status` без процента/этапа/остатка: их даёт движковый воркер (G8) — строка
+      статус/тема/файлы/шаги, расхождение формы зафиксировано. 78 тестов studio-api
+      (+6 mcp: handshake/уведомления, tools/list, generate→status→cancel на реальном
+      queue.json, queue_group и whitelist чужих ключей, песочница `text_file` вне AiRoot →
+      isError до постановки, неизвестный инструмент/-32602), 16 studio-cli; мутации ×2 (уведомление получает ответ; неизвестный
+      инструмент → isError=false) краснели и откачены, файлы восстановлены (`cmp`); живой
+      smoke бинаря 08.12: initialize/tools/list/generate/queue_status/cancel по stdio,
+      id 8cd10000 в queue.json, демон :8193 остановлен, `/api/health` 200. Отложено (TODO):
+      10 инструментов волны 2; процент/ETA в `queue_status` (G8); e2e в гейт 7.7.
+      — ai_hours_min: 25, ai_hours_max: 43 (факт ≈1.4 — WORKLOG)
 - [ ] 7.6 ACP-адаптер (studio-api::acp + команда `acp` в studio-cli; был черновик 7.3)
       G1 закрыт (research 08.12): v1 — STABLE («current stable ACP protocol version is 1»), v2 — Preview
       (не frozen); совместимость — согласование protocolVersion в initialize; официальная рекомендация:
@@ -392,7 +412,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
 Бюджет (D-P7-7): Σmin/Σmax оценок 7.2–7.7 = 141.5/240.5 ИИ-часов (7.1 закрыт фактом; факт 7.1 ≈0.9,
 7.2 ≈2.2 — WORKLOG) — нижняя граница 120 покрыта, верхняя 240 впритык (+1; рычаг: отложить
 /api/file+/api/thumb −2 max либо принять «на границе»). С волной 2 (7.8–7.10 ≈39.5/64) Σ ≈181/305 —
-перебор 240, поэтому волна 2 вне фазы 7 (D-P7-6). Всего по фазе закрыто ≈3.1 ИИ-часа факта (08.12.2026).
+перебор 240, поэтому волна 2 вне фазы 7 (D-P7-6). Всего по фазе закрыто ≈4.5 ИИ-часа факта (08.12.2026).
 
 Решения тимлида 2026-12-08 (полные формулировки — docs/decisions.md, запись 08.12):
 D-P7-1 HTTP-стек — рукописный HTTP/1.1 (прецедент studio-media decisions:144 п.4; без hyper/reqwest/

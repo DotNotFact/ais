@@ -106,3 +106,23 @@
   самозакрытия), Rust-демон персистентный (D-P7-4) — ответ тот же.
 - Тело запроса → `Request::json_object` (`serde_json::Map`); `sendBeacon` `/api/bye`
   шлёт НЕ-JSON тело — хендлер тело не разбирает. Ошибки — только `HttpError`.
+
+## Модуль `mcp` — MCP-сервер на stdio (задача 7.5, фаза 7)
+
+- `McpServer` (`src/mcp.rs`): построчный JSON-RPC 2.0 на stdio — `initialize`, `ping`,
+  `tools/list`, `tools/call` (паритет C# `Mcp.cs:135–166`); уведомления без `id` ответа не
+  ждут; неизвестный метод → `-32601`, битый JSON → `-32700`, не-объект → `-32600`,
+  `tools/call` без имени → `-32602`. stdout — ТОЛЬКО сообщения протокола, логи — в stderr.
+- Инструменты D-P7-5: `generate` (payload → `POST /api/run`; `enqueue=true` всегда — только
+  очередь, ▶ у владельца), `queue_status` (`/api/queue`, фильтр по `id`), `cancel`
+  (`POST /api/queue/cancel?id=`). Остальные 10 паритет-инструментов — волна 2 (TODO 7.5).
+- Мост — тонкий адаптер к ЖИВОМУ демону по HTTP (D-P7-4): не пишет `queue.json` и не строит
+  `Job`; `BuildJob` и песочница — на сервере. Демон не поднят → `--no-window` + опрос
+  `/api/health` (Mcp.cs:321–328). `Origin` обязателен — [`http::Client`] (D-P7-2).
+- Whitelist аргументов [`GENERATE_ARGS`]: чужие ключи клиента в `POST /api/run` не попадают
+  (нельзя задать `force`, `prompt_file`, `project` в обход UI). `text_file`/`extra_file`
+  песочничит `BuildJob` (Р29); `prompt_file` в MCP НЕТ (parity-map:48).
+- `queue_status` без процента/этапа/остатка (`leftSec`/`startsInSec`) — их даёт движковый
+  воркер (G8, не реализован); строка — статус/тема/файлы/шаги. Расхождение формы — отчёт 7.5.
+- Тесты — живой контур: HTTP-сервер 7.3 на ephemeral-порту + реальный `queue.json` (моков
+  нет); песочница проверяется отказом `BuildJob` ДО постановки в очередь.

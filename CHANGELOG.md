@@ -28,6 +28,10 @@
   `docs/ai-architecture/harness-internals.md` §2.1, строка routes-gate в таблице гейтов.
 
 ### Изменено
+- **HTTP-клиент демона переехал в `studio-api::http` (08.12.2026, задача 7.5).** Тот же
+  `TcpStream`-клиент нужен MCP-мосту, поэтому реализация живёт рядом с сервером
+  (`http/client.rs`), а `studio-cli/src/client.rs` стал тонким re-export'ом + автозапуск
+  демона из `current_exe`. Поведение `make` не изменилось (16/16 тестов).
 - **Демон и CLI `make` через HTTP (08.12.2026, задача 7.4 фазы 7).** `--no-window` больше не
   отдаёт HTTP-200 заглушку: это настоящий API (ядро 7.2 + эндпоинты 7.3) поверх живого
   `ReadFacade`, порт — `Settings::DaemonPort` (константа `DAEMON_PORT` убрана), PID-лок
@@ -62,6 +66,18 @@
   временной папки — в клоне теперь явный SKIP с причиной, в `D:\AI\studio-rs` по-прежнему PASS.
 
 ### Добавлено
+- **MCP-сервер (08.12.2026, задача 7.5 фазы 7).** Команда `aistudio-rs mcp` — stdio JSONL
+  JSON-RPC 2.0 (`studio-api::mcp`): `initialize`, `ping`, `tools/list`, `tools/call`;
+  уведомления (`notifications/*`) ответа не ждут, неизвестный метод — `-32601`. Три инструмента
+  D-P7-5: `generate` (payload → `POST /api/run`, только в очередь — ▶ владелец), `queue_status`
+  (снимок `/api/queue`, фильтр по id), `cancel` (`POST /api/queue/cancel?id=`). Мост — тонкий
+  адаптер к ЖИВОМУ демону по HTTP (D-P7-4), `Origin` обязателен (D-P7-2); демон не поднят —
+  `--no-window` и опрос `/api/health` (Mcp.cs:321–328). Безопасность: аргументы `generate`
+  проходят whitelist (чужие ключи в `POST /api/run` не попадают), `prompt_file` в MCP НЕТ
+  (parity-map:48), `text_file`/`extra_file` песочничит `BuildJob`. Расхождения с C#: битый JSON
+  → `-32700` (C# пропускал молча), `queue_status` без процента/Этапа/остатка — их даёт
+  движковый воркер (G8). Проверено: 6 новых тестов studio-api (78/78), мутации ×2, живой smoke
+  бинаря на stdio (id задачи в queue.json, демон остановлен).
 - Фаза 0 (харнес): репозиторий `studio-rs` — git init, `.gitignore`, scoped-правила по
   8 крейтам; `AGENTS.md` (≤80 строк) + `CLAUDE.md` (@AGENTS.md + маршрутизация);
   6 скиллов `.agents/skills` (pixel-style, pixel-motion + references, rust-testing,

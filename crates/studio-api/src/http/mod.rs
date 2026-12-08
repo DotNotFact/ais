@@ -36,12 +36,14 @@
 //! и `/api/queue/state` 1/2 с). Бизнес-логики нет (7.3). Интеграция в daemon `run_daemon`
 //! studio-cli — задача 7.4. Ошибки — только [`HttpError`] (thiserror).
 
+mod client;
 mod error;
 mod request;
 mod response;
 mod router;
 mod server;
 
+pub use client::{Client, ClientError, ensure_daemon};
 pub use error::HttpError;
 pub use request::{Method, Request};
 pub use response::Response;
