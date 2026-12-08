@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+### Изменено
+- **Слой агента (08.12.2026, запрос владельца).** Мастер-промт `RUST-STUDIO-ПРОМПТ.md` и срез
+  `RUST-STUDIO-BOOTSTRAP.md` перенесены из корня `D:\AI` в `docs/prompts/` — size-гейт
+  `harness/verify.ps1` больше не уходит в SKIP (файлы снова в workspace). `REVIEW-phase-2.md` →
+  `docs/reviews/`. Дубль скиллов `.claude/skills/gpui-kit` и `gpui-kit-design-guides` (побайтные
+  копии `.agents/skills/`) заменён junction-ссылками: одна физическая копия, `.claude/skills/`
+  в `.gitignore`. Ссылки на промпт обновлены в `AGENTS.md`, `CLAUDE.md`, `README.md`, `PROMPTS.md`,
+  `docs/ai-architecture/harness-internals.md`. Канон правил родительской папки — `D:\AI\AGENTS.md`
+  (`CLAUDE.md` там теперь только адаптер), карта слоя — `D:\AI\docs\agent\README.md`.
+  Ссылки не версионируются: на чистом клоне их создаёт новый `harness/skills-link.ps1`
+  (идемпотентен; `-Force` заменяет каталоги старого клона только при побайтном совпадении с
+  каноном — отличающаяся копия не удаляется), а новый **skills-gate** в `verify.ps1` краснеет,
+  если скилл не виден через `.claude/skills`, если там настоящий каталог вместо ссылки или если
+  ссылка ведёт вне этого репозитория; хеши не сверяются — у ссылки содержимое всегда равно цели. Проверено мутацией: удалены все 8 ссылок → `FAIL skills-gate (8)`,
+  exit 1, streak 1; восстановление скриптом → PASS 8/8, streak 0; случай «старый клон» — без
+  `-Force` exit 1, с `-Force` LINK и совпадение SHA256. Побочная находка: 6 из 8 скиллов вообще
+  не были видны Claude Code (ссылки были только у gpui-kit). hygiene-gate корня теперь применим
+  только к живому корню (рядом `AGENTS.md` + `app\`): прогон verify в клоне падал на чужих .md
+  временной папки — в клоне теперь явный SKIP с причиной, в `D:\AI\studio-rs` по-прежнему PASS.
+
 ### Добавлено
 - Фаза 0 (харнес): репозиторий `studio-rs` — git init, `.gitignore`, scoped-правила по
   8 крейтам; `AGENTS.md` (≤80 строк) + `CLAUDE.md` (@AGENTS.md + маршрутизация);

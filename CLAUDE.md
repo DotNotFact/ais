@@ -15,4 +15,4 @@
   UI — ui-qa, тесты — test-writer, слив worktree — integrator, вкус — quality-critic,
   координация и бюджет — team-lead, доки — docs-keeper, скорость — perf-auditor.
 - Решение владельца → `docs/decisions.md` (сначала Grep); риск → `docs/known-bugs.md`.
-- Мастер-промт (справочник, читать по разделам): `D:/AI/RUST-STUDIO-ПРОМПТ.md`.
+- Мастер-промт (справочник, читать по разделам): `docs/prompts/RUST-STUDIO-ПРОМПТ.md`.

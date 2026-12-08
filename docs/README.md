@@ -17,9 +17,14 @@
 
 ## Связанные артефакты харнеса
 - Правила: `../AGENTS.md` (корень) + `AGENTS.md` внутри каждого крейта (scoped).
-- Скиллы: `../.agents/skills/<name>/SKILL.md`. Официальные gpui-kit-скиллы имеют две
-  копии (`.agents/skills` — канон студии; `.claude/skills` — для Claude Code): обновлять
-  `npx skills update` (CLI синхронизирует обе), вручную копии не править (наблюдение
-  ревью 0.15 — риск расхождения).
-- Агенты: `../.claude/agents/<name>.md`.
+- Скиллы: `../.agents/skills/<name>/SKILL.md` — единственная физическая копия. `.claude/skills/`
+  с 08.12.2026 — junction на этот же каталог (Claude Code ищет скиллы только в своём месте):
+  правка через любую сторону меняет один файл, дублей нет. Обновлять `npx skills update`
+  (ставит в `.agents/skills`), затем проверить, что junction на месте; вручную копии не
+  разводить (наблюдение ревью 0.15 — риск расхождения).
+- Ссылки не версионируются: на чистом клоне их создаёт `pwsh harness/skills-link.ps1`
+  (`-Force` — если в старом клоне лежат настоящие каталоги). `verify.ps1` содержит skills-gate:
+  скилл, не видимый через `.claude/skills`, или разошедшаяся копия — FAIL, а не SKIP.
+- Агенты: `../.claude/agents/<name>.md`. Мастер-промт и срез: `prompts/RUST-STUDIO-ПРОМПТ.md`,
+  `prompts/RUST-STUDIO-BOOTSTRAP.md`; отчёты ревью — `reviews/`.
 - План и факт: `../IMPLEMENTATION_PLAN.md`, `../WORKLOG.md`, `../ralph_history.txt`.

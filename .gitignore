@@ -22,3 +22,5 @@ harness/service.pid
 
 # сгенерированный снапшот гидратации (воспроизводится harness/hydrate.ps1)
 harness/repo_snapshot.md
+# .claude/skills — junction на .agents/skills (одна физическая копия скиллов; ссылки не версионируются)
+/.claude/skills/

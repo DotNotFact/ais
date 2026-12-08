@@ -42,9 +42,11 @@ Snap   pwsh harness\hydrate.ps1  (repo_snapshot.md — подкладывать 
 
 ## Куда смотреть
 - Скиллы: `.agents/skills/<name>/SKILL.md` (pixel-style, pixel-motion, rust-testing,
-  windows-proc, engine-adapters, parity-map); детали — в `references/`.
+  windows-proc, engine-adapters, parity-map); детали — в `references/`. `.claude/skills/` — junction на это же
+  место (одна физическая копия), править только `.agents/skills/`. На чистом клоне ссылок нет —
+  `pwsh harness\skills-link.ps1`; skills-gate в verify краснеет, если скилл не виден через `.claude\skills`.
 - Агенты: `.claude/agents/<name>.md` (тимлид, integrator, ревьюеры, quality-critic).
 - Доки: `docs/README.md` — индекс; читать по-узкому (Grep), монолиты не читать подряд.
 - Паритет с C#: `docs/parity-map.md` — единственная правда.
-- Мастер-промт порта: `D:/AI/RUST-STUDIO-ПРОМПТ.md` — справочник, читать по разделам.
+- Мастер-промт порта: `docs/prompts/RUST-STUDIO-ПРОМПТ.md` (+ `RUST-STUDIO-BOOTSTRAP.md`) — справочник, читать по разделам.
 - Внутренности харнеса: `docs/ai-architecture/harness-internals.md` — гейты verify/hydrate и таблица отброшенных ИИ-техник (справочник, не автозагружать).
