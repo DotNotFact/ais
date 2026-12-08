@@ -173,6 +173,29 @@ pub struct Settings {
     /// Кэш `CheckAsync` (с) (Health.cs:21: `TimeSpan.FromSeconds(3)`).
     pub health_cache_sec: i32,
 
+    // ── HTTP API студии (studio-api::http, фаза 7.2) ──
+    // Решение D-P7-8: новые ключи — ТОЛЬКО полями структуры (known-bugs:44–49:
+    // `Settings::load` стирает с диска неизвестные ключи; поля структуры — известные,
+    // сохраняются). В C# этих чисел НЕТ (HttpListener без таймаута запроса — осознанное
+    // усиление Rust, parity-map:52); значения-дефолты — прецеденты репозитория.
+    /// Таймаут ввода-вывода запроса (с): чтение сокета, дедлайн разбора заголовков/тела,
+    /// пауза keep-alive между запросами одного соединения. Медленный клиент не держит
+    /// соединение вечно (прецедент: `CONN_READ_TIMEOUT` studio-cli main.rs:47).
+    /// Несмысленное значение (≤ 0) — дефолт (страховка, числа из конфига не теряются).
+    pub api_timeout_sec: i32,
+    /// Бюджет выполнения обработчика (с): превышение → 503 и закрытие соединения;
+    /// застрявший поток-обработчик умирает вместе с процессом (демон-модель D-P7-4:
+    /// потоки, не процессы — сироты невозможны).
+    pub api_handler_timeout_sec: i32,
+    /// Максимальный размер тела запроса, байт; больше → 413 (тело не читается).
+    /// JSON-нагрузка студии мала (постановка задачи — килобайты), 1 MiB — с запасом.
+    pub api_max_body_bytes: i64,
+    /// Максимальный размер блока заголовков запроса, байт (включая request-line);
+    /// больше → 431 (защита от переполнения памяти заголовками).
+    pub api_max_header_bytes: i64,
+    /// Максимальное число строк заголовков; больше → 431.
+    pub api_max_header_count: i32,
+
     // ── Рантайм-поля (C# [JsonIgnore]; ставит только load) ──
     /// Путь к settings.json (C# `FilePath`, Settings.cs:66,113). Не сериализуется.
     #[serde(skip)]
@@ -224,6 +247,14 @@ impl Default for Settings {
             health_stall_video_sec: 300,
             health_stall_other_sec: 150,
             health_cache_sec: 3,
+            // HTTP API (фаза 7.2): таймаут запроса = прецедент CONN_READ_TIMEOUT (studio-cli
+            // main.rs:47); обработчик — с запасом (дисковая запись очереди, не движки);
+            // лимиты — защита от переполнения (тело 1 MiB, заголовки 16 KiB / 100 строк).
+            api_timeout_sec: 5,
+            api_handler_timeout_sec: 30,
+            api_max_body_bytes: 1_048_576,
+            api_max_header_bytes: 16_384,
+            api_max_header_count: 100,
             file_path: None,
             load_warning: None,
         }
@@ -637,6 +668,15 @@ mod tests {
         assert_eq!(s.health_stall_video_sec, 300, "Health.cs:119");
         assert_eq!(s.health_stall_other_sec, 150, "Health.cs:119");
         assert_eq!(s.health_cache_sec, 3, "Health.cs:21");
+        // HTTP API (фаза 7.2, D-P7-8): в C# этих чисел нет — дефолты Rust.
+        assert_eq!(
+            s.api_timeout_sec, 5,
+            "прецедент CONN_READ_TIMEOUT (studio-cli main.rs:47)"
+        );
+        assert_eq!(s.api_handler_timeout_sec, 30);
+        assert_eq!(s.api_max_body_bytes, 1_048_576);
+        assert_eq!(s.api_max_header_bytes, 16_384);
+        assert_eq!(s.api_max_header_count, 100);
         // Рантайм-поля: до load пусты.
         assert!(s.file_path().is_none());
         assert!(s.load_warning().is_none());
@@ -799,6 +839,47 @@ mod tests {
             s.auto_clean_days, 1,
             "прочитано из конфига, а не из дефолта 7"
         );
+    }
+
+    #[test]
+    fn http_api_numbers_come_from_config() {
+        // Фаза 7.2 (D-P7-8): HTTP-ключи — поля структуры Settings; см. known-bugs:44–49 —
+        // неизвестные ключи `load` стирает, поэтому только через структуру. Здесь —
+        // чтение ключей из settings.json + сохранение после перезаписи (load→save→load).
+        let d = dir("http-numbers");
+        let file = d.join("settings.json");
+        fs::write(
+            &file,
+            r#"{
+                "ApiTimeoutSec": 2,
+                "ApiHandlerTimeoutSec": 7,
+                "ApiMaxBodyBytes": 4096,
+                "ApiMaxHeaderBytes": 8192,
+                "ApiMaxHeaderCount": 16
+            }"#,
+        )
+        .expect("запись конфига");
+        let s = Settings::load(&file);
+        assert_eq!(s.api_timeout_sec, 2);
+        assert_eq!(s.api_handler_timeout_sec, 7);
+        assert_eq!(s.api_max_body_bytes, 4096);
+        assert_eq!(s.api_max_header_bytes, 8192);
+        assert_eq!(s.api_max_header_count, 16);
+        // Поля структуры переживают перезапись файла (известные ключи сохраняются):
+        // явная повторная запись + второй load — значения на месте.
+        s.save().expect("save");
+        let s2 = Settings::load(&file);
+        assert_eq!(s2.api_timeout_sec, 2);
+        assert_eq!(s2.api_handler_timeout_sec, 7);
+        assert_eq!(s2.api_max_body_bytes, 4096);
+        assert_eq!(s2.api_max_header_bytes, 8192);
+        assert_eq!(s2.api_max_header_count, 16);
+        // Файл без HTTP-ключей (старый settings.json) → дефолты, load не падает:
+        let old = d.join("old.json");
+        fs::write(&old, r#"{"AiRoot": "D:\\AI"}"#).expect("запись");
+        let s3 = Settings::load(&old);
+        assert_eq!(s3.api_timeout_sec, 5, "дефолт при отсутствии ключа");
+        assert_eq!(s3.api_max_body_bytes, 1_048_576);
     }
 
     #[test]

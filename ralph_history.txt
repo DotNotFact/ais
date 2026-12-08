@@ -270,3 +270,22 @@ API. 15 тестов (real temp AiRoot, моков нет), мутации ×3. 
 Seed-on-disk → 6.1/daemon; CLI → api/run фаза 7; auto-политика UI → вопрос владельца). Гейты:
 test 16/16, clippy pedantic 0 (MSRV map_or_default → match), fmt 0, CJK/BOM/CR 0, verify.ps1
 GREEN. Дальше: 6.0 gpui wiring (решения D1–D5) → фаза 6 UI / фаза 7 API.
+
+2026-12-08 (итерация: 7.2 studio-api::http приёмка): 7.2 (фаза 7 «API и мосты», HTTP-ядро) принят.
+Автор 549ac5d9 (~1ч19м 04:05–05:24 + добивка MINOR-1/2 ~05:53–06:26): модуль studio-api::http
+(~2095 строк) — рукописный HTTP/1.1 сервер (D-P7-1, без hyper — фолбэк не потребовался), bind
+127.0.0.1 из Settings.daemon_port, порт-лок PortInUse, персистентный accept-цикл (решение фазы 0),
+thread-per-connection (std), парсинг с лимитами из конфига (413/431/400/501, request-smuggling,
+bounded read_line), Origin-гейт строже C# (нет Origin → 403 на не-GET; decisions:72–74), таймауты
+на всё (408/503), keep-alive + ошибки→close (паритет Response.Close()), маршрутизация + GET-
+whitelist 405 (Dashboard.cs:132), тело POST → serde_json::Map для ReadFacade::enqueue (7.3).
+Cross-crate: studio-core/settings.rs +5 полей (D-P7-8, known-bugs:44–49). 58 тестов studio-api
+(42 http), мутации ×3 автора. Изолир. ревьюер c4f7f466 (~25 мин): «ГОТОВО» (BLOCKER 0; MAJOR-1 доки;
+MINOR-1/2 blind spots — закрыты добивкой автора: bound-before-EOF request.rs:613 + пайплайн
+server.rs:677, мутации M6/M7 подтверждены; MINOR-3 дубль Host + NIT-1 ведущие нули CL — отложены).
+Фазз ревьюера (120 мусорных клиентов + обрезки 58 позиций + 4МБ-строка + пайплайн) краши 0;
+безопасность (smuggling/переполнение/loopback/паники) чисто. Контрольный verify.ps1 тимлида GREEN
+(exit 0, 58/58). Коммит 7.2 (код+тесты+доки одним коммитом, правило 9). Дальше: 7.3 (HTTP-
+эндпоинты поверх ReadFacade) → 7.4 (daemon+CLI cutover) → 7.5∥7.6 (MCP/ACP) → 7.7 (E2E). Параллельно:
+фаза 6 (UI) — блок тулчейн (gpui требует >1.98; решение владельца a/b/c/d); телеметрия/аудит —
+запрос владельца 08.12 (таблица прогресса выдана; инструмент телеметрии предложен, ждёт ответов).

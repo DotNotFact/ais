@@ -806,3 +806,71 @@ fallback на s.RewriteMode (C# JsonValue null ToString() → "" — микро�
 неизвестный статус queue.json → QueueStatus::Other (pass-through; в C# закрытый набор Queue.cs:36–37
 — ветка защитная); MAX_LINK_DEPTH=32 (DiskFacts) — структурная защита от циклов ссылок, не число
 студии (образец make.rs:36), в конфиг не выносил. Закоммичено.
+
+## 22. Задача 7.2 — studio-api::http: рукописное HTTP-ядро (фаза 7) (2026-12-08)
+
+### Контекст
+Первая задача фазы 7 «API и мосты» (декомпозиция 9008b001; решения D-P7-1…8 — logs/_md/
+phase7_plan.txt + decisions.md 08.12). HTTP-ядро — инфраструктура для эндпоинтов 7.3 + мостов
+MCP/ACP 7.5/7.6 (они зовут живой демон по 127.0.0.1). Фаза 7 не зависит от gpui/фазы 6 (UI
+потребляет in-process ReadFacade 6.0b, не HTTP).
+
+### Что построено (якоря файл:строка)
+Модуль `studio-api::http` (6 файлов, ~2095 строк + 2 теста добивки MINOR-1/2): `HttpServer`
+(server.rs:57 bind 127.0.0.1 из Settings.daemon_port, :93 serve персистентный accept-цикл, :131
+PortInUse порт-лок, :150 handle_connection keep-alive), `Request` (request.rs:237 parse_request
+рукописный + :440 ограниченный read_line, :31 Limits из Settings, :183 json_object → Map),
+`Router` (router.rs:33 builder, :98 dispatch, :129 check_origin, :153 run_handler recv_timeout),
+`Response` (response.rs:15 json + Cache-Control no-store), `HttpError` (error.rs:16, 13 вариантов
+thiserror, :93 статус-маппинг). Рукописный HTTP/1.1 (D-P7-1, без hyper) — нулевые НОВЫЕ
+зависимости, корневой Cargo.toml/Cargo.lock не тронуты.
+
+### Ключевые решения
+D-P7-1 рукописный HTTP/1.1 (прецедент studio-media decisions:144; размер exe; демон local-only);
+std threads (прецедент studio-cli daemon; нативные socket-таймауты); D-P7-2 Origin строже C# (нет
+Origin → 403 на всех не-GET; decisions:72–74); D-P7-4 демон персистентный (решение фазы 0); D-P7-8
+config-ключи через структуру Settings (+5 полей; known-bugs:44–49). Фолбэк на hyper НЕ потребовался
+(автор: все DoD-кейсы зелёные; 2 бага найдены+покрыты: потеря хвоста chunk-а в read_line; Windows
+ErrorKind::TimedOut vs WouldBlock).
+
+### Тесты и гейты (машинные; контрольный verify.ps1 тимлида exit 0)
+cargo test -p studio-api 58/58 (42 http: Origin-матрица/405/404/таймауты из конфига/8 параллельных
+клиентов/парсинг-кейсы/loopback/порт-лок/keep-alive/пайплайн/bound-before-EOF; 16 read 6.0b);
+cargo test --workspace exit 0; clippy --all-targets -D warnings 0; fmt 0; build --release 0;
+CJK/BOM/CR 0; verify.ps1 GREEN (fmt/clippy/build/ui-headless/selftest/orphans/hex-gate/
+hygiene-gate PASS, size-gate SKIP ×2). Тесты настоящие (ephemeral-порт, реальные TcpStream-клиенты,
+temp settings.json), моков нет.
+
+### Мутации
+Автор ×3 (Origin-гейт → 4 красных; 405-whitelist → 2; лимит тела → 2) + ревьюер ×5 независимо (bind
+0.0.0.0 → 12; таймаут-хардкод → 2; TimedOut-фикс → 2; пустое тело → 3; read_line bound OFF → blind
+spot MINOR-1) + добивка MINOR-1/2 ×2 (M6 bound OFF → новый тест краснел 57/1; M7 потеря хвоста → 36
+failed). Все откатаны, 58/58 green, остатков мутаций нет (grep).
+
+### Фазз + безопасность (ревьюер, копия %TEMP%)
+120 мусорных клиентов (xorshift) + обрезка POST на всех 58 позициях + 4МБ-строка без \n + пайплайн
+(два GET одним сегментом) — демон жив везде, краши 0, коды валидны. Безопасность: smuggling (дубль
+CL → 400, любой TE → 501 до чтения тела, absolute-form/control-символы → 400), переполнение (413 до
+чтения тела, 431 заголовки по байтам и числу строк, bounded read_line), loopback-only (не 0.0.0.0),
+handler-паника → 500 без падения демона, slow-loris закрыт (two-layer таймауты) — чисто.
+
+### Ревью (изолированный, c4f7f466, ~25 мин): «ГОТОВО» (код)
+BLOCKER 0; MAJOR-1 (доки — этот коммит); MINOR-1 (bound read_line не закреплён) + MINOR-2
+(пайплайн-регресс бага №1 не закреплён) — закрыты добивкой автора 549ac5d9
+(oversized_line_without_newline_hits_bound_before_eof request.rs:613;
+pipelined_two_requests_one_segment_no_tail_loss server.rs:677); MINOR-3 (дубль Host, RFC 9110
+§3.2) + NIT-1 (Content-Length ведущие нули, RFC 9110 §8.6) — ОТЛОЖЕНЫ (follow-up; низкий риск:
+loopback + Origin-allowlist). Паритет с C# выверен по якорям (Origin строже decisions:72–74;
+405-до-switch Dashboard.cs:132; error→close Response.Close(); тело→Map Dashboard.cs:422–427;
+Content-Type/Cache-Control Dashboard.cs:429/433–434). Home-rules: 0 unwrap/expect/panic в либах,
+thiserror, числа из конфига, cargo tree api→core+queue без новых deps.
+
+### UNKNOWN / ASSUMPTIONS (7.2)
+UNKNOWN: G4 (что отдавать на `/` — START.bat:18 браузер; веб-UI в Rust нет → сейчас 404); G8 (воркер
+очереди RunItem/EngineSink — не блок 7.2, без него нет e2e «генерация произошла»); cargo test
+--workspace / build --release ревьюер не повторял (по указанию — verify.ps1 тимлида GREEN).
+ASSUMPTIONS: дефолты лимитов (5с/30с/1MiB/16KiB/100 — числа Rust-стороны, в C# HttpListener таких
+нет — усиление, обоснованы в settings.rs); Origin-гейт шире POST (все не-GET); 405 для неизвестного
+/api/* GET (паритет C# whitelist-до-switch Dashboard.cs:132); error-тело {"error"} на 403/405
+(безопасный суперсет пустого тела C# — оценка ревьюера ИНФО-1); query-строка в Request::query()
+сырая (параметры ?path=/?w=1 — хендлеры 7.3). Закоммичено.

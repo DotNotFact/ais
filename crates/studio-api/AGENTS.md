@@ -37,3 +37,33 @@
 - Все числа (порт, дефолт count, режим переписчика) — из `Settings`, не хардкод;
   ETA/VRAM в снимке — pass-through recipes.json (расчётных полей фасад не выдумывает;
   расчёт ETA и VRAM-мьютекс — открытые вопросы, фаза 4/6 + studio-media).
+
+## Модуль `http` — рукописное HTTP-ядро (задача 7.2, фаза 7)
+
+- Сервер (`HttpServer`): bind ТОЛЬКО `127.0.0.1`, порт — `Settings.daemon_port` (один
+  инстанс: порт = лок, parity-map:51 — PID-локи в C# нет); персистентный accept-цикл
+  (D-P7-4: демон живёт до STOP); поток на соединение — std threads (D-P7-1: выбор
+  автора 7.2 — нулевые новые зависимости; прецедент std-демона studio-cli).
+- Рукописный парсинг (D-P7-1: без `hyper`/`reqwest`/`axum`): request-line, заголовки,
+  тело по `Content-Length` — ВСЁ с лимитами из `Settings` (D-P7-8: `api_timeout_sec`,
+  `api_handler_timeout_sec`, `api_max_body_bytes`, `api_max_header_bytes`,
+  `api_max_header_count` — новые ключи ТОЛЬКО полями структуры, known-bugs:44–49);
+  переполнение/битый запрос → error-ответ (400/408/413/431/501), не паника.
+- Маршрутизация-скелет (`Router`): `(method, path)` → обработчик; GET-whitelist —
+  паритет Dashboard.cs:416–417: GET на `/api/*` без GET-маршрута → 405
+  (Dashboard.cs:132); конкретный список эндпоинтов — 7.3 (`/api/queue/bulk` и
+  `/api/bye` ОБЯЗАНЫ exposed, parity-map:73).
+- Origin-гейт (D-P7-2 — Rust СТРОЖЕ C#): все методы кроме GET обязаны иметь ровно один
+  Origin из allowlist (`http://localhost:<порт>` + `http://127.0.0.1:<порт>`, порт —
+  из конфига); нет Origin → 403 (C# пропускал — осознанное расхождение; мосты MCP/CLI
+  обязаны слать Origin, Mcp.cs:134).
+- Таймауты на всё: socket I/O + дедлайн разбора + keep-alive-пауза
+  (`api_timeout_sec` → 408) + бюджет обработчика (`api_handler_timeout_sec` → 503).
+- Keep-alive (HTTP/1.1 default — опрос 700/2000 мс не переподключается, parity-map:67);
+  ошибки — всегда close (паритет C# `Response.Close()`).
+- Тело — `Request::json_object`: `serde_json::Map` (паритет C# `JsonObject`;
+  `ReadFacade::enqueue` принимает `&Map`); сырые байты — `Request::body` (`/api/upload`).
+- WebSocket ВООБЩЕ нет (parity-map:67,83 — в C# его нет: опрос `/api/state` 700/2000 мс
+  + `/api/queue/state` 1/2 с). Ошибки — только `HttpError` (thiserror).
+- Бизнес-эндпоинты (`/api/run`, `/api/state` и т.п.) — 7.3; интеграция в daemon
+  `run_daemon` studio-cli — 7.4.

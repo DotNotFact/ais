@@ -315,6 +315,26 @@
   `JobQueue` (прямых чтений/записей queue.json из фасада нет); 16 тестов (real temp AiRoot,
   моков нет).
 
+- Задача 7.2 (фаза 7 «API и мосты», HTTP-ядро): модуль `studio-api::http` — рукописный HTTP/1.1
+  сервер (решение D-P7-1: без hyper/reqwest/axum — нулевые НОВЫЕ зависимости, корневой
+  Cargo.toml/Cargo.lock не тронуты); bind ТОЛЬКО 127.0.0.1 (порт из `Settings.daemon_port`),
+  порт-лок единственного инстанса (`PortInUse`), персистентный accept-цикл (демон жив до STOP —
+  решение фазы 0), thread-per-connection (std threads); парсинг с лимитами из конфига (заголовки
+  16 KiB/100 строк → 431, тело 1 MiB → 413 отказ ДО чтения, битый запрос → 400, chunked → 501,
+  дубль Content-Length → 400 request-smuggling, absolute-form → 400, HTTP/1.1 без Host → 400,
+  ограниченный read_line против гигантских строк); Origin-гейт СТРОЖЕ C# (все не-GET без своего
+  Origin из allowlist localhost/127.0.0.1 → 403; GET — пропуск; decisions:72–74); таймауты на все
+  обработчики (socket + дедлайн разбора + keep-alive-пауза → 408, бюджет обработчика → 503);
+  keep-alive + ошибки → close (паритет C# Response.Close()); маршрутизация (method,path)→handler,
+  GET-whitelist → 405 (паритет Dashboard.cs:132), тело POST → `serde_json::Map` готово для
+  `ReadFacade::enqueue` (7.3); cross-crate: `studio-core/settings.rs` +5 полей
+  (ApiTimeoutSec/ApiHandlerTimeoutSec/ApiMaxBodyBytes/ApiMaxHeaderBytes/ApiMaxHeaderCount — только
+  поля структуры, D-P7-8, known-bugs:44–49); 58 тестов studio-api (42 http: Origin-матрица,
+  405/404, таймауты из конфига, 8 параллельных клиентов, парсинг-кейсы, loopback, порт-лок,
+  keep-alive, пайплайн, bound-before-EOF; моков нет), мутации ×3 автора + ×5 ревьюера + ×2
+  добивки (MINOR-1/2); изолир. ревью c4f7f466 «ГОТОВО» (BLOCKER 0; MAJOR-1 доки — этот коммит;
+  MINOR-1/2 закрыты тестами, MINOR-3/NIT-1 отложены). Фолбэк на hyper не потребовался.
+
 ### Изменено
 - `START.bat` / `STOP.bat`: комментарии переведены с русского на английский (в C.3 были
   русские) — cmd.exe нестабильно парсит batch в UTF-8 без BOM при `chcp 65001`
