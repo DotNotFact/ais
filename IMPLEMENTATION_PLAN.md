@@ -397,7 +397,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       stdio — initialize/session/new/два prompt/`end_turn`+чанки/win.ini → `-32602`/cancel →
       статус `cancelled` в queue.json, демон остановлен. Отложено (TODO): длинный ход
       (вариант 2), `session/request_permission` (7.9), ACP v2, e2e в гейт 7.7.
-      — ai_hours_min: 27, ai_hours_max: 46 (факт ≈1.5 — WORKLOG; commit 7.6)
+      — ai_hours_min: 27, ai_hours_max: 46 (факт ≈1.5 — WORKLOG; commit 12b5ed8)
 - [ ] 7.7 E2E-гейт фазы 7 (черновик 7.7 + HTTP-часть): DoD C.7 «7 API» (мастер-промт:613) — e2e HTTP,
       MCP и ACP зелёные; MCP initialize + tools/call с файлом вне песочницы → корректный isError
       (мастер-промт:272); ACP session/new + session/prompt; Origin-проверка (403 без Origin); гейт
