@@ -165,3 +165,21 @@
   или отложенные домены Reviews/Voices/Dict/Gallery). | тимлид (приёмка 7.5, 08.12.2026) |
   Mcp.cs:135–166/181–298/321–328; parity-map:48/61; decisions:76–77/85–87; D-P7-2/D-P7-4/
   D-P7-5; IMPLEMENTATION_PLAN (7.5); crates/studio-api/src/mcp.rs; crates/studio-api/src/http/client.rs
+- 2026-12-08 | Задача 7.6 (ACP-адаптер) — решения автора, приняты вместе с задачей: (1) протокол ACP v1
+  (stable) реализован РУКОПИСНО, без Rust-SDK `agent-client-protocol` — решение D-P7-1 (нулевые новые
+  зависимости; SDK привязывает коды к своим schema-релизам); v2 (Preview) не реализуется —
+  официальная рекомендация держать v1 и добавлять v2 рядом. (2) Семантика хода — ВАРИАНТ 1 плана:
+  `session/prompt` ставит задачу в очередь и сразу отвечает `end_turn` (правило 4 — ▶ у владельца);
+  отказ `BuildJob` — stopReason `refusal` с текстом ОТКАЗА, отмена — `cancelled`, это НЕ ошибки RPC.
+  Длинный ход (вариант 2) отложен (TODO 7.6). (3) `session/new` отклоняет непустой `mcpServers`
+  (`-32602`): запуск процесса по запросу клиента — поверхность атаки; `cwd` проверяется той же
+  песочницей `AiRoot`, что и `text_file` в MCP (паритет). (4) `session/request_permission` в baseline
+  НЕ выдаётся: агент не запускает инструментов, разрешения ask/never/deny + аудит — задача 7.9.
+  (5) Ответы на запросы могут идти не по порядку (каждый — свой поток), но рукопожатие
+  `initialize`/`ping`/`session/new` обрабатывается в потоке чтения — детерминированный порядок;
+  `session/cancel` обрабатывается там же и поэтому приходит ВО ВРЕМЯ хода. (6) `url_encode` переехал
+  из `mcp.rs` в `http::url_encode` — общий для обоих мостов. (7) `resource_link` в prompt — путь
+  файла `file://` в песочнице: первая картинка → `image`, остальные — текст «Файл: …» (baseline).
+  | тимлид (приёмка 7.6, 08.12.2026) | agentclientprotocol.com/protocol/v1; decisions:49–61
+  (ACP-адаптер, 2026-12-06); D-P7-1/D-P7-2/D-P7-4; IMPLEMENTATION_PLAN (7.6);
+  crates/studio-api/src/acp.rs; crates/studio-cli/src/acp.rs

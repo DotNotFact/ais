@@ -12,10 +12,12 @@
 //! `BuildJob` и очередь остаются на СЕРВЕРЕ: CLI не пишет `queue.json` сам (снята
 //! interim-гонка known-bugs «Load + Add»). Демон не поднят — CLI поднимает его
 //! (`--no-window`) и ждёт `/api/health`. `ps` (`ShowProcs`) — отдельная задача
-//! (studio-proc, parity-map:115); полные `mcp|ui` — фазы 6–8.
+//! (studio-proc, parity-map:115); полные `mcp|ui` — фазы 6–8. Задача 7.6: команда `acp`
+//! (ACP v1 на stdio, `studio_api::acp`) — вторая точка входа внешних клиентов.
 //!
 //! Правила крейта — `AGENTS.md` рядом.
 
+mod acp;
 mod client;
 mod daemon;
 mod make;
@@ -32,6 +34,7 @@ aistudio-rs <команда>
   make        постановка задачи в очередь (фаза 3, задача 3.7; через демон — 7.4)
   ps          список процессов (C# ShowProcs; studio-proc — отдельная задача)
   mcp         MCP-мост через stdio (фаза 7)
+  acp         ACP-адаптер через stdio (фаза 7)
   ui          запуск окна интерфейса (фаза 6)
 
 Флаги:
@@ -45,6 +48,8 @@ enum Invocation {
     Selftest,
     /// `mcp`: MCP-сервер на stdio (задача 7.5) — инструменты `generate`/`queue_status`/`cancel`.
     Mcp,
+    /// `acp`: ACP-адаптер на stdio (задача 7.6) — протокол ACP v1, studio-rs = агент.
+    Acp,
     /// `make <рецепт> …`: постановка задачи в очередь (задача 3.7); аргументы после `make`.
     Make(Vec<String>),
     /// Команда известна, но появится в одной из фаз 2–8.
@@ -65,6 +70,7 @@ fn parse_invocation(args: &[String]) -> Invocation {
         // C# Program.cs:60: `make` → `Cli(args[1..])` — аргументы рецепта после слова `make`.
         Some("make") => Invocation::Make(args.iter().skip(1).cloned().collect()),
         Some("mcp") => Invocation::Mcp,
+        Some("acp") => Invocation::Acp,
         Some(cmd @ ("ps" | "ui")) => Invocation::NotImplemented(cmd.to_owned()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
@@ -107,6 +113,13 @@ fn main() -> ExitCode {
             }
         }
         Invocation::Mcp => match mcp::run(&default_settings_path()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("{err:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Invocation::Acp => match acp::run(&default_settings_path()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("{err:#}");
@@ -176,6 +189,8 @@ mod tests {
         );
         // Задача 7.5: `mcp` — своя ветка (MCP-сервер на stdio).
         assert_eq!(parse_invocation(&argv(&["mcp"])), Invocation::Mcp);
+        // Задача 7.6: `acp` — своя ветка (ACP-адаптер на stdio).
+        assert_eq!(parse_invocation(&argv(&["acp"])), Invocation::Acp);
         // `ps` (ShowProcs — studio-proc, parity-map:115) и ui остаются за фаз 2–8.
         for cmd in ["ps", "ui"] {
             assert_eq!(

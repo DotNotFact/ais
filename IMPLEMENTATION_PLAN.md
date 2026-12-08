@@ -350,7 +350,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       id 8cd10000 в queue.json, демон :8193 остановлен, `/api/health` 200. Отложено (TODO):
       10 инструментов волны 2; процент/ETA в `queue_status` (G8); e2e в гейт 7.7.
       — ai_hours_min: 25, ai_hours_max: 43 (факт ≈1.4 — WORKLOG; commit 80df350)
-- [ ] 7.6 ACP-адаптер (studio-api::acp + команда `acp` в studio-cli; был черновик 7.3)
+- [x] 7.6 ACP-адаптер (studio-api::acp + команда `acp` в studio-cli; был черновик 7.3)
       G1 закрыт (research 08.12): v1 — STABLE («current stable ACP protocol version is 1»), v2 — Preview
       (не frozen); совместимость — согласование protocolVersion в initialize; официальная рекомендация:
       держать v1 и добавлять v2 рядом. Реализуем v1 baseline, v2 — опциональное позднее расширение.
@@ -377,9 +377,27 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       turn, cancel сложнее). Открытый вопрос: ручной JSON-RPC vs Rust-SDK `agent-client-protocol`
       (проверенный рантайм + TCK vs политика зависимостей deny.toml и привязка SDK к schema-релизам).
       Путь acp→очередь — как у MCP-моста: тонкий адаптер к живому демону по HTTP (D-P7-4), не прямая
-      запись queue.json и не in-process. e2e: headless stdio-клиент через файловый редирект (EPERM,
+      запись queue.json и не in-process.       e2e: headless stdio-клиент через файловый редирект (EPERM,
       known-bugs:17–18); живой хост (Orca v1 / Zed) — железо владельца, иначе SKIP с причиной (SKIP ≠ PASS).
-      — ai_hours_min: 27, ai_hours_max: 46
+      ФАКТ 08.12: `AcpServer` (`acp.rs`) — v1 baseline: `initialize` (`protocolVersion "1"`,
+      `authMethods []`, fs/terminal/mcp НЕ advertise, до initialize → `-32600`),
+      `session/new` (cwd обязателен/абсолютный/в песочнице `AiRoot`; непустой `mcpServers` →
+      `-32602`; `_meta.recipe` — рецепт сессии), `session/prompt` (текст + `resource_link`
+      внутри песочницы; ВАРИАНТ 1 — задача в очередь, `end_turn` сразу; `refusal` на отказ
+      `BuildJob`, `cancelled` на отмену), `session/update` (`agent_message_chunk`, `tool_call`),
+      `session/cancel` — уведомление: снимает последнюю задачу сессии на демоне. Мост — как
+      MCP: живой демон по HTTP, `Origin` (D-P7-2), автозапуск `--no-window`; клиент
+      `http::Client`, `url_encode` вынесен туда же. Запросы — в потоках, рукопожатие — по
+      порядку в потоке чтения (отмена проходит во время хода). Rust-SDK
+      `agent-client-protocol` НЕ взят: D-P7-1/deny.toml — рукописный JSON-RPC. 87 тестов
+      studio-api (+8 acp: capabilities, гейт до initialize/-32700/-32601/батч, cwd/mcpServers,
+      prompt→очередь на реальном queue.json, refusal, resource_link вне песочницы, cancel на
+      диске, cancelled-ход), 16 studio-cli; мутации ×2 (гейт initialize; cancel не снимает
+      задачу) краснели и откачены (`cmp`); живой smoke 08.12: демон :8194 + `acp` по файловому
+      stdio — initialize/session/new/два prompt/`end_turn`+чанки/win.ini → `-32602`/cancel →
+      статус `cancelled` в queue.json, демон остановлен. Отложено (TODO): длинный ход
+      (вариант 2), `session/request_permission` (7.9), ACP v2, e2e в гейт 7.7.
+      — ai_hours_min: 27, ai_hours_max: 46 (факт ≈1.5 — WORKLOG; commit 7.6)
 - [ ] 7.7 E2E-гейт фазы 7 (черновик 7.7 + HTTP-часть): DoD C.7 «7 API» (мастер-промт:613) — e2e HTTP,
       MCP и ACP зелёные; MCP initialize + tools/call с файлом вне песочницы → корректный isError
       (мастер-промт:272); ACP session/new + session/prompt; Origin-проверка (403 без Origin); гейт

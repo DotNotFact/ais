@@ -23,14 +23,13 @@
 //! `promptFile`, `project` в обход UI). `text_file`/`extra_file` песочничит `BuildJob`
 //! на сервере (Р29, Mcp.cs:191); `prompt_file` в MCP НЕТ (parity-map:48).
 
-use std::fmt::Write as _;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 use studio_core::Settings;
 
-use crate::http::Client;
+use crate::http::{Client, url_encode};
 
 /// Версия протокола MCP по умолчанию (паритет C# `Mcp.cs:150`: эхо клиента или это).
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
@@ -514,23 +513,6 @@ fn steps(row: &Value) -> String {
         })
         .collect();
     format!("\n   {}", parts.join(" · "))
-}
-
-/// encodeURIComponent для query-параметра (id — 8 hex, но клиент не верит на слово).
-fn url_encode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.as_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(char::from(*b));
-            }
-            _ => {
-                // write! в String не падает (fmt::Write); ошибка невозможна — не Result.
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
 }
 
 /// Ответ с ошибкой JSON-RPC (`id` — как пришёл, `null` для parse error).

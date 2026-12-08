@@ -6,6 +6,22 @@
 ## [Unreleased]
 
 ### Добавлено
+- **ACP-адаптер (08.12.2026, задача 7.6 фазы 7).** `studio-api::acp` + команда `aistudio-rs acp`
+  (stdio, построчный JSON-RPC 2.0, протокол ACP v1 — stable): studio-rs = АГЕНТ, Orca/Zed/Cursor
+  = КЛИЕНТ. `initialize` → `protocolVersion "1"`, `agentCapabilities` (`loadSession: false`,
+  без image/audio/embeddedContext, без http/sse), `authMethods: []`; до `initialize` прочие
+  запросы → `-32600`. `session/new` → `{sessionId}`: `cwd` обязателен, абсолютный и внутри
+  `AiRoot` (паритет песочницы MCP); непустой `mcpServers` → `-32602` (запуск чужого процесса из
+  запроса клиента = поверхность атаки); `_meta.recipe` — рецепт сессии (по умолчанию `photo`).
+  `session/prompt` — ВАРИАНТ 1: задача встаёт в очередь (`POST /api/run`, `enqueue=true`, ▶ у
+  владельца), ответ `end_turn` сразу; отказ `BuildJob` → stopReason `refusal` с текстом,
+  отмена → `cancelled` (не ошибка RPC). Ход показывает `session/update`
+  (`agent_message_chunk`, `tool_call`). `session/cancel` — уведомление: снимает последнюю задачу
+  сессии на демоне. Блоки prompt: `text` и `resource_link` (путь в песочнице; первая картинка →
+  `image`). Ошибки: `-32700/-32600/-32601/-32602/-32603`. Приёмка 08.12.2026: 8 тестов на
+  живом HTTP-сервере (studio-api 87/87), мутации ×2 краснели и откачены, живой smoke бинаря,
+  `verify.ps1` GREEN. Отложено: длинный ход (вариант 2), `session/request_permission` (7.9),
+  ACP v2 (Preview).
 - **HTTP-эндпоинты демона (08.12.2026, задача 7.3 фазы 7).** `studio-api::endpoints::router` —
   10 GET (`/api/state?w=1`, `/api/recipes`, `/api/settings`, `/api/queue`, `/api/queue/state`,
   `/api/projects`, `/api/version`, `/api/health`, `/api/file?path=`, `/api/thumb?path=`) и 4 POST
@@ -28,6 +44,10 @@
   `docs/ai-architecture/harness-internals.md` §2.1, строка routes-gate в таблице гейтов.
 
 ### Изменено
+- **`url_encode` вынесен в `studio-api::http` (08.12.2026, задача 7.6).** Кодирование
+  query-параметра было локальной копией в `mcp.rs`; второй мост (ACP) кодирует id задачи так
+  же — функция живёт в `http/client.rs` (`http::url_encode`) и закреплена тестом. Поведение MCP
+  не изменилось.
 - **HTTP-клиент демона переехал в `studio-api::http` (08.12.2026, задача 7.5).** Тот же
   `TcpStream`-клиент нужен MCP-мосту, поэтому реализация живёт рядом с сервером
   (`http/client.rs`), а `studio-cli/src/client.rs` стал тонким re-export'ом + автозапуск

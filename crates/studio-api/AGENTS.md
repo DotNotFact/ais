@@ -6,8 +6,9 @@
   из output/runs/сравнений — путь только через песочницу studio-core.
 - MCP stdio-мост: песочница и на этом уровне (tool `generate` с `text_file`/`prompt_file`
   — отказ вне `D:\AI` и папок проектов; e2e через файловый редирект, не pipe).
-- ACP JSON-RPC 2.0: `initialize`, `session/new`, `session/prompt`, `session/update`,
-  `session/request_permission` — паритет контракта.
+- ACP JSON-RPC 2.0 v1 (задача 7.6, модуль `acp`): `initialize`, `session/new`,
+  `session/prompt`, `session/update`, `session/cancel`; `session/request_permission` —
+  задача 7.9 (в baseline агент не выдаёт разрешений).
 - REST + CLI-команды не дублируют логику: очередь и генерация — только через
   studio-queue/studio-media; BuildJob — единственная точка входа.
 - Таймауты на все обработчики; один инстанс (порт + PID-лок); daemon-модель:
@@ -126,3 +127,25 @@
   воркер (G8, не реализован); строка — статус/тема/файлы/шаги. Расхождение формы — отчёт 7.5.
 - Тесты — живой контур: HTTP-сервер 7.3 на ephemeral-порту + реальный `queue.json` (моков
   нет); песочница проверяется отказом `BuildJob` ДО постановки в очередь.
+
+## Модуль `acp` — ACP-адаптер на stdio (задача 7.6, фаза 7)
+
+- `AcpServer` (`src/acp.rs`): построчный JSON-RPC 2.0, протокол ACP v1 (stable; v2 — Preview,
+  не реализован). studio-rs = АГЕНТ, Orca/Zed/Cursor = КЛИЕНТ. stdout — только сообщения
+  протокола, логи — в stderr; батчи запрещены (массив → `-32600`).
+- `initialize` → `protocolVersion "1"`, `agentCapabilities` (`loadSession: false`, без
+  image/audio/embeddedContext, без mcp http/sse), `authMethods: []`; до `initialize` прочие
+  запросы → `-32600` (исключение — `ping`).
+- `session/new`: `cwd` обязателен, абсолютный и внутри `AiRoot` (паритет песочницы MCP);
+  непустой `mcpServers` → `-32602` (чужой процесс из запроса клиента = поверхность атаки);
+  `_meta.recipe` — рецепт сессии, иначе `photo`.
+- `session/prompt` — ВАРИАНТ 1 (правило 4): задача в очередь через `POST /api/run`
+  (`enqueue=true`), ответ `end_turn` сразу; `refusal` — отказ `BuildJob` с текстом, `cancelled`
+  — отмена (НЕ ошибка RPC). Ход виден в `session/update`: `agent_message_chunk`, `tool_call`.
+  Блоки prompt: `text` и `resource_link` (путь в песочнице; первая картинка → `image`).
+- `session/cancel` — УВЕДОМЛЕНИЕ: снимает последнюю задачу сессии (`/api/queue/cancel`) и
+  помечает сессию; ход, не успевший ответить, закрывается `cancelled`.
+- Мост — тот же [`http::Client`] (D-P7-4), автозапуск `--no-window`, `Origin` (D-P7-2).
+  Запросы выполняются в потоках, рукопожатие — по порядку в потоке чтения.
+- Тесты — живой контур (HTTP-сервер 7.3 на ephemeral-порту + реальный `queue.json`);
+  песочница проверяется отказом до постановки в очередь.

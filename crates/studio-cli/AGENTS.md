@@ -1,10 +1,13 @@
 # studio-cli — правила крейта (scoped, hb п.11)
 
-- Бинарь `aistudio-rs`: `make | ps | selftest | mcp | ui` — паритет UX сообщений с C#
+- Бинарь `aistudio-rs`: `make | ps | selftest | mcp | acp | ui` — паритет UX сообщений с C#
   («QUEUED id», «ERROR …»); код возврата — паритет.
 - `mcp` (задача 7.5) — MCP-сервер на stdio: протокол в `studio_api::mcp`, здесь только
   `stdin.lock()`/`stdout.lock()`; stdout — только JSONL протокола, логи — в stderr
   (лишняя строка ломает сессию агента).
+- `acp` (задача 7.6) — ACP-адаптер на stdio (протокол ACP v1): реализация в `studio_api::acp`,
+  здесь только stdio-цикл и настройки. `Stdout` (не `StdoutLock`): ход пишет из своего
+  потока, замок берёт адаптер. Кода `acp` в C# НЕТ — паритет «changed» (decisions 2026-12-06).
 - `make`/`ps` ходят в живой daemon через `127.0.0.1:<DaemonPort>` или поднимают его
   (урок C# known-bugs Р23); один инстанс: порт + PID-лок.
   С 7.4 так и есть: демон (`--no-window`, [`daemon`]) — HTTP-сервер studio-api

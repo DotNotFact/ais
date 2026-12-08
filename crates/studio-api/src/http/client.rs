@@ -224,6 +224,25 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>), ClientError> 
     Ok((status, body))
 }
 
+/// encodeURIComponent для query-параметра (id задачи — 8 hex, но клиент не верит на слово).
+/// Общий для мостов фазы 7 (MCP 7.5, ACP 7.6).
+#[must_use]
+pub fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(char::from(*b));
+            }
+            _ => {
+                // write! в String не падает (fmt::Write); ошибка невозможна — не Result.
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
 /// Поднять демон, если он не отвечает (паритет C# `EnsureServer`, Mcp.cs:321–328):
 /// `exe --no-window` в фоне → опрос `/api/health` 30 × 500 мс.
 ///
@@ -256,6 +275,12 @@ pub fn ensure_daemon(api: &Client, exe: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_encode_escapes_non_id_chars() {
+        assert_eq!(url_encode("8cd10000"), "8cd10000", "id как есть");
+        assert_eq!(url_encode("a b&c"), "a%20b%26c");
+    }
 
     #[test]
     fn origin_matches_daemon_allowlist() {

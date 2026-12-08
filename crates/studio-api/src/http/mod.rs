@@ -43,7 +43,7 @@ mod response;
 mod router;
 mod server;
 
-pub use client::{Client, ClientError, ensure_daemon};
+pub use client::{Client, ClientError, ensure_daemon, url_encode};
 pub use error::HttpError;
 pub use request::{Method, Request};
 pub use response::Response;
