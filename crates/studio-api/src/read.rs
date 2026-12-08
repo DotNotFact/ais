@@ -16,9 +16,10 @@
 //!   проверок песочницы/лицензий фасад НЕ дублирует;
 //! - «Start» НЕ принимается: у фасада НЕТ методов start/pause/resume/stop — ▶ и управление
 //!   запуском только у владельца очереди (правило 4 CLAUDE.md; parity-map.md:53).
-//!   cancel/hold/bulk (studio-queue их имеет: `cancel` (queue.rs:416), `set_hold`
-//!   (queue.rs:437), `ops::bulk`) — НЕ в scope 6.0b; открытый вопрос фазы 6.3/7
-//!   (REPORT задачи 6.0b) — семантику не выдумываем;
+//!   Операции владельца (задача 7.3, D-P7-3): [`ReadFacade::cancel`] (Queue.cs:295–306)
+//!   и [`ReadFacade::bulk`] (QueueOps.cs:11–72 — «Голос…», «Пауза», «Снять паузу»);
+//!   семантика — дословно C# (обёртки над [`studio_queue::JobQueue::cancel`] и
+//!   [`studio_queue::ops::bulk`]), не выдумана;
 //! - все числа (порт, дефолт count, режим переписчика, лимиты) — из [`Settings`], не хардкод;
 //! - ошибки — только thiserror ([`ApiError`]); unwrap/expect/panic в коде либы запрещены.
 
@@ -40,7 +41,7 @@ use studio_core::{
 use studio_queue::item::{
     STATUS_CANCELLED, STATUS_DONE, STATUS_ERROR, STATUS_PAUSED, STATUS_RUNNING, STATUS_WAITING,
 };
-use studio_queue::{JobQueue, QueueError, QueueItem, RestoreResult, StepState};
+use studio_queue::{BulkOp, JobQueue, QueueError, QueueItem, RestoreResult, StepState};
 
 // ─────────────────────────────── Ошибки ───────────────────────────────
 
@@ -175,6 +176,33 @@ pub struct QueueSnapshot {
     pub counts: StatusCounts,
 }
 
+// ─────────────────────────── Bulk-правки (задача 7.3) ───────────────────────────
+
+/// Пропущенная bulk-правка (паритет C# QueueOps.cs:46: `{ id, name, reason }`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BulkSkipped {
+    pub id: String,
+    /// Название задачи (QueueOps.cs:52 `Title`): «тема/имя» у урока с именем (≠ «gen»),
+    /// иначе тема; задача не найдена — id (QueueOps.cs:46: `item is null ? id : …`).
+    pub name: String,
+    pub reason: String,
+}
+
+/// Результат bulk-правки (паритет C# QueueOps.cs:9: `{ changed, skipped:[{id,name,reason}],
+/// voice, error }`). `voice`/`error` в JSON отсутствуют при `None` — C# не выставляет эти
+/// ключи для pause/unpause без ошибки (QueueOps.cs:17–39).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BulkOutcome {
+    pub changed: usize,
+    pub skipped: Vec<BulkSkipped>,
+    /// Голос (для op=voice): имя или «по умолчанию» (QueueOps.cs:36; ops.rs:59–66).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// Общая ошибка: пусто ids / лимит / неизвестная операция (QueueOps.cs:18–19,39).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 // ───────────────────────────── Рецепты ──────────────────────────────
 
 /// Уровень детализации 3D в представлении UI (ключ — из [`Recipe::levels`], порядок файла).
@@ -229,6 +257,9 @@ pub struct RecipeInfo {
     pub experimental: bool,
     pub levels: Vec<LevelInfo>,
     pub uses: Vec<ComponentInfo>,
+    /// Проблемы плагина (Recipe.problems, recipe.rs:222) — блок «Плагины» вкладки
+    /// «Система» (parity-map:79; C# `/api/recipes` → `problems`, Dashboard.cs:498).
+    pub problems: Vec<String>,
 }
 
 // ──────────────────────────── Настройки и проекты ────────────────────────────
@@ -475,6 +506,7 @@ impl ReadFacade {
                         vram: c.vram.clone(),
                     })
                     .collect(),
+                problems: r.problems.clone(),
             })
             .collect()
     }
@@ -594,6 +626,118 @@ impl ReadFacade {
             .queue
             .add(Some(job), mode, Value::Object(p), group, auto, now_iso())?;
         Ok(item)
+    }
+
+    // ── Операции владельца: cancel / bulk (задача 7.3, D-P7-3) ──
+
+    /// Отмена задачи до старта (Queue.cs:295–306 `Cancel`; [`JobQueue::cancel`] queue.rs:416):
+    /// waiting/paused → cancelled. «Отмена сильнее стопа сейчас» (отмена cts у идущей) —
+    /// в Rust воркера движков ещё нет (открытый вопрос G8): [`JobQueue::cancel`] трогает
+    /// только waiting/paused (идущие не отменяются — демон их не исполняет).
+    ///
+    /// Неизвестный id — no-op (Queue.cs:297: `FirstOrDefault … return`; C# `Cancel` — void,
+    /// ответа ошибкой не даёт).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Queue`] — ошибка записи queue.json.
+    pub fn cancel(&self, id: &str) -> Result<(), ApiError> {
+        self.queue.cancel(id)?;
+        Ok(())
+    }
+
+    /// Массовая правка не начатых задач (QueueOps.cs:11–72 `Bulk`): обёртка над
+    /// [`studio_queue::ops::bulk`]; лимит — из [`Settings::queue_bulk_limit`]
+    /// (QueueOps.cs:19; 500 по умолчанию, ops.rs:5–6 «числа из настроек»).
+    /// Семантика — дословно C#: только не начатые (waiting/paused), идущие/готовые —
+    /// skipped с причиной (queue.rs:493–503); op=voice пишет voiceId в payload
+    /// («по умолчанию» при пустом, ops.rs:59–66); op=pause/unpause — hold-семантика
+    /// (queue.rs:445–462). «Start» не принимается (D-P7-3): bulk ничего не запускает.
+    ///
+    /// Отличия от C# (зафиксированы в отчёте 7.3): проверка голоса в библиотеке
+    /// (`Voices.Find`, QueueOps.cs:29–35) и почасовые проверки `SetVoice`
+    /// (QueueOps.cs:55–71: «у этого вида задач нет голоса», «голос уже начитан»,
+    /// пересборка Job под новый голос) — домен Voices/пересборка отложены; `ops::bulk`
+    /// пишет payload, пересборку Job выполняет вызывающая сторона (ops.rs:88–93).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Queue`] — ошибка записи queue.json.
+    pub fn bulk(
+        &self,
+        op: BulkOp,
+        ids: &[String],
+        voice_id: &str,
+    ) -> Result<BulkOutcome, ApiError> {
+        let limit = bulk_limit(&self.settings);
+        let res = studio_queue::ops::bulk(&self.queue, op, ids, voice_id, limit)?;
+        let skipped = res
+            .skipped
+            .into_iter()
+            .map(|(id, reason)| BulkSkipped {
+                name: self.item_title(&id),
+                id,
+                reason,
+            })
+            .collect();
+        Ok(BulkOutcome {
+            changed: res.changed,
+            skipped,
+            voice: res.voice,
+            error: res.error,
+        })
+    }
+
+    /// Название задачи для skipped (QueueOps.cs:46,52 `Title`): у урока с именем (≠ «gen») —
+    /// «тема/имя», иначе тема; error-карточка (job=None) — тема из payload; задачи нет —
+    /// вызывающий код подставит id (QueueOps.cs:46 — здесь id уже ключ skipped).
+    fn item_title(&self, id: &str) -> String {
+        match self.queue.find(id) {
+            None => id.to_string(),
+            Some(it) => match &it.job {
+                Some(job) => {
+                    if !job.name.is_empty() && job.name != "gen" {
+                        format!("{}/{}", job.topic, job.name)
+                    } else {
+                        job.topic.clone()
+                    }
+                }
+                None => payload_str(&it, "topic"),
+            },
+        }
+    }
+
+    // ── Песочница выдачи файлов (задача 7.3, /api/file + /api/thumb) ──
+
+    /// Песочница выдачи результата (Dashboard.cs:374–377 `/api/file`, 402–409 `InRoots`/
+    /// `Inside`): корни результатов ([`projects::roots`] = `OutputRoot` + `outputRoot`
+    /// проектов, parity-map:153) + — только для `/api/file` — runs (загрузки, Dashboard.cs:366–372;
+    /// у `/api/thumb` runs в C# НЕ разрешён, Dashboard.cs:214). Корни Reviews/Voices
+    /// (`Reviews.Allows`/`Voices.Allows`) — отложенные домен-модули (план фазы 7, волна 2).
+    ///
+    /// Нормализация — `Path.GetFullPath` (Program.cs:218; [`studio_core::sandbox::full_path`]),
+    /// проверка корня — `Under` (Program.cs:220 дословно; [`studio_core::sandbox::under`]):
+    /// `..`/симлинк-компоненты сворачиваются ДО проверки префикса (иначе «внутри» по
+    /// префиксу проходит путь `output\..\..\секрет` — тест 7.3 пинит это).
+    ///
+    /// Возвращает полный путь, если файл в песочнице (существование НЕ проверяется —
+    /// вызывающий делает `File.Exists`-гейт, паритет Dashboard.cs:376); вне песочницы —
+    /// `None` (вызывающий → 404, паритет Dashboard.cs:377: не 403 — оракула существования
+    /// путей нет).
+    #[must_use]
+    pub fn allowed_output_file(&self, path: &str, include_runs: bool) -> Option<PathBuf> {
+        let full = studio_core::sandbox::full_path(path);
+        let mut roots = projects::roots(&self.settings, &self.registry);
+        if include_runs {
+            let runs = self.settings.runs_dir().to_string_lossy().into_owned();
+            if !roots.iter().any(|r| r.eq_ignore_ascii_case(&runs)) {
+                roots.push(runs);
+            }
+        }
+        roots
+            .iter()
+            .any(|root| studio_core::sandbox::under(root, &full))
+            .then_some(full)
     }
 
     /// [`BuildContext`] на реальном диске + вызов [`build_job`] — общий путь `enqueue` и
@@ -795,6 +939,19 @@ fn nonempty(s: &str) -> Option<&str> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+/// Лимит bulk-операции из конфига ([`Settings::queue_bulk_limit`], QueueOps.cs:19);
+/// несмысленное значение (≤ 0) — дефолт (страховка, числа из конфига не теряются;
+/// образец — `Limits::from_settings` request.rs:47–52).
+fn bulk_limit(settings: &Settings) -> usize {
+    let default = Settings::default().queue_bulk_limit;
+    let value = if settings.queue_bulk_limit > 0 {
+        settings.queue_bulk_limit
+    } else {
+        default
+    };
+    usize::try_from(value).unwrap_or(1)
+}
+
 /// C#: `DefaultGroup` (Program.cs:200–201): у урока с «Раздел/Урок» — «Тема / Раздел»,
 /// у остального — тема. `job.name` уже нормализован `BuildJob` (частки через «/»).
 /// Образец — make.rs:533–543.
@@ -922,6 +1079,11 @@ mod tests {
         let n = DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("studio-api-read-{}-{tag}-{n}", std::process::id()));
+        // Остатки прошлого прогона не должны влиять на тест (идиома settings.rs studio-core):
+        // PID переиспользуется ОС, порядок параллельных тестов недетерминирован — каталог с
+        // тем же именем мог остаться с прошлым queue.json (found verify 7.3: «enqueue» видел
+        // 2 элемента вместо 1 — старый queue.json + новый).
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("временный каталог создаётся");
         dir
     }

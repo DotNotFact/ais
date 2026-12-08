@@ -27,9 +27,12 @@
   проверок песочницы/лицензий фасад не дублирует; отказ BuildJob — ДО постановки
   (очередь владельца не засоряется, правило studio-queue).
 - «Start» НЕ принимается: у фасада НЕТ методов start/pause/resume/stop — ▶ и управление
-  запуском только у владельца (правило 4 CLAUDE.md; parity-map:53). cancel/hold/bulk
-  (studio-queue их имеет) — открытый вопрос фазы 6.3/7, семантику не выдумываем
-  (REPORT задачи 6.0b).
+  запуском только у владельца (правило 4 CLAUDE.md; parity-map:53). Операции владельца
+  (задача 7.3, D-P7-3): `cancel` (Queue.cs:295–306 — waiting/paused → cancelled) и
+  `bulk` (QueueOps.cs:11–72 — «Голос…», «Пауза», «Снять паузу»): обёртки над
+  `JobQueue::cancel`/`ops::bulk`, семантика дословно C# (только не начатые; идущие/готовые —
+  skipped с причиной; лимит — `Settings::queue_bulk_limit`), не выдумана; отклонения
+  (библиотека голосов, пересборка Job в SetVoice — отложены) — в отчёте 7.3.
 - Снапшот-типы — `serde::Serialize` только, без `Deserialize`: UI потребляет Rust-типы
   directly (парсинга нет); queue.json имеет ручной сериализатор studio-queue (item.rs,
   NIT-8 — derive молча потерял бы поле). Фаза 7 (HTTP) сериализует эти типы как есть.
@@ -51,8 +54,8 @@
   переполнение/битый запрос → error-ответ (400/408/413/431/501), не паника.
 - Маршрутизация-скелет (`Router`): `(method, path)` → обработчик; GET-whitelist —
   паритет Dashboard.cs:416–417: GET на `/api/*` без GET-маршрута → 405
-  (Dashboard.cs:132); конкретный список эндпоинтов — 7.3 (`/api/queue/bulk` и
-  `/api/bye` ОБЯЗАНЫ exposed, parity-map:73).
+  (Dashboard.cs:132); конкретный список эндпоинтов — [`endpoints`] (7.3;
+  `/api/queue/bulk` и `/api/bye` exposed, parity-map:73).
 - Origin-гейт (D-P7-2 — Rust СТРОЖЕ C#): все методы кроме GET обязаны иметь ровно один
   Origin из allowlist (`http://localhost:<порт>` + `http://127.0.0.1:<порт>`, порт —
   из конфига); нет Origin → 403 (C# пропускал — осознанное расхождение; мосты MCP/CLI
@@ -65,5 +68,41 @@
   `ReadFacade::enqueue` принимает `&Map`); сырые байты — `Request::body` (`/api/upload`).
 - WebSocket ВООБЩЕ нет (parity-map:67,83 — в C# его нет: опрос `/api/state` 700/2000 мс
   + `/api/queue/state` 1/2 с). Ошибки — только `HttpError` (thiserror).
-- Бизнес-эндпоинты (`/api/run`, `/api/state` и т.п.) — 7.3; интеграция в daemon
-  `run_daemon` studio-cli — 7.4.
+- Бизнес-эндпоинты (`/api/run`, `/api/state` и т.п.) — [`endpoints`] (7.3); интеграция в
+  daemon `run_daemon` studio-cli — 7.4.
+
+## Модуль `endpoints` — HTTP-эндпоинты (задача 7.3, фаза 7)
+
+- `endpoints::router(Arc<ReadFacade>)` — таблица маршрутов 7.3: 10 GET (`/api/state?w=1`,
+  `/api/recipes`, `/api/settings`, `/api/queue`, `/api/queue/state`, `/api/projects`,
+  `/api/version`, `/api/health`, `/api/file?path=`, `/api/thumb?path=`) + 4 POST
+  (`/api/run`, `/api/queue/cancel`, `/api/bye`, `/api/queue/bulk`; phase7_plan:11–18,
+  parity-map:71/73). Обработчики — `Fn(&Request) -> Result<Response, HttpError>` над
+  фасадом: REST не дублирует логику (очередь — studio-queue, генерация — BuildJob).
+- ОБЯЗАНЫ exposed: `/api/queue/bulk` + `/api/bye` (parity-map:73 — два FINDING: в
+  известном whitelist C# их не значилось, но index.html дёргает — 1960/3095).
+- НЕ выставляются (правило 4, decisions:76–77; ▶ только владелец):
+  `/api/queue/{start,pause,stopnow,retry,remove,move}`, `/api/webtask`, `/api/free`,
+  `/api/launch`, `/api/action` и прочие C# action-эндпоинты — НЕ регистрируются в
+  `Router` → 405 (GET, whitelist) / 404 (POST) автоматически.
+- `/api/run` → `ReadFacade::enqueue` (BuildJob — единая точка входа; фасад НЕ дублирует
+  песочницу/лицензии; G10: auto-политика как в фасаде, decisions:148 п.4): 200
+  `{error:null, id, group}` (id = LastId, 8 hex — Queue.cs:30) / 409 при отказе BuildJob
+  (Dashboard.cs:302–306); ошибка записи очереди — 500.
+- bulk: фасад → `ops::bulk`; лимит — `Settings::queue_bulk_limit` (D-P7-8: числа из
+  конфига; поле уже было — не добавлено); форма ответа — C# `{changed, skipped:[{id,name,
+  reason}], voice?, error?}` (QueueOps.cs:9); ошибки — 200 + `error` в теле (C#).
+- Файлы `/api/file` + `/api/thumb` — ТОЛЬКО через песочницу studio-core
+  (`ReadFacade::allowed_output_file`: `Under` Program.cs:220 дословно + `full_path`
+  нормализация ДО проверки префикса): корни результатов (`projects::roots` = OutputRoot +
+  outputRoot проектов) + runs (только `/api/file`, Dashboard.cs:376); вне песочницы /
+  нет файла → 404 (Dashboard.cs:376–377). thumb: ASSUMPTION — байты исходного файла
+  (генерация миниатюр Gallery.ThumbAsync отложена, нет image-зависимостей, D-P7-1);
+  `Cache-Control: max-age=86400` — паритет Dashboard.cs:216.
+- `/api/health` — МИНИМАЛЬНЫЙ (жив + очередь): полный health движков требует studio-proc
+  (api НЕ может звать proc, decisions:85–87) → отложен в 7.4 (демон-владелец).
+- Query-параметры хендлеры парсят сами из сырой строки `Request::query` (percent-decode;
+  `+` не пробел — C# QueryString); `?w=1` у `/api/state` — пульс опроса C# (метка
+  самозакрытия), Rust-демон персистентный (D-P7-4) — ответ тот же.
+- Тело запроса → `Request::json_object` (`serde_json::Map`); `sendBeacon` `/api/bye`
+  шлёт НЕ-JSON тело — хендлер тело не разбирает. Ошибки — только `HttpError`.

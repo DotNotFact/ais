@@ -5,6 +5,28 @@
 
 ## [Unreleased]
 
+### Добавлено
+- **HTTP-эндпоинты демона (08.12.2026, задача 7.3 фазы 7).** `studio-api::endpoints::router` —
+  10 GET (`/api/state?w=1`, `/api/recipes`, `/api/settings`, `/api/queue`, `/api/queue/state`,
+  `/api/projects`, `/api/version`, `/api/health`, `/api/file?path=`, `/api/thumb?path=`) и 4 POST
+  (`/api/run`, `/api/queue/cancel`, `/api/bye`, `/api/queue/bulk`) поверх `ReadFacade` и
+  HTTP-ядра 7.2. Данные только через фасад: очередь — `JobQueue`, генерация — `BuildJob`;
+  `/api/run` → 200 `{error,id,group}` / 409 при отказе песочницы. `/api/file` и `/api/thumb`
+  отдают файлы ТОЛЬКО из песочницы output/runs (runs — лишь у `/api/file`, как в C#);
+  `thumb` — ASSUMPTION: байты исходника + `multipart`-free `max-age=86400` (генерация миниатюр
+  отложена, image-зависимостей нет). Owner-action эндпоинты (`/api/queue/start` и пр.) не
+  регистрируются (правило 4) → 405/404 автоматически. `Response::bytes` — тело с собственными
+  `Content-Type`/`Cache-Control`. Приёмка 08.12.2026: 13 тестов эндпоинтов (studio-api 71/71),
+  мутации ×2 краснели и откачены, `verify.ps1` GREEN, `routes-gate` PASS 14.
+- **routes-gate (08.12.2026, запрос владельца).** Новый гейт `harness/verify.ps1` сверяет таблицу
+  маршрутов `Router` (studio-api, задача 7.3) со списком эндпоинтов в `IMPLEMENTATION_PLAN.md`
+  (маркеры `routes-gate:begin/end`, строки `GET`/`POST`/`FORBID`): маршрут без строки в плане,
+  строка без маршрута и зарегистрированный запрещённый правилом 4 путь (`/api/queue/start` и
+  подобные) → FAIL; нет `endpoints.rs` (клон до 7.3) → явный SKIP. Проверено мутациями 08.12.2026:
+  удаление `/api/thumb` из плана, лишний `GET /api/selftest-fake`, `/api/recipes` в `FORBID` → FAIL
+  с точной причиной; восстановление → PASS (14 маршрутов = 10 GET + 4 POST). Детали —
+  `docs/ai-architecture/harness-internals.md` §2.1, строка routes-gate в таблице гейтов.
+
 ### Изменено
 - **Слой агента (08.12.2026, запрос владельца).** Мастер-промт `RUST-STUDIO-ПРОМПТ.md` и срез
   `RUST-STUDIO-BOOTSTRAP.md` перенесены из корня `D:\AI` в `docs/prompts/` — size-гейт

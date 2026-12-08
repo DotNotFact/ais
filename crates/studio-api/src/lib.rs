@@ -14,8 +14,9 @@
 //! - постановка в очередь — только через `studio_core::build_job` (единая точка входа,
 //!   parity-map.md:62); проверок песочницы/лицензий фасад НЕ дублирует;
 //! - «Start» НЕ принимается: у фасада НЕТ методов start/pause/resume/stop — ▶ и управление
-//!   запуском только у владельца очереди (правило 4 CLAUDE.md); cancel/hold/bulk — открытый
-//!   вопрос фазы 6.3/7 (см. REPORT задачи 6.0b);
+//!   запуском только у владельца очереди (правило 4 CLAUDE.md); операции владельца (задача
+//!   7.3, D-P7-3): cancel/hold/bulk — обёртки над studio-queue (`ReadFacade::cancel`,
+//!   `ReadFacade::bulk`), семантика дословно C# (Queue.cs:295–306, QueueOps.cs:11–72);
 //! - очередь — только через API [`studio_queue::JobQueue`] (прямых чтений/записей
 //!   queue.json из фасада нет — класс known-bugs «CLI interim Load+Add» не повторяется);
 //! - MCP/ACP-обвязка — следующие срезы фазы 7 (7.5/7.6); HTTP — [`http`] ниже (7.2).
@@ -25,15 +26,25 @@
 //! [`studio_core::Settings`], один инстанс: порт = лок), парсинг запроса с лимитами
 //! (числа — `Settings`, D-P7-8), маршрутизация-скелет `(method, path)` → обработчик,
 //! Origin-гейт на все не-GET (D-P7-2 — Rust строже C#), таймауты на всё, keep-alive;
-//! персистентный демон — D-P7-4. Бизнес-эндпоинты (`/api/run`, `/api/state`) — 7.3;
-//! интеграция в daemon `run_daemon` — 7.4.
+//! персистентный демон — D-P7-4.
+//!
+//! Задача 7.3 (фаза 7, вторая) — [`endpoints`]: HTTP-эндпоинты поверх [`ReadFacade`] и
+//! ядра 7.2 — 10 GET (`/api/state?w=1`, `/api/recipes`, `/api/settings`, `/api/queue`,
+//! `/api/queue/state`, `/api/projects`, `/api/version`, `/api/health`, `/api/file`,
+//! `/api/thumb`) + 4 POST (`/api/run`, `/api/queue/cancel`, `/api/bye`, `/api/queue/bulk`;
+//! parity-map:73 — bulk+bye ОБЯЗАНЫ exposed); НЕ выставляются owner-action эндпоинты
+//! (правило 4, decisions:76–77) → 405/404 автоматически. Файлы — только из песочницы
+//! studio-core ([`ReadFacade::allowed_output_file`]); Origin-гейт/таймауты — ядро (D-P7-2).
+//! Интеграция в daemon `run_daemon` — 7.4.
 
+pub mod endpoints;
 pub mod http;
 pub mod read;
 
 pub use read::{
-    ApiError, ComponentInfo, LevelInfo, ProjectView, ProjectsView, QueueRow, QueueSnapshot,
-    QueueStatus, ReadFacade, RecipeInfo, SettingsView, StatusCounts, StepView,
+    ApiError, BulkOutcome, BulkSkipped, ComponentInfo, LevelInfo, ProjectView, ProjectsView,
+    QueueRow, QueueSnapshot, QueueStatus, ReadFacade, RecipeInfo, SettingsView, StatusCounts,
+    StepView,
 };
 
 // Типы очереди, которые фасад возвращает наружу (enqueue → [`ReadFacade::enqueue`]):
