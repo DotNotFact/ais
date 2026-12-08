@@ -314,7 +314,8 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       старте (поведение фасада 6.0b не менялось). 16 тестов studio-cli (демон на ephemeral-порту +
       постановка по HTTP + PID-лок + follow/отмена), мутации ×2 (чужой Origin в клиенте; PID-лок пишет 0)
       краснели/откачены; живой smoke бинаря 08.12: `/api/health` 200, POST без Origin 403, PID-файл
-      создан и снят, порт после остановки свободен. — ai_hours_min: 26, ai_hours_max: 44 (факт ≈1.6 — WORKLOG)
+      создан и снят, порт после остановки свободен. — ai_hours_min: 26, ai_hours_max: 44
+      (факт ≈1.6 — WORKLOG; commit a0ecccd)
 - [ ] 7.5 MCP-сервер (studio-api::mcp; был черновик 7.2): `aistudio-rs mcp`, stdio JSONL (построчный
       JSON-RPC 2.0 — паритет C# Mcp.cs:135–166); initialize, ping, tools/list, tools/call; неизвестный
       метод → -32601; уведомления без ответа; whitelist аргументов; демон не поднят → поднять
