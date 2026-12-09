@@ -13,7 +13,7 @@ if (!(Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 $fail = 0; $skip = 0
 # Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
 $knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
-                'skills-gate','hygiene-gate','paths-gate','routes-gate','e2e-phase7')
+                'skills-gate','hygiene-gate','paths-gate','status-gate','routes-gate','e2e-phase7')
 if ($Only) {
     foreach ($o in $Only) {
         if ($knownGates -notcontains $o) { Write-Host "FAIL -Only: неизвестный гейт «$o» (имена: $($knownGates -join ', '))"; exit 1 }
@@ -138,6 +138,23 @@ if (Want 'paths-gate') {
     $pg = @($pgFiles | Select-String -Pattern 'D:\\AI\\RUST-STUDIO-|D:\\AI\\Дословно\.txt' | Where-Object { $_.Line -notmatch 'историческое' })
     if ($pg.Count) { Write-Host "FAIL paths-gate ($($pg.Count)) — устаревшие пути в активных инструкциях"; foreach ($p in $pg) { Write-Host "  - $($p.Filename):$($p.LineNumber)" }; $fail++ }
     else { Write-Host "PASS paths-gate ($($pgFiles.Count) файлов инструкций, устаревших путей нет)" }
+}
+# status-gate (план восстановления docs/TODO_PATH.md, P1.2, 09.12.2026): рабочее дерево не
+# замещает статус задачи. Незакоммиченный код не может быть помечен [x] в статусных доках
+# (IMPLEMENTATION_PLAN/CHANGELOG/TODO); допустим только статус WIP со ссылкой на hash/ветку.
+# Детерминированная пара условий: в рабочем дереве есть незакоммиченные изменения кода
+# И незакоммиченный дифф статусных доков добавляет строку «- [x]» → FAIL. Одно из условий
+# отсутствует — нарушения нет (код закоммичен вместе с [x] — законный паттерн приёмки).
+if (Want 'status-gate') {
+    $sgDirtyCode = @(git status --porcelain 2>$null | Where-Object { $_ -match '\.(rs|toml|ps1|cs|py|bat|json)$' })
+    $sgAddedX = @()
+    foreach ($f in @('IMPLEMENTATION_PLAN.md','CHANGELOG.md','TODO.md')) {
+        if (Test-Path $f) { $sgAddedX += @(git diff HEAD -- $f | Select-String '^\+\s*- \[x\]') }
+    }
+    if ($sgDirtyCode.Count -and $sgAddedX.Count) {
+        Write-Host "FAIL status-gate — незакоммиченный код ($($sgDirtyCode.Count) файлов) И [x] в статусных доках ($($sgAddedX.Count) строк): незакоммиченный код не может быть [x]; допустим только WIP с hash/веткой"
+        $fail++
+    } else { Write-Host "PASS status-gate (незакоммиченного кода: $($sgDirtyCode.Count) файлов; добавок «- [x]» в статусных доках: $($sgAddedX.Count))" }
 }
 # routes-gate: таблица маршрутов Router (7.3) = список эндпоинтов 7.3 в IMPLEMENTATION_PLAN.md.
 # Ловит дрейф «код ↔ план» в обе стороны (маршрут без строки в плане и строка без маршрута) +

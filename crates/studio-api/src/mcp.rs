@@ -73,7 +73,7 @@ const GENERATE_ARGS: [&str; 14] = [
 
 /// Гейты `harness/verify.ps1` — WHITELIST инструмента `verify`. Источник имён — `$knownGates`
 /// в самом скрипте: переименование гейта синхронизируется с этим списком.
-const VERIFY_GATES: [&str; 14] = [
+const VERIFY_GATES: [&str; 15] = [
     "fmt",
     "clippy",
     "build",
@@ -86,6 +86,7 @@ const VERIFY_GATES: [&str; 14] = [
     "skills-gate",
     "hygiene-gate",
     "paths-gate",
+    "status-gate",
     "routes-gate",
     "e2e-phase7",
 ];
