@@ -6,6 +6,19 @@
 ## [Unreleased]
 
 ### Добавлено
+- **paths-gate и ремонт маршрута инструкций (09.12.2026, план восстановления
+  `D:\AI\docs\TODO_PATH.md`, P0-A).** Новый гейт `harness/verify.ps1`: в активных
+  инструкциях (промпты порта, `AGENTS.md`/`CLAUDE.md` порта и крейтов, у живого корня
+  `D:\AI` — также `docs/agent/README.md` и `Дословно.txt`) не должно быть устаревших
+  путей `D:\AI\RUST-STUDIO-*` и `D:\AI\Дословно.txt` (с 08.12.2026 промпты — в
+  `docs/prompts/`, директивы — в `docs/agent/`); строки с пометкой «историческое» —
+  архивные, не нарушение. Whitelist `VERIFY_GATES` (`studio-api/src/mcp.rs`)
+  синхронизирован: 14 имён. В `docs/prompts/RUST-STUDIO-BOOTSTRAP.md` оба устаревших
+  пути к мастер-промту заменены относительными (`docs/prompts/RUST-STUDIO-ПРОМПТ.md`).
+  Репозиторий `D:\AI` (отдельная задача P0-A.3–A.5): `docs/agent/Дословно.txt` очищен
+  до дословных директив владельца (ответ агента — в архиве `Дословно-архив.md`),
+  канон скиллов в `AGENTS.md` — `studio-rs/.agents/skills/`, карта адаптеров
+  `docs/agent/README.md` дополнена слоем `studio-rs`.
 - **Фаза 6, задача 6.0 — GPUI-шов и оболочка (08.12.2026).** `gpui-kit` впервые подключён на
   уровне workspace (`[workspace.dependencies]`, версия закреплена точно `=0.11.0`); `studio-ui`
   получает `gpui-kit` + `studio-theme`/`studio-core`/`studio-api` и превращается из пустого крейта

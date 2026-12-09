@@ -13,7 +13,7 @@ if (!(Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 $fail = 0; $skip = 0
 # Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
 $knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
-                'skills-gate','hygiene-gate','routes-gate','e2e-phase7')
+                'skills-gate','hygiene-gate','paths-gate','routes-gate','e2e-phase7')
 if ($Only) {
     foreach ($o in $Only) {
         if ($knownGates -notcontains $o) { Write-Host "FAIL -Only: неизвестный гейт «$o» (имена: $($knownGates -join ', '))"; exit 1 }
@@ -119,6 +119,25 @@ if ($hygApplicable) {
     foreach ($d in $dups) { $hyg += "дубль контента: $(($d.Group.Name) -join ' = ')" }
     if ($hyg.Count) { Write-Host "FAIL hygiene-gate (корень $aiRoot)"; foreach ($h in $hyg) { Write-Host "  - $h" }; $fail++ } else { Write-Host "PASS hygiene-gate ($($rootMd.Count) .md в корне, все в каноне, дублей нет)" }
 } else { Write-Host "SKIP hygiene-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\\)"; $skip++ }
+}
+# paths-gate (план восстановления docs/TODO_PATH.md, P0-A.2, 09.12.2026): в активных инструкциях нет
+# устаревших путей `D:\AI\RUST-STUDIO-*` и `D:\AI\Дословно.txt` (с 08.12.2026 промпты порта — в
+# docs/prompts/, директивы владельца — в docs/agent/). Список файлов детерминированный, без эвристик;
+# строка с явной пометкой «историческое» — архивная, нарушением не считается.
+if (Want 'paths-gate') {
+    $pgFiles = @()
+    $pgFiles += @(Get-ChildItem docs\prompts -Filter *.md -File -ErrorAction SilentlyContinue)
+    $pgFiles += @(Get-ChildItem crates -Directory -ErrorAction SilentlyContinue | ForEach-Object { $a = Join-Path $_.FullName 'AGENTS.md'; if (Test-Path -LiteralPath $a) { Get-Item -LiteralPath $a } })
+    foreach ($f in @('AGENTS.md','CLAUDE.md')) { if (Test-Path -LiteralPath $f) { $pgFiles += @(Get-Item -LiteralPath $f) } }
+    if ((Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app'))) {
+        foreach ($f in @((Join-Path $aiRoot 'AGENTS.md'), (Join-Path $aiRoot 'CLAUDE.md'),
+                         (Join-Path $aiRoot 'docs\agent\README.md'), (Join-Path $aiRoot 'docs\agent\Дословно.txt'))) {
+            if (Test-Path -LiteralPath $f) { $pgFiles += @(Get-Item -LiteralPath $f) }
+        }
+    }
+    $pg = @($pgFiles | Select-String -Pattern 'D:\\AI\\RUST-STUDIO-|D:\\AI\\Дословно\.txt' | Where-Object { $_.Line -notmatch 'историческое' })
+    if ($pg.Count) { Write-Host "FAIL paths-gate ($($pg.Count)) — устаревшие пути в активных инструкциях"; foreach ($p in $pg) { Write-Host "  - $($p.Filename):$($p.LineNumber)" }; $fail++ }
+    else { Write-Host "PASS paths-gate ($($pgFiles.Count) файлов инструкций, устаревших путей нет)" }
 }
 # routes-gate: таблица маршрутов Router (7.3) = список эндпоинтов 7.3 в IMPLEMENTATION_PLAN.md.
 # Ловит дрейф «код ↔ план» в обе стороны (маршрут без строки в плане и строка без маршрута) +

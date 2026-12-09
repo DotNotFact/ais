@@ -124,7 +124,7 @@
   (нельзя задать `force`, `prompt_file`, `project` в обход UI). `text_file`/`extra_file`
   песочничит `BuildJob` (Р29); `prompt_file` в MCP НЕТ (parity-map:48).
 - Инструменты ХАРНЕСА (задача 7.8): `repo_snapshot` (hydrate.ps1 → текст снимка) и `verify`
-  (`harness/verify.ps1` c `-Only <гейты>`; whitelist [`VERIFY_GATES`], 13 имён). Свободного shell
+  (`harness/verify.ps1` c `-Only <гейты>`; whitelist [`VERIFY_GATES`], 14 имён). Свободного shell
   нет — допускаются только имена гейтов; таймаут `Settings::HarnessTimeoutSec`, по истечении
   дерево снимается (`taskkill /T /F`). Вывод — в `logs/mcp-<имя>.log`, ответ — хвост; полный лог
   `logs/verify.log` ведёт harness. Лок «один verify разом» — в самом скрипте (`logs/verify.lock`
