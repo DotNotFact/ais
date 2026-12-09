@@ -33,7 +33,7 @@ use std::sync::Arc;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestSupportExt;
-use gpui_kit::{Context, Entity, Render, SharedString, Window, div, px, rgb};
+use gpui_kit::{Context, Entity, FocusHandle, Render, SharedString, Window, div, px, rgb};
 use studio_api::{QueueRow, ReadFacade};
 use studio_theme::{Palette, Theme, tokens};
 
@@ -157,6 +157,11 @@ pub struct Shell {
     /// Строка статуса «Очередь» (задача 6.2): ошибка операции владельца дословно
     /// (cancel/bulk — [`ReadFacade`]); успех виден по обновлённому снимку строки.
     queue_status: SharedString,
+    /// Focus-handle'ы клавиатурной навигации (задача 6.5a): Tab-остановки вкладок
+    /// (порядок `Tab::ALL`) и переключателя темы. Активация Enter/Space — из
+    /// `track_focus` + `on_click` (`ClickEvent::Keyboard`), отдельные биндинги не нужны.
+    tab_focus: Vec<FocusHandle>,
+    theme_focus: FocusHandle,
 }
 
 impl Shell {
@@ -174,6 +179,13 @@ impl Shell {
             param_inputs.insert(key.to_string(), cx.new(|cx| InputState::new(window, cx)));
         }
         let (selected_project, selected_recipe) = initial_selections(&facade);
+        // Focus-handle'ы клавиатурной навигации (6.5a): Tab-остановки вкладок (порядок
+        // `Tab::ALL`) и переключателя темы.
+        let mut tab_focus = Vec::new();
+        for _ in Tab::ALL {
+            tab_focus.push(cx.focus_handle().tab_stop(true));
+        }
+        let theme_focus = cx.focus_handle().tab_stop(true);
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
@@ -186,6 +198,8 @@ impl Shell {
             selected_recipe: SharedString::from(selected_recipe),
             create_status: SharedString::new(""),
             queue_status: SharedString::new(""),
+            tab_focus,
+            theme_focus,
         }
     }
 
@@ -289,6 +303,7 @@ impl Shell {
                     .id("theme-toggle")
                     .role(gpui_kit::Role::Button)
                     .test_support()
+                    .track_focus(&self.theme_focus)
                     .aria_label("Тема")
                     .px(step(4))
                     .py(step(1))
@@ -305,9 +320,10 @@ impl Shell {
     }
 
     /// Строка вкладок: выбранная — на поверхности, остальные — приглушённые.
+    /// Каждая вкладка — Tab-остановка (6.5a): Tab-порядок + активация Enter/Space.
     fn tab_row(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut row = div().flex().gap(step(2));
-        for tab in Tab::ALL {
+        for (i, tab) in Tab::ALL.into_iter().enumerate() {
             let selected = tab == self.tab;
             let (bg, fg, line) = if selected {
                 (palette.surface, palette.text, palette.line)
@@ -319,6 +335,7 @@ impl Shell {
                     .id(tab.id())
                     .role(gpui_kit::Role::Button)
                     .test_support()
+                    .track_focus(&self.tab_focus[i])
                     .aria_label(tab.label())
                     .px(step(4))
                     .py(step(1))

@@ -718,3 +718,102 @@ fn settings_and_health_render_in_both_themes(cx: &mut TestAppContext) {
         );
     });
 }
+
+// ── Клавиатурная навигация (задача 6.5a): Tab-порядок + активация Enter/Space ──
+
+/// Вкладки — Tab-остановки: клик даёт фокус, Tab переводит фокус на следующую
+/// вкладку (порядок `Tab::ALL`: theme-toggle → вкладки → содержимое).
+#[gpui_kit::test]
+fn header_tabs_navigate_with_tab_key(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "tab-nav");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-create").focused(),
+            Some(true),
+            "клик по вкладке даёт фокус (Tab-остановка)"
+        );
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-queue").focused(),
+            Some(true),
+            "Tab переводит фокус на следующую вкладку"
+        );
+        // Tab — только фокус, вкладка не выбирается (выбор — Enter/Space/клик).
+        assert_eq!(window.find("status").label(), Some("Создать · Тёмная"));
+    });
+}
+
+/// Активация Enter: фокус на вкладке + Enter — вкладка выбирается (`ClickEvent::Keyboard`
+/// в `on_click`, правило gpui-kit: `track_focus` + `on_click` активируется с клавиатуры).
+#[gpui_kit::test]
+fn tab_activates_with_enter_key(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "tab-enter");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        window.render_frame(cx);
+        window.press("tab", cx); // фокус → tab-queue (выбор ещё «Создать»)
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Создать · Тёмная"));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Очередь · Тёмная"),
+            "Enter активирует вкладку под фокусом"
+        );
+    });
+}
+
+/// Активация Space: то же, что Enter (кнопки активируются на key-up).
+#[gpui_kit::test]
+fn tab_activates_with_space_key(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "tab-space");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        window.render_frame(cx);
+        window.press("tab", cx); // фокус → tab-queue
+        window.render_frame(cx);
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Очередь · Тёмная"),
+            "Space активирует вкладку под фокусом"
+        );
+    });
+}
+
+/// Переключатель темы — Tab-остановка и активируется Enter (клавиатурный путь):
+/// клик фокусирует и переключает тему, Enter переключает обратно.
+#[gpui_kit::test]
+fn theme_toggle_activates_with_enter_key(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "theme-enter");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("theme-toggle").focused(),
+            Some(true),
+            "клик по переключателю даёт фокус"
+        );
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Светлая"),
+            "клик переключает тему"
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Тёмная"),
+            "Enter активирует переключатель (клавиатурный путь)"
+        );
+    });
+}
