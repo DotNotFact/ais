@@ -270,7 +270,7 @@ UI читает фасад В ПРОЦЕССЕ (`ReadFacade`), а не чере�
       `.test_support()` на трёх id — D-P6-2). Первый verify дал RED на fmt и clippy
       (`too_many_lines` в `render`) — разбито на `header`/`tab_row`/`content`/`status_line`; второй
       прогон GREEN, `ui-headless` PASS. Окно-бинарник и `aistudio-rs ui` — 6.1+ (TODO).
-      — ai_hours_min: 15, ai_hours_max: 25 (факт ≈1.9 — WORKLOG; commit — при приёмке)
+      — ai_hours_min: 15, ai_hours_max: 25 (факт ≈1.9 — WORKLOG; commit 9ecadcd)
 - [ ] 6.1 Вкладка «Создать»: бриф, рецепт, параметры (шаблоны card/button/input из studio-theme)
       Модель — `ReadFacade` (рецепты/проекты/настройки); постановка — только `enqueue` (BuildJob),
       ответ `QUEUED <id>`; пустой бриф — отказ с дословным текстом; нет hex, только токены.
