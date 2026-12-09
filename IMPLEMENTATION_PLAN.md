@@ -283,6 +283,24 @@ UI читает фасад В ПРОЦЕССЕ (`ReadFacade`), а не чере�
       DPI 100%/125%, без браузера и движков). 6.1 «Создать» НЕ завершена: нет формы
       ReadFacade, брифа, выбора рецепта, enqueue. — бюджет не закладывался (ретро-приёмка
       WIP); факт — WORKLOG; commit — этот же коммит (см. git log)
+- [x] 6.1b «Создать»: форма поверх `ReadFacade` — выполнено 09.12.2026 (веха B, срез
+      `D:\AI\docs\TODO_PATH.md`). Поля: проект/рецепт (выбор из модели фасада), тема, бриф,
+      разрешённые параметры рецепта (`RecipeInfo::options` — фиксированный пул
+      `create::OPTION_KEYS`, рендерятся только разрешённые); значения/лимиты — из модели/
+      Settings (дефолт count подставляет BuildJob из `Settings::default_count`, UI не
+      дублирует). Submit → payload (паритет C# JsonObject, Program.cs:186) →
+      `ReadFacade::enqueue` (BuildJob — единая точка входа) → «QUEUED {id}»; ошибки
+      дословны (`ApiError` transparent к BuildError, Program.cs:309). start/pause/resume/
+      stop НЕТ (правило 4 — регресс-тест `create_has_no_start_controls`). Wiring:
+      `studio_api::read::open_app` (паритет `daemon::prepare`: ensure_dirs + queue.load —
+      старт создаёт каталог app\queue, Queue.cs:78; без load первая запись падала os error 3);
+      `default_settings_path` — единственный источник (копия studio-cli снята). Тесты:
+      8 юнит (payload/числовые параметры/дословная ошибка/подписи) + 7 headless (ввод →
+      state → enqueue в реальный queue.json фикстуры, пустой бриф — дословно, нет
+      запрещённых кнопок, обе темы); мутация (ключ payload «text»→«idea») — тест покраснел,
+      файл восстановлен (SHA256), повторный прогон зелёный. 6.1 остаётся открытой: пиксельные
+      шаблоны card/button/input из studio-theme + визуальная приёмка (6.5). — бюджет не
+      закладывался (срез вехи B); факт — WORKLOG; commit — этот же коммит (см. git log)
 - [ ] 6.1 Вкладка «Создать»: бриф, рецепт, параметры (шаблоны card/button/input из studio-theme)
       Модель — `ReadFacade` (рецепты/проекты/настройки); постановка — только `enqueue` (BuildJob),
       ответ `QUEUED <id>`; пустой бриф — отказ с дословным текстом; нет hex, только токены.

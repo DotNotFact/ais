@@ -11,8 +11,11 @@
 //! (studio-rs/docs/decisions.md 09.12.2026): это не визуальный токен и не бизнес-константа,
 //! значение закреплено тестом. Шаг сетки, кегли и все цвета по-прежнему только из `studio-theme`.
 
+use std::sync::Arc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, WindowBounds, WindowOptions, px, size};
+use studio_api::read;
 
 use crate::Shell;
 
@@ -51,6 +54,10 @@ pub enum RunError {
 /// [`OnceLock`](std::sync::OnceLock), а не в мутируемой локальной переменной.
 pub fn run(project: &str) -> Result<(), RunError> {
     let project = project.to_owned();
+    // Модель вкладки «Создать» (задача 6.1b): фасад собирается одной сборкой приложения
+    // (паритет старта демона, studio-cli daemon.rs:49–66); путь settings.json общий
+    // с CLI (studio_api::read::default_settings_path — единственный источник).
+    let facade = read::open_app(&read::default_settings_path());
     let outcome = std::sync::Arc::new(std::sync::OnceLock::new());
     let outcome_for_app = std::sync::Arc::clone(&outcome);
     gpui_kit::application().run(move |cx: &mut App| {
@@ -62,7 +69,7 @@ pub fn run(project: &str) -> Result<(), RunError> {
                 ..WindowOptions::default()
             },
             cx,
-            |_, cx| cx.new(|_| Shell::new(project.clone())),
+            |window, cx| cx.new(|cx| Shell::new(project.clone(), Arc::clone(&facade), window, cx)),
         ) {
             Ok(_) => {
                 // set() после первой записи возвращает ошибку — её намеренно нет:

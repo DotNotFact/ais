@@ -1,15 +1,65 @@
-//! Headless UI-тест оболочки (задача 6.0): рендер кадра, клик по вкладке, клик по
-//! переключателю темы, чтение строки статуса через AccessKit-элемент.
+//! Headless UI-тесты оболочки (задача 6.0) и формы «Создать» (задача 6.1b): рендер кадра,
+//! клик по вкладке, ввод в инпуты, постановка в очередь через фасад, чтение строк статуса
+//! через AccessKit-элементы.
 //!
-//! Правило `crates/studio-ui/AGENTS.md`: тест ведёт себя как человек (клик по элементу),
-//! а не вызывает обработчики напрямую.
+//! Правило `crates/studio-ui/AGENTS.md`: тест ведёт себя как человек (клик/ввод по элементу),
+//! а не вызывает обработчики напрямую. Фикстура — реальный временный `AiRoot` (моков нет):
+//! `settings.json` + `app/recipes.json`, очередь — настоящая (образец — фикстура studio-cli 3.7).
+
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, Bounds, TestAppContext, WindowBounds, WindowOptions, px, size};
+use serde_json::Value;
+use studio_api::ReadFacade;
+use studio_core::Settings;
 use studio_ui::Shell;
 
-fn open_shell(cx: &mut TestAppContext) -> gpui_kit::AnyWindowHandle {
+/// Тест-рецепты (минимальный inline-JSON — как в тестах studio-core/studio-cli): photo
+/// (comfy) с опциями aspect/count — форма «Создать» показывает именно их.
+const RECIPES: &str = r#"[
+    { "key": "photo", "title": "Фото", "engine": "comfy", "kind": "Images",
+      "options": [ "aspect", "count" ] }
+]"#;
+
+/// Фикстура: реальный временный `AiRoot` + `settings.json` + `app/recipes.json`; фасад —
+/// одной сборкой приложения (паритет `run()`: `studio_api::read::open_app`). Наносекунды
+/// в имени — уникальность на прогон (урок studio-cli 3.7 MINOR-1: переиспользование PID).
+fn fixture_facade(tag: &str) -> Arc<ReadFacade> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("studio-ui-61b-{nanos}-{tag}"));
+    std::fs::create_dir_all(root.join("app")).expect("временный каталог создаётся");
+    let settings = root.join("settings.json");
+    // AiRoot — временный корень: песочница живая, только здесь и в папках проектов.
+    let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
+    std::fs::write(
+        &settings,
+        serde_json::to_string_pretty(&json).expect("json"),
+    )
+    .expect("settings.json");
+    std::fs::write(root.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
+    studio_api::read::open_app(&settings)
+}
+
+/// Элементы queue.json с диска (реальный файл очереди фикстуры).
+fn queue_items(facade_root: &std::path::Path) -> Vec<Value> {
+    let queue_file = {
+        let s = Settings::load(&facade_root.join("settings.json"));
+        s.queue_file()
+    };
+    let text = std::fs::read_to_string(&queue_file).expect("queue.json существует");
+    let v: Value = serde_json::from_str(&text).expect("queue.json — валидный JSON");
+    v.get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn open_shell(cx: &mut TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
     cx.update(gpui_kit::init);
+    let facade = fixture_facade(tag);
     cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
@@ -20,7 +70,7 @@ fn open_shell(cx: &mut TestAppContext) -> gpui_kit::AnyWindowHandle {
                 ..Default::default()
             },
             cx,
-            |_, cx| cx.new(|_| Shell::new("Общий")),
+            |window, cx| cx.new(|cx| Shell::new("Общий", Arc::clone(&facade), window, cx)),
         )
         .expect("окно оболочки")
         .0
@@ -29,7 +79,7 @@ fn open_shell(cx: &mut TestAppContext) -> gpui_kit::AnyWindowHandle {
 
 #[gpui_kit::test]
 fn shell_switches_tab_and_theme_through_ui(cx: &mut TestAppContext) {
-    let handle = open_shell(cx);
+    let handle = open_shell(cx, "switch");
 
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -63,5 +113,157 @@ fn shell_switches_tab_and_theme_through_ui(cx: &mut TestAppContext) {
             Some("Настройки · Светлая"),
             "вкладка «Настройки» на светлой теме"
         );
+    });
+}
+
+/// Стартовая оболочка: тёмная тема, первая вкладка, шапка проекта (перенесено из юнит-тестов
+/// 6.0: `Shell::new` требует окно и фасад — 6.1b).
+#[gpui_kit::test]
+fn shell_starts_on_first_tab_and_dark_theme(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "start");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Создать · Тёмная"));
+        // Форма «Создать» видна на стартовой вкладке (6.1b).
+        assert!(!window.find_all("create-submit").is_empty());
+    });
+}
+
+/// Переключения темы и вкладки меняют палитру и строку статуса (перенесено из юнит-тестов 6.0).
+#[gpui_kit::test]
+fn select_and_toggle_change_state(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "toggle");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Настройки · Светлая"));
+    });
+}
+
+/// Вкладка «Создать»: ввод темы/брифа и «Поставить в очередь» → «QUEUED {id}», задача
+/// реально в queue.json фикстуры (постановка только через фасад, 6.1b).
+#[gpui_kit::test]
+fn create_form_queues_through_ui(cx: &mut TestAppContext) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("studio-ui-61b-{nanos}-queue"));
+    // Фикстура с предсказуемым корнем — чтобы проверить queue.json на диске.
+    std::fs::create_dir_all(root.join("app")).expect("временный каталог");
+    let settings = root.join("settings.json");
+    let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
+    std::fs::write(
+        &settings,
+        serde_json::to_string_pretty(&json).expect("json"),
+    )
+    .expect("settings");
+    std::fs::write(root.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
+    let facade = studio_api::read::open_app(&settings);
+
+    cx.update(gpui_kit::init);
+    let handle = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(1280.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new("Общий", Arc::clone(&facade), window, cx)),
+        )
+        .expect("окно оболочки")
+        .0
+    });
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Опции выбранного рецепта (aspect/count) — форма показывает только разрешённые.
+        assert!(!window.find_all("create-param-aspect").is_empty());
+        assert!(!window.find_all("create-param-count").is_empty());
+
+        window.click("create-topic", cx);
+        window.input("Коты", cx);
+        window.click("create-brief", cx);
+        window.input("Кот на подоконнике", cx);
+        window.click("create-submit", cx);
+        window.render_frame(cx);
+
+        // Снимок держим в переменной: label() возвращает &str из снимка (E0716).
+        let snapshot = window.find("create-status");
+        let status = snapshot.label().map(str::to_string).unwrap_or_default();
+        assert!(
+            status.starts_with("QUEUED ") && status.len() == "QUEUED ".len() + 8,
+            "статус постановки: {status}"
+        );
+    });
+
+    // Реальный файл очереди фикстуры: ровно одна задача, ждёт ▶ (правило 4).
+    let items = queue_items(&root);
+    assert_eq!(items.len(), 1, "задача реально в queue.json");
+    assert_eq!(items[0]["status"], Value::String("waiting".to_string()));
+}
+
+/// Пустой бриф — отказ `BuildJob` дословно в строке статуса (UI валидацию не дублирует).
+#[gpui_kit::test]
+fn create_empty_brief_refused_verbatim(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "empty-brief");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-topic", cx);
+        window.input("Коты", cx);
+        // Бриф пуст — submit без ввода в create-brief.
+        window.click("create-submit", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("create-status").label(),
+            Some("Напиши или вставь текст задачи."),
+            "отказ BuildJob дословно (Program.cs:309)"
+        );
+    });
+}
+
+/// Негатив по правилу 4: в форме «Создать» НЕТ кнопок start/pause/resume/stop —
+/// ▶ и управление запуском только у владельца.
+#[gpui_kit::test]
+fn create_has_no_start_controls(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "no-start");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for forbidden in [
+            "btn-start",
+            "btn-pause",
+            "btn-resume",
+            "btn-stop",
+            "start",
+            "stop",
+        ] {
+            assert!(
+                window.find_all(forbidden).is_empty(),
+                "запрещённый контрол {forbidden} не должен существовать (правило 4)"
+            );
+        }
+        // Единственное действие формы — постановка в очередь.
+        assert!(!window.find_all("create-submit").is_empty());
+    });
+}
+
+/// Форма «Создать» живёт в обеих темах: переключение темы не ломает инпуты и статус.
+#[gpui_kit::test]
+fn create_form_renders_in_both_themes(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "themes");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!window.find_all("create-topic").is_empty(), "тёмная тема");
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("create-topic").is_empty(),
+            "светлая тема: форма на месте"
+        );
+        assert_eq!(window.find("status").label(), Some("Создать · Светлая"));
     });
 }

@@ -6,6 +6,22 @@
 ## [Unreleased]
 
 ### Добавлено
+- **Задача 6.1b «Создать» — форма поверх `ReadFacade` (09.12.2026, веха B плана
+  восстановления `D:\AI\docs\TODO_PATH.md`).** Вкладка «Создать» оболочки: выбор проекта/
+  рецепта из модели фасада (`ProjectsView`/`recipes()`), тема, бриф, разрешённые параметры
+  рецепта (`RecipeInfo::options`; фиксированный пул `create::OPTION_KEYS`, рендерятся только
+  разрешённые). Submit собирает payload (паритет C# `JsonObject`, Program.cs:186) и зовёт
+  `ReadFacade::enqueue` (BuildJob — единая точка входа): статус «QUEUED {id}» или ошибка
+  дословно (`ApiError` transparent к BuildError; пустой бриф — «Напиши или вставь текст
+  задачи.», Program.cs:309). start/pause/resume/stop в UI НЕТ (правило 4 — регресс-тест).
+  Значения/лимиты — из модели/Settings (дефолт count подставляет BuildJob, UI не дублирует).
+  Wiring приложения: `studio_api::read::open_app` — паритет `daemon::prepare` (ensure_dirs +
+  `queue.load` при старте: каталог `app\queue` создаёт load, Queue.cs:78; без него первая
+  запись очереди падала os error 3 — найдено headless-тестом); `default_settings_path` —
+  единственный источник (локальная копия studio-cli снята). Тесты: 8 юнит + 7 headless
+  (реальный временный AiRoot, моков нет); мутация ключа payload проверена (краснел →
+  восстановлен → зелёный). 6.1 остаётся открытой: пиксельные шаблоны card/button/input +
+  визуальная приёмка (6.5).
 - **paths-gate и ремонт маршрута инструкций (09.12.2026, план восстановления
   `D:\AI\docs\TODO_PATH.md`, P0-A).** Новый гейт `harness/verify.ps1`: в активных
   инструкциях (промпты порта, `AGENTS.md`/`CLAUDE.md` порта и крейтов, у живого корня

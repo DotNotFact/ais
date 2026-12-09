@@ -792,6 +792,46 @@ impl ReadFacade {
     }
 }
 
+// ──────────────────────────── Сборка приложения (6.1b) ────────────────────────────
+
+/// Путь settings.json по умолчанию: каталог exe → родитель (портативный exe живёт в
+/// каталоге приложения, settings.json — в корне AI). Единственный источник — studio-cli
+/// использует эту функцию вместо своей копии (задача 6.1b, дубли сняты).
+#[must_use]
+pub fn default_settings_path() -> PathBuf {
+    match std::env::current_exe() {
+        Ok(exe) => exe.parent().and_then(std::path::Path::parent).map_or_else(
+            || PathBuf::from("settings.json"),
+            |dir| dir.join("settings.json"),
+        ),
+        Err(_) => PathBuf::from("settings.json"),
+    }
+}
+
+/// Фасад приложения по пути settings.json (паритет старта демона, studio-cli
+/// daemon.rs:49–66): `Settings::load` → `JobQueue::default_with_file` → [`ReadFacade::open`]
+/// → старт-операции демона (`ensure_dirs` + `queue.load`). Окно UI (задача 6.1b) и CLI
+/// собирают фасад одной сборкой — второго кода wiring нет.
+///
+/// Числа и пути — из [`Settings`] (конфиг); очередь — экземпляр процесса (правило
+/// «очередь только через API [`studio_queue::JobQueue`]»).
+///
+/// Старт-операции (паритет C# Program.cs:56 / `daemon::prepare`): `ensure_dirs`
+/// (logs/runs) и `queue.load` — битый/отсутствующий файл → пустая очередь (владелец
+/// стартует молча пустым, Queue.cs:80–84); `load` создаёт каталог `app\queue`
+/// (Queue.cs:78) — без него первая запись очереди падает (os error 3). Ошибки
+/// намеренно не фатальны для окна: сбой диска всплывёт на первой постановке
+/// (`enqueue` → `save`), окно UI не демон.
+#[must_use]
+pub fn open_app(settings_path: &Path) -> Arc<ReadFacade> {
+    let settings = Settings::load(settings_path);
+    let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+    let facade = ReadFacade::open(settings, Arc::clone(&queue));
+    let _ = facade.settings().ensure_dirs();
+    let _ = queue.load(&|payload| facade.restore(payload));
+    Arc::new(facade)
+}
+
 // ──────────────────────── Glue BuildJob (образец make.rs 3.7) ────────────────────────
 //
 // studio-core — чистый домен (FS-факты параметром, урок 3.2); фасад (api) — законное место

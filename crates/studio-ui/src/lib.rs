@@ -16,11 +16,19 @@
 
 mod app;
 
-pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run};
+pub mod create;
 
+pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run};
+pub use create::{FormData, OPTION_KEYS, option_label, status_text};
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestSupportExt;
-use gpui_kit::{Context, Render, SharedString, Window, div, px, rgb};
+use gpui_kit::{Context, Entity, Render, SharedString, Window, div, px, rgb};
+use studio_api::ReadFacade;
 use studio_theme::{Palette, Theme, tokens};
 
 /// Шесть воркспейсов = шесть вкладок окна (parity-map:83): шапка с проектами + вкладки.
@@ -133,20 +141,54 @@ pub fn gpui_color(color: studio_theme::Color) -> gpui_kit::Rgba {
     rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
 }
 
-/// Оболочка окна: шапка (проект + тема), строка вкладок, пустое состояние вкладки.
+/// Оболочка окна: шапка (проект + тема), строка вкладок, содержимое вкладки.
+/// «Создать» (задача 6.1b) — форма поверх [`ReadFacade`]; остальные вкладки — пустые
+/// состояния до задач 6.2–6.4.
 pub struct Shell {
     tab: Tab,
     theme: Theme,
     project: SharedString,
+    /// Модель вкладки «Создать» (задача 6.1b): проекты/рецепты/настройки и постановка —
+    /// только через фасад (ui → core+theme+api; `JSON` и `BuildJob` напрямую — нет).
+    facade: Arc<ReadFacade>,
+    /// Инпуты формы «Создать»: тема, бриф и фиксированный пул параметров
+    /// ([`create::OPTION_KEYS`]); рендерятся только разрешённые выбранным рецептом.
+    topic_input: Entity<InputState>,
+    brief_input: Entity<InputState>,
+    param_inputs: BTreeMap<String, Entity<InputState>>,
+    /// Выбранные проект (имя) и рецепт (ключ) — из модели фасада, не из UI-литералов.
+    selected_project: SharedString,
+    selected_recipe: SharedString,
+    /// Строка статуса «Создать»: «QUEUED {id}» или ошибка дословно ([`create::status_text`]).
+    create_status: SharedString,
 }
 
 impl Shell {
     /// Оболочка на тёмной теме (тема по умолчанию — `studio_theme::THEME_DEFAULT`).
-    pub fn new(project: impl Into<SharedString>) -> Self {
+    /// Модель «Создать» — [`ReadFacade`] (задача 6.1b): инпуты создаются здесь, выбор
+    /// проекта/рецепта — из модели фасада (активный проект, первый рецепт).
+    pub fn new(
+        project: impl Into<SharedString>,
+        facade: Arc<ReadFacade>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut param_inputs = BTreeMap::new();
+        for key in create::OPTION_KEYS {
+            param_inputs.insert(key.to_string(), cx.new(|cx| InputState::new(window, cx)));
+        }
+        let (selected_project, selected_recipe) = initial_selections(&facade);
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
             project: project.into(),
+            facade,
+            topic_input: cx.new(|cx| InputState::new(window, cx)),
+            brief_input: cx.new(|cx| InputState::new(window, cx)),
+            param_inputs,
+            selected_project: SharedString::from(selected_project),
+            selected_recipe: SharedString::from(selected_recipe),
+            create_status: SharedString::new(""),
         }
     }
 
@@ -200,6 +242,40 @@ fn step(index: usize) -> gpui_kit::Pixels {
 /// Кегль типографической шкалы (`tokens::TYPE_SCALE_PX`) в пикселях.
 fn font(index: usize) -> gpui_kit::Pixels {
     px(f32::from(tokens::TYPE_SCALE_PX[index]))
+}
+
+/// Цвета кнопки выбора: выбранная — на поверхности, остальные — приглушённые
+/// (тот же приём, что у строки вкладок).
+fn pick_colors(
+    selected: bool,
+    palette: Palette,
+) -> (
+    studio_theme::Color,
+    studio_theme::Color,
+    studio_theme::Color,
+) {
+    if selected {
+        (palette.surface, palette.text, palette.line)
+    } else {
+        (palette.bg2, palette.muted, palette.bg2)
+    }
+}
+
+/// Начальный выбор формы «Создать» (задача 6.1b) — из модели фасада, не из UI-литералов:
+/// активный проект реестра (`ProjectsView::active`), первый рецепт (`recipes()`).
+fn initial_selections(facade: &ReadFacade) -> (String, String) {
+    let projects = facade.projects();
+    let project = projects
+        .projects
+        .iter()
+        .find(|p| p.id == projects.active)
+        .or_else(|| projects.projects.first())
+        .map_or_else(String::new, |p| p.name.clone());
+    let recipe = facade
+        .recipes()
+        .first()
+        .map_or_else(String::new, |r| r.key.clone());
+    (project, recipe)
 }
 
 impl Shell {
@@ -264,9 +340,10 @@ impl Shell {
         row
     }
 
-    /// Содержимое вкладки: пустое состояние до задач 6.1–6.4.
-    fn content(&self, palette: Palette) -> impl IntoElement {
-        div()
+    /// Содержимое вкладки: «Создать» (задача 6.1b) — форма поверх [`ReadFacade`];
+    /// остальные вкладки — пустое состояние до задач 6.2–6.4.
+    fn content(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut panel = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -274,14 +351,205 @@ impl Shell {
             .p(step(4))
             .bg(gpui_color(palette.bg2))
             .border_1()
-            .border_color(gpui_color(palette.line))
-            .child(div().text_size(font(3)).child(self.tab.label()))
-            .child(
+            .border_color(gpui_color(palette.line));
+        if self.tab == Tab::Create {
+            // Форма «Создать» (6.1b): выбор проекта/рецепта (модель фасада), тема, бриф,
+            // разрешённые параметры рецепта, «Поставить в очередь». start/pause/resume/stop
+            // НЕТ (правило 4 — ▶ и управление запуском только у владельца).
+            panel = panel
+                .child(self.project_row(palette, cx))
+                .child(self.recipe_row(palette, cx))
+                .child(Self::text_input_row(
+                    "Тема",
+                    "create-topic",
+                    &self.topic_input,
+                ))
+                .child(Self::text_input_row(
+                    "Бриф",
+                    "create-brief",
+                    &self.brief_input,
+                ))
+                .child(self.param_row(palette, cx))
+                .child(Self::submit_button(palette, cx))
+                .child(self.create_status_line(palette));
+        } else {
+            // Пустое состояние вкладки (6.2–6.4).
+            panel = panel
+                .child(div().text_size(font(3)).child(self.tab.label()))
+                .child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child(self.tab.hint()),
+                );
+        }
+        panel
+    }
+
+    /// Строка выбора проекта: имена из `ProjectsView` (модель фасада, не UI-литералы).
+    fn project_row(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div().flex().gap(step(2));
+        for (i, project) in self.facade.projects().projects.iter().enumerate() {
+            let name = project.name.clone();
+            let label = SharedString::from(name.clone());
+            let selected = project.name == *self.selected_project;
+            let (bg, fg, line) = pick_colors(selected, palette);
+            row = row.child(
                 div()
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child(self.tab.hint()),
-            )
+                    .id(format!("project-{i}"))
+                    .role(gpui_kit::Role::Button)
+                    .test_support()
+                    .aria_label(name.clone())
+                    .px(step(4))
+                    .py(step(1))
+                    .bg(gpui_color(bg))
+                    .text_color(gpui_color(fg))
+                    .border_1()
+                    .border_color(gpui_color(line))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_project = SharedString::from(name.clone());
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        row
+    }
+
+    /// Строка выбора рецептов: ключ/заголовок из `recipes()` (модель фасада).
+    fn recipe_row(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div().flex().gap(step(2));
+        for (i, recipe) in self.facade.recipes().iter().enumerate() {
+            let key = recipe.key.clone();
+            let title = recipe.title.clone();
+            let selected = recipe.key == *self.selected_recipe;
+            let (bg, fg, line) = pick_colors(selected, palette);
+            row = row.child(
+                div()
+                    .id(format!("recipe-{i}"))
+                    .role(gpui_kit::Role::Button)
+                    .test_support()
+                    .aria_label(title.clone())
+                    .px(step(4))
+                    .py(step(1))
+                    .bg(gpui_color(bg))
+                    .text_color(gpui_color(fg))
+                    .border_1()
+                    .border_color(gpui_color(line))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_recipe = SharedString::from(key.clone());
+                        cx.notify();
+                    }))
+                    .child(title),
+            );
+        }
+        row
+    }
+
+    /// Текстовый инпут формы: подпись + `Input` (значение читается при submit).
+    fn text_input_row(
+        label: &'static str,
+        id: &'static str,
+        input: &Entity<InputState>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(1))
+            .child(div().text_size(font(1)).child(label))
+            .child(Input::new(input).id(id).aria_label(label).w(px(320.)))
+    }
+
+    /// Инпуты разрешённых параметров выбранного рецепта (`RecipeInfo::options`):
+    /// пул фиксирован ([`create::OPTION_KEYS`]), рендерятся только разрешённые.
+    fn param_row(&self, _palette: Palette, _cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div().flex().flex_col().gap(step(2));
+        for key in self.selected_recipe_options() {
+            let label = create::option_label(&key);
+            if let Some(input) = self.param_inputs.get(&key) {
+                row = row.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .child(div().text_size(font(1)).child(label))
+                        .child(
+                            Input::new(input)
+                                .id(format!("create-param-{key}"))
+                                .aria_label(label)
+                                .w(px(320.)),
+                        ),
+                );
+            }
+        }
+        row
+    }
+
+    /// Кнопка «Поставить в очередь» — единственное действие формы (правило 4: ▶ у владельца).
+    fn submit_button(palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("create-submit")
+            .role(gpui_kit::Role::Button)
+            .test_support()
+            .aria_label("Поставить в очередь")
+            .px(step(4))
+            .py(step(1))
+            .bg(gpui_color(palette.surface))
+            .text_color(gpui_color(palette.text))
+            .border_1()
+            .border_color(gpui_color(palette.line))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.submit(cx);
+            }))
+            .child("Поставить в очередь")
+    }
+
+    /// Строка статуса «Создать»: «QUEUED {id}» или ошибка дословно (AccessKit-роль Status).
+    fn create_status_line(&self, palette: Palette) -> impl IntoElement {
+        div()
+            .id("create-status")
+            .role(gpui_kit::Role::Status)
+            .test_support()
+            .aria_label(self.create_status.clone())
+            .text_size(font(1))
+            .text_color(gpui_color(palette.muted))
+            .child(self.create_status.clone())
+    }
+
+    /// Опции выбранного рецепта (`RecipeInfo::options`) — форма показывает только их;
+    /// рецепт не найден — пустой список (неизвестный рецепт откажет `BuildJob` дословно).
+    fn selected_recipe_options(&self) -> Vec<String> {
+        self.facade
+            .recipes()
+            .iter()
+            .find(|r| r.key == *self.selected_recipe)
+            .map_or_else(Vec::new, |r| r.options.clone())
+    }
+
+    /// Постановка в очередь (задача 6.1b): значения из `InputState` → payload →
+    /// [`ReadFacade::enqueue`] (`BuildJob` — единая точка входа; дефолт count подставляет
+    /// `BuildJob` из `Settings::default_count` — UI число не дублирует). Статус —
+    /// «QUEUED {id}» или ошибка дословно ([`create::status_text`]); валидацию UI не дублирует.
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let mut params = BTreeMap::new();
+        for key in self.selected_recipe_options() {
+            if let Some(input) = self.param_inputs.get(&key) {
+                params.insert(key, input.read(cx).value().to_string());
+            }
+        }
+        let form = FormData {
+            project: self.selected_project.to_string(),
+            recipe: self.selected_recipe.to_string(),
+            topic: self.topic_input.read(cx).value().to_string(),
+            brief: self.brief_input.read(cx).value().to_string(),
+            params,
+        };
+        let result = self.facade.enqueue(&form.to_payload());
+        self.create_status = SharedString::from(create::status_text(&result));
+        cx.notify();
     }
 
     /// Строка статуса (AccessKit-роль Status) — на ней стоят headless-тесты.
@@ -311,7 +579,7 @@ impl Render for Shell {
             .p(step(4))
             .child(self.header(palette, cx))
             .child(self.tab_row(palette, cx))
-            .child(self.content(palette))
+            .child(self.content(palette, cx))
             .child(self.status_line(palette))
     }
 }
@@ -331,27 +599,8 @@ mod tests {
         }
     }
 
-    /// Стартовая оболочка: тёмная тема, первая вкладка, шапка проекта.
-    #[test]
-    fn shell_starts_on_first_tab_and_dark_theme() {
-        let shell = Shell::new("Общий");
-        assert_eq!(shell.tab(), Tab::Create);
-        assert_eq!(shell.theme(), Theme::Dark);
-        assert_eq!(shell.palette(), Palette::DARK);
-        assert_eq!(shell.status_text(), "Создать · Тёмная");
-    }
-
-    /// Переключения темы и вкладки меняют палитру и строку статуса.
-    #[test]
-    fn select_and_toggle_change_state() {
-        let mut shell = Shell::new("Общий");
-        shell.select(Tab::Settings);
-        shell.toggle_theme();
-        assert_eq!(shell.tab(), Tab::Settings);
-        assert_eq!(shell.theme(), Theme::Light);
-        assert_eq!(shell.palette(), Palette::LIGHT);
-        assert_eq!(shell.status_text(), "Настройки · Светлая");
-    }
+    // Состояние Shell (стартовая вкладка/тема, переключения) проверяется headless-тестами
+    // tests/ui.rs: Shell::new требует окно и фасад (задача 6.1b), юнит-тест без окна не собрать.
 
     /// Цвет-конвертер точно раскладывает каналы (bg dark = 17/17/2b).
     #[test]

@@ -18,6 +18,10 @@ path = "src/bin/aistudio-rs-ui.rs"
 gpui-kit = { workspace = true, features = ["test-support"] }
 # Типизированные ошибки библиотеки (studio-rs/AGENTS.md: в либах — thiserror).
 thiserror = "2"
+# Payload формы «Создать» (задача 6.1b) — C# JsonObject = serde_json::Map (паритет
+# Program.cs:186); то же объявление, что у studio-core (preserve_order — порядок ключей
+# payload как у C#); крейт уже в lockfile, новых зависимостей нет.
+serde_json = { version = "1", features = ["preserve_order"] }
 studio-api = { path = "../studio-api" }
 studio-core = { path = "../studio-core" }
 studio-theme = { path = "../studio-theme" }

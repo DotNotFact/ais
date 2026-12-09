@@ -23,7 +23,6 @@ mod daemon;
 mod make;
 mod mcp;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -83,15 +82,9 @@ fn parse_invocation(args: &[String]) -> Invocation {
 /// Путь settings.json (C# Settings.cs:89–91: `AppContext.BaseDirectory\..\settings.json` —
 /// `bin\aistudio.exe` → `app\settings.json`). Портативный exe: каталог exe → родитель.
 /// `current_exe` не удался (практически невозможно) — `settings.json` от текущего каталога.
-fn default_settings_path() -> PathBuf {
-    match std::env::current_exe() {
-        Ok(exe) => exe.parent().and_then(std::path::Path::parent).map_or_else(
-            || PathBuf::from("settings.json"),
-            |dir| dir.join("settings.json"),
-        ),
-        Err(_) => PathBuf::from("settings.json"),
-    }
-}
+// Путь settings.json по умолчанию — общий источник studio_api::read::default_settings_path
+// (задача 6.1b: дубли сняты; правило «REST + CLI-команды не дублируют логику»).
+use studio_api::read::default_settings_path;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

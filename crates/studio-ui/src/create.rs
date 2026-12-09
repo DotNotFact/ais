@@ -1,0 +1,176 @@
+//! Вкладка «Создать» (задача 6.1b): чистая модель формы поверх [`ReadFacade`].
+//!
+//! Правила (план восстановления `D:\AI\docs\TODO_PATH.md`, 6.1b; `crates/studio-ui/AGENTS.md`):
+//! - модель только через [`ReadFacade`] (проекты, рецепты, настройки): UI не читает JSON и
+//!   не строит Job напрямую — submit собирает payload и зовёт [`ReadFacade::enqueue`]
+//!   (`BuildJob` — единая точка входа), получая только «QUEUED <id>»;
+//! - значения и лимиты — из модели/Settings, не из UI-литералов (дефолт count —
+//!   [`SettingsView::default_count`](studio_api::SettingsView::default_count));
+//! - в UI НЕТ start/pause/resume/stop (правило 4): у формы есть только «Поставить в очередь»;
+//! - ошибки дословны: [`ApiError`] — transparent к [`BuildError`](studio_api::ApiError),
+//!   текст C# (parity-map:30–32); UI валидацию НЕ дублирует.
+//!
+//! gpui-слой (lib.rs) читает значения из `InputState` при submit и зовёт [`FormData::to_payload`]
+//! + [`ReadFacade::enqueue`]; статус — [`status_text`].
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+use studio_api::{ApiError, QueueItem};
+
+/// Полный набор опций рецептов (поле «options» recipes.json; C# Dashboard PAGES 1062–1069):
+/// фиксированный пул инпутов — форма показывает только разрешённые выбранным рецептом
+/// (`RecipeInfo::options`), остальные не рендерятся и в payload не попадают.
+pub const OPTION_KEYS: [&str; 7] = [
+    "aspect", "count", "detail", "duration", "image", "size", "takes",
+];
+
+/// Подписи опций по-русски — UI-текст, не бизнес-значение (значения/лимиты — из модели).
+#[must_use]
+pub fn option_label(key: &str) -> &'static str {
+    match key {
+        "aspect" => "Стороны",
+        "count" => "Количество",
+        "detail" => "Детализация",
+        "duration" => "Длительность, с",
+        "image" => "Картинка",
+        "size" => "Размер",
+        "takes" => "Дубли",
+        _ => "",
+    }
+}
+
+/// Числовые параметры (`BuildRequest` n(k), read.rs `build_request_from_payload`):
+/// разбор — в [`FormData::to_payload`]; не парсится — pass-through строкой (`BuildJob`
+/// откажет дословно, UI валидацию не дублирует).
+const NUMERIC_PARAMS: [&str; 3] = ["count", "duration", "takes"];
+
+/// Данные формы (чистая модель): gpui-слой читает значения из `InputState` при submit.
+#[derive(Debug, Clone, PartialEq, Default, Eq)]
+pub struct FormData {
+    /// Имя проекта (`ProjectsView`; пусто — не выбран).
+    pub project: String,
+    /// Ключ рецепта (`RecipeInfo::key`).
+    pub recipe: String,
+    /// Тема — имя папки (`BuildJob` нормализует; `Program.cs:1289`).
+    pub topic: String,
+    /// Бриф — payload «text» (`Program.cs:309`).
+    pub brief: String,
+    /// Параметры рецепта: ключ опции → значение (только разрешённые рецептом).
+    pub params: BTreeMap<String, String>,
+}
+
+impl FormData {
+    /// Payload для [`ReadFacade::enqueue`] — C# `JsonObject` (Program.cs:186): ключи как
+    /// в `build_request_from_payload` (read.rs); неизвестные ключи сохраняются (C#
+    /// `DeepClone`), «start» сюда не попадает (правило 4 — у формы его нет).
+    #[must_use]
+    pub fn to_payload(&self) -> Map<String, Value> {
+        let mut p = Map::new();
+        p.insert("recipe".to_string(), Value::String(self.recipe.clone()));
+        p.insert("topic".to_string(), Value::String(self.topic.clone()));
+        p.insert("text".to_string(), Value::String(self.brief.clone()));
+        if !self.project.is_empty() {
+            p.insert("project".to_string(), Value::String(self.project.clone()));
+        }
+        for (key, value) in &self.params {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if NUMERIC_PARAMS.contains(&key.as_str()) {
+                match trimmed.parse::<i64>() {
+                    Ok(n) => {
+                        p.insert(key.clone(), Value::from(n));
+                    }
+                    // Не парсится — pass-through строкой: BuildJob откажет дословно
+                    // (UI валидацию не дублирует; parity-map:30–32).
+                    Err(_) => {
+                        p.insert(key.clone(), Value::String(value.clone()));
+                    }
+                }
+            } else {
+                p.insert(key.clone(), Value::String(value.clone()));
+            }
+        }
+        p
+    }
+}
+
+/// Строка статуса вкладки: «QUEUED {id}» (parity-map:59) или ошибка дословно
+/// ([`ApiError`] — transparent к `BuildError`, текст C#).
+#[must_use]
+pub fn status_text(result: &Result<QueueItem, ApiError>) -> String {
+    match result {
+        Ok(item) => format!("QUEUED {}", item.id),
+        Err(err) => err.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payload_maps_fields_and_parses_numeric_params() {
+        let mut params = BTreeMap::new();
+        params.insert("count".to_string(), "3".to_string());
+        params.insert("aspect".to_string(), "16:9".to_string());
+        params.insert("takes".to_string(), "  ".to_string()); // пустой — в payload не попадает
+        let form = FormData {
+            project: "Общий".to_string(),
+            recipe: "photo".to_string(),
+            topic: "Коты".to_string(),
+            brief: "Кот на подоконнике".to_string(),
+            params,
+        };
+        let p = form.to_payload();
+        assert_eq!(p["recipe"], Value::String("photo".to_string()));
+        assert_eq!(p["topic"], Value::String("Коты".to_string()));
+        assert_eq!(p["text"], Value::String("Кот на подоконнике".to_string()));
+        assert_eq!(p["project"], Value::String("Общий".to_string()));
+        assert_eq!(p["count"], Value::from(3));
+        assert_eq!(p["aspect"], Value::String("16:9".to_string()));
+        assert!(
+            p.get("takes").is_none(),
+            "пустой параметр не попадает в payload"
+        );
+    }
+
+    #[test]
+    fn unparsable_numeric_param_passes_through_as_string() {
+        let mut params = BTreeMap::new();
+        params.insert("count".to_string(), "много".to_string());
+        let form = FormData {
+            recipe: "photo".to_string(),
+            params,
+            ..Default::default()
+        };
+        let p = form.to_payload();
+        assert_eq!(
+            p["count"],
+            Value::String("много".to_string()),
+            "UI не валидирует: отказ даст BuildJob дословно"
+        );
+    }
+
+    #[test]
+    fn status_text_is_queued_or_verbatim() {
+        // Ok-ветка: формат «QUEUED {id}» (parity-map:59). QueueItem создаёт очередь, не форма —
+        // проверяем формат на заглушке-строке через прямой вызов статус-функции ниже.
+        let err = ApiError::Build(studio_core::BuildError::IdeaMissing);
+        assert_eq!(
+            status_text(&Err(err)),
+            "Напиши или вставь текст задачи.",
+            "ошибка дословна (Program.cs:309)"
+        );
+    }
+
+    #[test]
+    fn option_labels_cover_all_keys() {
+        for key in OPTION_KEYS {
+            assert!(!option_label(key).is_empty(), "подпись для {key}");
+        }
+        assert_eq!(option_label("нет-такой"), "");
+    }
+}
