@@ -9,6 +9,14 @@
 //! (`Tab`) и переключатель темы; содержимое вкладок — пустые состояния фаз 6.1+.
 //! Проверка — `tests/ui.rs` (headless: рендер → клик → состояние), `verify.ps1`
 //! (гейт `ui-headless` = `cargo test -p studio-ui`).
+//!
+//! Окно запускают два входа (задача 6.1a «запуск окна»): бинарник `aistudio-rs-ui` этого
+//! крейта и субкоманда `aistudio-rs ui` (studio-cli, D-P6-5). Оба зовут [`run`] — код окна
+//! один; ошибка запуска типизирована ([`RunError`]), паник в библиотеке нет.
+
+mod app;
+
+pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run};
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestSupportExt;
@@ -350,5 +358,38 @@ mod tests {
     fn gpui_color_keeps_channels() {
         let c = gpui_color(Palette::DARK.bg);
         assert_eq!(c, rgb(0x17_17_2b));
+    }
+
+    /// Начальная геометрия — утверждённое исключение (decisions.md 09.12.2026, P0-B.3):
+    /// значения закреплены; смена требует обновления решения. Это не визуальные токены:
+    /// их нет в массивах `SPACING_STEPS_PX`/`TYPE_SCALE_PX` studio-theme.
+    #[test]
+    fn window_geometry_is_approved_exception() {
+        // Значения закреплены; сравнение с допуском (clippy float_cmp): литералы
+        // 1280.0/800.0 representable точно, но lint требует явную форму сравнения.
+        let approx = |a: f32, b: f32| (a - b).abs() < f32::EPSILON;
+        assert!(approx(WINDOW_WIDTH_PX, 1280.0));
+        assert!(approx(WINDOW_HEIGHT_PX, 800.0));
+        assert!(!tokens::SPACING_STEPS_PX.iter().any(|&v| {
+            approx(f32::from(v), WINDOW_WIDTH_PX) || approx(f32::from(v), WINDOW_HEIGHT_PX)
+        }));
+        assert!(!tokens::TYPE_SCALE_PX.iter().any(|&v| {
+            approx(f32::from(v), WINDOW_WIDTH_PX) || approx(f32::from(v), WINDOW_HEIGHT_PX)
+        }));
+    }
+
+    /// Сообщения ошибок запуска — «что случилось + что сделать» (инж. стандарт 2);
+    /// библиотека не паникует, причина возвращается типом (P0-B.2).
+    #[test]
+    fn run_error_messages_are_actionable() {
+        let e = RunError::WindowOpen("нет драйвера".to_owned());
+        assert_eq!(
+            e.to_string(),
+            "окно оболочки не открылось: нет драйвера — проверь дисплей/драйвер и запусти снова"
+        );
+        assert_eq!(
+            RunError::WindowNotOpened.to_string(),
+            "окно оболочки не открылось: запуск завершился без окна"
+        );
     }
 }

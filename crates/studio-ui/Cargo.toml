@@ -5,10 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 description = "GPUI-приложение: воркспейсы, компоненты (gpui-kit + пиксельные), только токены"
 
+# Бинарник окна (задача 6.1a «запуск окна»): `studio_ui::run` в отдельном exe, без CLI.
+[[bin]]
+name = "aistudio-rs-ui"
+path = "src/bin/aistudio-rs-ui.rs"
+
 [dependencies]
 # test-support включён и в обычной зависимости (D-P6-2): без него у элемента нет
 # регистрации ElementId для headless-теста, а дублировать вид ради теста — хуже.
 gpui-kit = { workspace = true, features = ["test-support"] }
+# Типизированные ошибки библиотеки (studio-rs/AGENTS.md: в либах — thiserror).
+thiserror = "2"
 studio-api = { path = "../studio-api" }
 studio-core = { path = "../studio-core" }
 studio-theme = { path = "../studio-theme" }

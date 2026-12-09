@@ -253,3 +253,13 @@
   `ui → theme` не разворачивается в `theme → gpui`).
   | тимлид (приёмка 6.0, 08.12.2026) | IMPLEMENTATION_PLAN (Фаза 6); Cargo.toml; crates/studio-ui;
   crates/studio-theme; rust-lang #142312; опыт сборки gpui-kit 0.13 → E0658
+- 2026-12-09 | Начальная геометрия окна (1280×800 px) — формально утверждённое исключение из
+  правила «числа — только из config»: именованные константы `WINDOW_WIDTH_PX`/`WINDOW_HEIGHT_PX`
+  в `crates/studio-ui/src/app.rs`, НЕ в `Settings` и не в токенах темы | владелец (план
+  восстановления `D:\AI\docs\TODO_PATH.md`, P0-B.3 — вариант «формально утвердить исключение») |
+  размер окна — параметр запуска, а не бизнес-константа и не визуальный токен (в массивы
+  `SPACING_STEPS_PX`/`TYPE_SCALE_PX` не входит); значение закреплено тестом
+  `window_geometry_is_approved_exception` — смена значения требует обновления этого решения.
+  Там же P0-B.2: `studio_ui::run` возвращает типизированный `RunError` вместо `.expect`
+  (библиотека не паникует); задача принята как 6.1a «запуск окна», 6.1 «Создать» НЕ завершена
+  | IMPLEMENTATION_PLAN (Фаза 6, 6.1a); crates/studio-ui; D:\AI\docs\TODO_PATH.md

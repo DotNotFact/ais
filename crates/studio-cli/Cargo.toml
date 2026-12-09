@@ -20,6 +20,9 @@ studio-queue = { path = "../studio-queue" }
 # живого ReadFacade; CLI ходит к нему по HTTP. Зависимость только у бинаря (сборка
 # агрегата), циклов нет: studio-api зависит от core+queue, не от cli.
 studio-api = { path = "../studio-api" }
+# Задача 6.1a «запуск окна»: `ui` — окно оболочки в этом же процессе (`studio_ui::run`, D-P6-5).
+# Тот же запуск даёт бинарник `aistudio-rs-ui` из studio-ui; код окна один.
+studio-ui = { path = "../studio-ui" }
 # queue.json — тот же serde_json, что у studio-queue; preserve_order — порядок ключей
 # payload как у C# JsonObject (System.Text.Json.Nodes хранит порядок вставки).
 serde_json = { version = "1", features = ["preserve_order"] }

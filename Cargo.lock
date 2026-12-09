@@ -6778,6 +6778,7 @@ dependencies = [
  "studio-api",
  "studio-core",
  "studio-queue",
+ "studio-ui",
 ]
 
 [[package]]
@@ -6837,6 +6838,7 @@ dependencies = [
  "studio-api",
  "studio-core",
  "studio-theme",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

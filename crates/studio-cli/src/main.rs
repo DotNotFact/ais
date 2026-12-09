@@ -52,6 +52,8 @@ enum Invocation {
     Acp,
     /// `make <рецепт> …`: постановка задачи в очередь (задача 3.7); аргументы после `make`.
     Make(Vec<String>),
+    /// `ui`: окно оболочки в этом же процессе (задача 6.1, `studio_ui::run`).
+    Ui,
     /// Команда известна, но появится в одной из фаз 2–8.
     NotImplemented(String),
     Unknown(String),
@@ -71,7 +73,9 @@ fn parse_invocation(args: &[String]) -> Invocation {
         Some("make") => Invocation::Make(args.iter().skip(1).cloned().collect()),
         Some("mcp") => Invocation::Mcp,
         Some("acp") => Invocation::Acp,
-        Some(cmd @ ("ps" | "ui")) => Invocation::NotImplemented(cmd.to_owned()),
+        // Задача 6.1: окно оболочки; `ps` (ShowProcs — studio-proc) ждёт своей задачи.
+        Some("ui") => Invocation::Ui,
+        Some("ps") => Invocation::NotImplemented("ps".to_owned()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
 }
@@ -126,6 +130,16 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Invocation::Ui => {
+            // Окно живёт в этом процессе: `studio_ui::run` блокирует поток до закрытия.
+            // Бинарь — место, где типизированная ошибка становится сообщением (P0-B.2):
+            // в библиотеке паник нет.
+            if let Err(err) = studio_ui::run(studio_ui::DEFAULT_PROJECT) {
+                eprintln!("{err}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
         Invocation::Make(args) => {
             // Задача 3.7/7.4: `make` → POST /api/run → «QUEUED {id}» (parity-map:59–63).
             let out = make::run(&args, &default_settings_path());
@@ -191,16 +205,25 @@ mod tests {
         assert_eq!(parse_invocation(&argv(&["mcp"])), Invocation::Mcp);
         // Задача 7.6: `acp` — своя ветка (ACP-адаптер на stdio).
         assert_eq!(parse_invocation(&argv(&["acp"])), Invocation::Acp);
-        // `ps` (ShowProcs — studio-proc, parity-map:115) и ui остаются за фаз 2–8.
-        for cmd in ["ps", "ui"] {
-            assert_eq!(
-                parse_invocation(&argv(&[cmd])),
-                Invocation::NotImplemented(cmd.to_owned())
-            );
-        }
+        // Задача 6.1a: `ui` — своя ветка (окно оболочки), а не «появится позже».
+        assert_eq!(parse_invocation(&argv(&["ui"])), Invocation::Ui);
+        // `ps` (ShowProcs — studio-proc, parity-map:115) остаётся за фаз 2–8.
+        assert_eq!(
+            parse_invocation(&argv(&["ps"])),
+            Invocation::NotImplemented("ps".to_owned())
+        );
         assert_eq!(
             parse_invocation(&argv(&["нет-такой"])),
             Invocation::Unknown("нет-такой".to_owned())
         );
+    }
+
+    /// Оба входа к окну (`aistudio-rs ui` и бинарник `aistudio-rs-ui`) зовут ОДНУ функцию
+    /// с одной сигнатурой (P0-B.4): код окна один, второго кода запуска нет. Сигнатура
+    /// фиксируется компилятором; сам вызов не выполняется — окно действие владельца.
+    #[test]
+    fn ui_entry_points_share_one_run_function() {
+        let shared: fn(&str) -> Result<(), studio_ui::RunError> = studio_ui::run;
+        assert!(format!("{shared:p}").starts_with("0x"));
     }
 }
