@@ -267,3 +267,47 @@ fn create_form_renders_in_both_themes(cx: &mut TestAppContext) {
         assert_eq!(window.find("status").label(), Some("Создать · Светлая"));
     });
 }
+
+/// Некорректный бриф (MINOR-2 ревью 09.12.2026): непустой, но < 4 букв/цифр →
+/// `IdeaTooShort` дословно (`Program.cs:311–312`; `build_job.rs:500–501`) — второй
+/// вариант отказа `BuildJob` после `IdeaMissing`.
+#[gpui_kit::test]
+fn create_short_brief_refused_verbatim(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "short-brief");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-topic", cx);
+        window.input("Коты", cx);
+        window.click("create-brief", cx);
+        window.input("аб", cx);
+        window.click("create-submit", cx);
+        window.render_frame(cx);
+        let snapshot = window.find("create-status");
+        assert_eq!(
+            snapshot.label(),
+            Some("Текст «аб» слишком короткий — похоже на случайное нажатие. Допиши задачу или нажми «Запустить всё равно»."),
+            "отказ BuildJob дословно (Program.cs:312)"
+        );
+    });
+}
+
+/// Tab-порядок полей формы (контракт 6.1b «focus/tab order»): Tab переводит фокус
+/// с поля на поле — клавиатурный путь ввода, не только клик.
+#[gpui_kit::test]
+fn create_form_tab_order_moves_focus(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "tab-order");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Клик ставит фокус на первое поле формы.
+        window.click("create-topic", cx);
+        assert_eq!(window.find("create-topic").focused(), Some(true));
+        // Tab — фокус уходит на следующее поле (бриф).
+        window.press("tab", cx);
+        assert_eq!(
+            window.find("create-brief").focused(),
+            Some(true),
+            "Tab переводит фокус с темы на бриф"
+        );
+        // Обратно Shift+Tab не проверяем: полный клавиатурный проход — приёмка 6.5.
+    });
+}

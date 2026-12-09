@@ -41,8 +41,9 @@ pub fn option_label(key: &str) -> &'static str {
 }
 
 /// Числовые параметры (`BuildRequest` n(k), read.rs `build_request_from_payload`):
-/// разбор — в [`FormData::to_payload`]; не парсится — pass-through строкой (`BuildJob`
-/// откажет дословно, UI валидацию не дублирует).
+/// разбор — в [`FormData::to_payload`]; не парсится — pass-through строкой: `BuildJob`
+/// подставит дефолт (паритет C# `Int(k,d)`, Program.cs:210 — нечисловое → дефолт),
+/// строка сохранится в payload (C# `DeepClone`). UI валидацию не дублирует.
 const NUMERIC_PARAMS: [&str; 3] = ["count", "duration", "takes"];
 
 /// Данные формы (чистая модель): gpui-слой читает значения из `InputState` при submit.
@@ -83,8 +84,8 @@ impl FormData {
                     Ok(n) => {
                         p.insert(key.clone(), Value::from(n));
                     }
-                    // Не парсится — pass-through строкой: BuildJob откажет дословно
-                    // (UI валидацию не дублирует; parity-map:30–32).
+                    // Не парсится — pass-through строкой: BuildJob подставит дефолт
+                    // (паритет C# Int(k,d), Program.cs:210); UI валидацию не дублирует.
                     Err(_) => {
                         p.insert(key.clone(), Value::String(value.clone()));
                     }
@@ -150,7 +151,7 @@ mod tests {
         assert_eq!(
             p["count"],
             Value::String("много".to_string()),
-            "UI не валидирует: отказ даст BuildJob дословно"
+            "UI не валидирует: BuildJob подставит дефолт (паритет C# Int(k,d), Program.cs:210)"
         );
     }
 
