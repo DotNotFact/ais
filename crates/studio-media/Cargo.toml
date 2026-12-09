@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Адаптеры движков: ComfyUI /prompt, TTS-воркеры, Blender, Ollama; VRAM-мутекс"
+publish = false
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Домен: Settings (адреса/модель/порог VRAM — единый источник чисел, AGENTS.md:30), BuiltJob (шов plan).

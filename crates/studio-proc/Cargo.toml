@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Процессы: Job Objects watchdog, 0 сирот, Get-CimInstance, PID-файл"
+publish = false
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Домен: Settings — единый источник чисел студии (AGENTS.md:30; parity-map:155).

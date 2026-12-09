@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Очередь studio-rs: queue.json-совместимый формат, группы, атомарная запись, error-карточки"
+publish = false
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 # Очередь принимает результат BuildJob (studio-core) и восстанавливает Job из payload при Load.

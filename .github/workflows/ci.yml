@@ -51,3 +51,12 @@ jobs:
 
       - name: Test (workspace)
         run: cargo test --workspace
+
+      # Задача P1.1 плана восстановления (docs/TODO_PATH.md, 09.12.2026): гейт
+      # зависимостей по deny.toml (лицензии/advisories/bans/sources). Версия
+      # закреплена для детерминизма; политика — инж. стандарт 4 RUST-STUDIO-BOOTSTRAP.md.
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.22.3
+
+      - name: Dependency gate (cargo-deny)
+        run: cargo deny check

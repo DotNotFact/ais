@@ -28,6 +28,19 @@
   Тесты (P0-B.4): разбор `ui` в CLI, одна функция двух входов, сообщения ошибок, геометрия.
   Визуальный smoke — только владелец (P0-B.5). 6.1 «Создать» НЕ завершена: нет формы
   ReadFacade, брифа, выбора рецепта, постановки в очередь.
+- **deny-gate и чистка зависимостей (09.12.2026, план восстановления `docs/TODO_PATH.md`,
+  P1.1).** Выполнен отложенный `cargo-deny` (установлен 0.22.3): создан `deny.toml`
+  (licences/advisories/bans/sources; политика — инж. стандарт 4). Обоснованные
+  исключения: Unicode-3.0 (транзит gpui/image), notify CC0-1.0 и option-ext MPL-2.0
+  (транзит UI-стека, без gpui-kit не убираются). Внутренние крейты: `publish = false`
+  + license-поле «MIT OR Apache-2.0» как учётная гипотеза до решения владельца фазы 10
+  (decisions.md 09.12.2026; исключения cargo-deny не чинят «unlicensed»). NIT-2 ревью:
+  regex paths-gate дополнен forward-slash-вариантом. `serde_json` обновлён 1.0.154 →
+  1.0.157 (закрыты RUSTSEC-2026-0649/0650/0659). Новый гейт `deny-gate` в
+  `harness/verify.ps1` (SKIP запрещён: нет cargo-deny/deny.toml → FAIL) и шаги в
+  `.github/workflows/ci.yml`. Whitelist `VERIFY_GATES` синхронизирован: 16 имён.
+  Проверено: `cargo deny check` — advisories/bans/licenses/sources ok; мутация
+  (снятие Apache-2.0 из allow) → FAIL, восстановлено.
 - **status-gate (09.12.2026, план восстановления `docs/TODO_PATH.md`, P1.2).** Новый гейт
   `harness/verify.ps1`: рабочее дерево не замещает статус задачи — незакоммиченный код не
   может быть помечен `[x]` в `IMPLEMENTATION_PLAN.md`/`CHANGELOG.md`/`TODO.md`; допустим

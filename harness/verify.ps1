@@ -13,7 +13,7 @@ if (!(Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 $fail = 0; $skip = 0
 # Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
 $knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
-                'skills-gate','hygiene-gate','paths-gate','status-gate','routes-gate','e2e-phase7')
+                'skills-gate','hygiene-gate','paths-gate','status-gate','deny-gate','routes-gate','e2e-phase7')
 if ($Only) {
     foreach ($o in $Only) {
         if ($knownGates -notcontains $o) { Write-Host "FAIL -Only: неизвестный гейт «$o» (имена: $($knownGates -join ', '))"; exit 1 }
@@ -135,7 +135,8 @@ if (Want 'paths-gate') {
             if (Test-Path -LiteralPath $f) { $pgFiles += @(Get-Item -LiteralPath $f) }
         }
     }
-    $pg = @($pgFiles | Select-String -Pattern 'D:\\AI\\RUST-STUDIO-|D:\\AI\\Дословно\.txt' | Where-Object { $_.Line -notmatch 'историческое' })
+    # Оба варианта разделителя (NIT-2 ревью 09.12.2026): backslash и forward-slash.
+    $pg = @($pgFiles | Select-String -Pattern 'D:\\AI\\RUST-STUDIO-|D:/AI/RUST-STUDIO-|D:\\AI\\Дословно\.txt|D:/AI/Дословно\.txt' | Where-Object { $_.Line -notmatch 'историческое' })
     if ($pg.Count) { Write-Host "FAIL paths-gate ($($pg.Count)) — устаревшие пути в активных инструкциях"; foreach ($p in $pg) { Write-Host "  - $($p.Filename):$($p.LineNumber)" }; $fail++ }
     else { Write-Host "PASS paths-gate ($($pgFiles.Count) файлов инструкций, устаревших путей нет)" }
 }
@@ -155,6 +156,17 @@ if (Want 'status-gate') {
         Write-Host "FAIL status-gate — незакоммиченный код ($($sgDirtyCode.Count) файлов) И [x] в статусных доках ($($sgAddedX.Count) строк): незакоммиченный код не может быть [x]; допустим только WIP с hash/веткой"
         $fail++
     } else { Write-Host "PASS status-gate (незакоммиченного кода: $($sgDirtyCode.Count) файлов; добавок «- [x]» в статусных доках: $($sgAddedX.Count))" }
+}
+# deny-gate (план восстановления docs/TODO_PATH.md, P1.1, 09.12.2026): cargo-deny —
+# licenses/advisories/bans/sources по deny.toml (политика — инж. стандарт 4
+# RUST-STUDIO-BOOTSTRAP.md; обоснованные исключения — в deny.toml). SKIP запрещён:
+# гейт — часть DoD P1.1; нет cargo-deny или deny.toml — FAIL с инструкцией.
+if (Want 'deny-gate') {
+    if (!(Get-Command cargo-deny -ErrorAction SilentlyContinue)) {
+        Write-Host 'FAIL deny-gate (cargo-deny не установлен: cargo install cargo-deny --locked)'; $fail++
+    } elseif (!(Test-Path deny.toml)) {
+        Write-Host 'FAIL deny-gate (нет deny.toml — восстанови из git: это DoD P1.1)'; $fail++
+    } else { Run 'deny-gate' 'deny.toml' { cargo deny check } }
 }
 # routes-gate: таблица маршрутов Router (7.3) = список эндпоинтов 7.3 в IMPLEMENTATION_PLAN.md.
 # Ловит дрейф «код ↔ план» в обе стороны (маршрут без строки в плане и строка без маршрута) +

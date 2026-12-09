@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "aistudio-rs — CLI AI Studio: make | ps | selftest | mcp | ui (паритет с C#)"
+publish = false
+license = "MIT OR Apache-2.0"
 
 [[bin]]
 name = "aistudio-rs"

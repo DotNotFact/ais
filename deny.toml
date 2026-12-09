@@ -1,0 +1,68 @@
+# deny.toml — гейт зависимостей (harness/verify.ps1 deny-gate; план восстановления
+# D:\AI\docs\TODO_PATH.md, P1.1, 09.12.2026).
+#
+# Политика (инж. стандарт 4 RUST-STUDIO-BOOTSTRAP.md): для КРЕЙТОВ разрешены
+# MIT/Apache-2.0/BSD/ISC/0BSD/Zlib/Unicode-DFS-2016; GPL/AGPL/PolyForm запрещены
+# (код вроде RustCord — только референс, не зависимость). Лицензионная политика
+# МОДЕЛЕЙ (корневой AGENTS.md п.3) — отдельная тема: этот файл про крейты.
+# Обоснованные исключения — в [[licenses.exceptions]] с комментарием-основанием.
+
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = false
+
+[advisories]
+version = 2
+db-urls = ["https://github.com/rustsec/advisory-db"]
+# Уровни по умолчанию cargo-deny 0.22: vulnerability/yanked — deny, unmaintained/notice —
+# предупреждение; явные исключения — в ignore с комментарием-основанием.
+ignore = []
+
+[licenses]
+version = 1
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "Zlib",
+    # Обоснование (P1.1): пермиссивная лицензия, правопреемница Unicode-DFS-2016;
+    # транзитивная зависимость стека gpui/image. В инж. стандарте 4 не значилась —
+    # записана как обоснованное расширение списка, не снятие запрета.
+    "Unicode-3.0",
+]
+# ISC и Unicode-DFS-2016 инж. стандарт 4 разрешает, но сейчас их не использует ни
+# один крейт, а cargo-deny 0.22 валит сборку на неиспользуемых записях allow —
+# при появлении такой зависимости строку вернуть (политика не меняется).
+
+# Обоснованные исключения (P1.1).
+# 1) Транзитивные зависимости UI-стека, которые нельзя убрать без смены gpui-kit:
+#    notify 8.x (CC0-1.0 — публичное достояние, максимально пермиссивно) через
+#    gpui-component; option-ext 0.2 (MPL-2.0 — слабый файловый copyleft; код не
+#    модифицируется, приложение приватное) через dirs-sys ← shellexpand ← rust-embed.
+#    GPL/AGPL/PolyForm-запрет инж. стандарта 4 их не затрагивает.
+[[licenses.exceptions]]
+allow = ["CC0-1.0"]
+name = "notify"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "option-ext"
+
+# 2) Внутренние крейты проекта исключений НЕ требуют: license-поле заполнено
+#    учётной гипотезой «MIT OR Apache-2.0» (decisions.md 09.12.2026; финальная
+#    лицензия проекта и LICENSE-файл — решение владельца фазы 10). Исключения
+#    cargo-deny не чинят «unlicensed»: крейту нужно собственное license-поле.
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

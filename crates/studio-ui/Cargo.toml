@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "GPUI-приложение: воркспейсы, компоненты (gpui-kit + пиксельные), только токены"
+publish = false
+license = "MIT OR Apache-2.0"
 
 # Бинарник окна (задача 6.1a «запуск окна»): `studio_ui::run` в отдельном exe, без CLI.
 [[bin]]
