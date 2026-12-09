@@ -65,6 +65,13 @@
       (`loadSession: false`) — нужен persistent-снимок сессий, сейчас сессии живут в процессе;
       ACP-e2e живым хостом (Orca v1 / Zed) — железо владельца, иначе SKIP;       ACP-e2e в гейт 7.7
       (`initialize` + `session/new` + `session/prompt`) — СДЕЛАНО в 7.7 (`harness/e2e-phase7.ps1`).
+- [ ] 6.0 deferred (08.12.2026): оболочка пока только библиотека — нет бинарника окна и
+      `aistudio-rs ui` (subcommand остался `NotImplemented`): запустить UI глазами нельзя,
+      проверка — headless-тест + `ui-headless`. Живое окно, 375/768/1280 × dark/light, контраст и
+      вердикт ui-qa — задача 6.5. Reduced-motion (AnimationsEnabled) и анимации `pixel-motion` — 6.5.
+      Tab-фокус (FocusView) и стрелки/Home/End — там же; сейчас клики мышью. Пин gpui-kit `=0.11.0`
+      — снять, когда `str::trim_prefix` стабилизируют (rust-lang #142312). `test-support` в обычной
+      зависимости (`studio-ui`) — пересмотреть после появления release-бинарника (D-P6-2).
 - [ ] 7.10 deferred (08.12.2026): скилл `studio-access` — описание, а не проверка: смоук
       «новый клиент реально подключился» (живой хост Orca v1/Zed и внешний MCP-клиент) требует
       железа/установки владельца — SKIP, SKIP ≠ PASS. Пример `.mcp.json` в скилле указывает на

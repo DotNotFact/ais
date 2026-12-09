@@ -11,6 +11,14 @@ members = [
     "crates/studio-cli",
 ]
 
+# Фаза 6 (UI): единственная новая внешняя зависимость — gpui-kit (GPUI + components).
+# Версия закреплена ТОЧНО здесь (D-P6-1); studio-theme остаётся без зависимостей.
+# Почему =0.11.0, а не 0.13: с gpui-pre 0.3.15 upstream зовёт `str::trim_prefix` — он ещё
+# unstable (rust-lang #142312), и сборка падает на stable 1.98. 0.11.0 пинит gpui-pre =0.3.14,
+# где этого вызова нет. Поднять версию — когда API стабилизируют или проект уйдёт на beta/nightly.
+[workspace.dependencies]
+gpui-kit = "=0.11.0"
+
 [workspace.package]
 version = "0.0.1"
 edition = "2024"

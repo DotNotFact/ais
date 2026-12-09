@@ -19,6 +19,12 @@ studio-ui     → core+theme+api — GPUI-воркспейсы (модели ч�
 studio-cli    → все — бинарь aistudio-rs (make|ps|selftest|mcp|ui)
 ```
 
+UI-слой: `studio-ui` — оболочка на `gpui-kit` (версия закреплена точно в
+`[workspace.dependencies]`, D-P6-1: 0.12+ зовёт нестабильный `str::trim_prefix` и не собирается
+на stable). `studio-theme` остаётся zero-deps; конвертер цвета в gpui живёт в `studio-ui`.
+Вкладки: Создать / Очередь / Результаты / Сравнить / Настройки / Что работает. Содержимое —
+задачи 6.1–6.4, доступность и визуальная приёмка — 6.5.
+
 ## Daemon-модель (один exe)
 - Очередь, движки и Job Object живут в daemon-процессе (`--no-window`); закрытие окна ≠
   shutdown (опционально трей); `KILL_ON_JOB_CLOSE` добивает дерево — 0 сирот.

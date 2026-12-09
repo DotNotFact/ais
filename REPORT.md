@@ -943,3 +943,52 @@ ASSUMPTIONS: дефолты лимитов (5с/30с/1MiB/16KiB/100 — числ
 - UNKNOWN: живое подключение внешнего клиента и живой ACP-хост не проверялись — SKIP.
 - ASSUMPTIONS: число тестов `studio-api` — 106 на момент 7.10; `verify.ps1` прогон фазы —
   GREEN, пропущено 0.
+
+## 24. Фаза 6 — 6.0 GPUI-шов и оболочка (2026-12-08)
+
+Первая задача фазы 6 (UI на `studio-theme`). План на фазу 6 декомпозирован в
+`IMPLEMENTATION_PLAN.md` (6.0–6.5) — до этого раздела не было.
+
+### 24.1 Что построено
+
+- `[workspace.dependencies] gpui-kit = "=0.11.0"` — единственная новая внешняя зависимость
+  (вместе с её транзитивными crates). `studio-ui` подключён к `gpui-kit` + `studio-theme` +
+  `studio-core` + `studio-api`; в `crates/studio-ui/AGENTS.md` границы не менялись.
+- `crates/studio-ui/src/lib.rs` — оболочка:
+  - `Tab`: шесть вкладок (Создать / Очередь / Результаты / Сравнить / Настройки / Что работает),
+    `ALL`, `id()`, `label()`, `hint()`, `next()`/`prev()` — замкнутый порядок = Tab-порядок.
+  - `Shell`: проект в шапке, выбранная вкладка, тема, `palette()`; `select`, `toggle_theme`,
+    `status_text` — состояние и строка статуса для тестов.
+  - Рендер: `header` (проект + переключатель темы), `tab_row` (6 кнопок), `content` (пустое
+    состояние вкладки), `status_line` (AccessKit-роль `Status`). Все цвета — `gpui_color` из
+    `Palette`, отступы — `SPACING_STEPS_PX`, кегли — `TYPE_SCALE_PX`.
+- `crates/studio-ui/tests/ui.rs` — headless-тест: рендер кадра, клик по «Очередь», клик по теме,
+  негатив (после смены темы вкладка та же), клик по «Настройки» на светлой теме.
+
+### 24.2 Находки на ходу
+
+1. `gpui-kit` 0.13/0.12 не собираются на stable 1.98: `gpui-pre-macros` 0.3.15+ зовёт
+   `str::trim_prefix` — ещё unstable (rust-lang #142312) → E0658. Сборка 0.11.0 пинит
+   `gpui-pre =0.3.14` и прошла. Решение — D-P6-1 (план/decisions).
+2. `window.find(id)` в headless-тесте требует `.test_support()` на элементе; без него —
+   «Registered paths: none». Фича `test-support` включена в ОБЫЧНУЮ зависимость
+   `studio-ui` (D-P6-2), иначе вид для теста пришлось бы дублировать.
+3. Первый полный `verify.ps1` — RED (fmt + clippy `too_many_lines` в `render`): `render`
+   разбит на четыре метода. Второй прогон — GREEN.
+
+### 24.3 Гейты (наблюдённые)
+
+- `cargo test -p studio-ui`: 4 юнит + 1 headless, все ok.
+- `cargo clippy -p studio-ui --all-targets -- -D warnings` — 0; `cargo fmt --all --check` — 0.
+- `verify.ps1`: `GREEN (пропущено 0 — не пройдено)`, exit 0; PASS fmt, clippy, build, test,
+  ui-headless, selftest, orphans, hex-gate, size-gate ×2, skills-gate, hygiene-gate, routes-gate,
+  e2e-phase7 (18). `ui-headless` теперь проверяет живой UI, а не пустой крейт.
+
+### 24.4 UNKNOWN / ASSUMPTIONS
+
+- UNKNOWN: как оболочка выглядит в живом окне — окно-бинарника и `aistudio-rs ui` пока нет;
+  визуальную проверку (375/768/1280 × dark/light, контраст, ui-qa) закрывает 6.5.
+- ASSUMPTIONS: шесть вкладок названы по паритету C#-дашборда (Создать/Очередь/Результаты/
+  Сравнить/Настройки/Что работает) — сверить с владельцем при 6.1–6.4.
+- ASSUMPTIONS: `test-support` в обычной зависимости не влияет на поведение UI (D-P6-2);
+  пересмотреть при появлении release-бинарника.
