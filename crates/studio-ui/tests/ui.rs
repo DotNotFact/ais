@@ -57,9 +57,8 @@ fn queue_items(facade_root: &std::path::Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn open_shell(cx: &mut TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
+fn open_shell_with(cx: &mut TestAppContext, facade: Arc<ReadFacade>) -> gpui_kit::AnyWindowHandle {
     cx.update(gpui_kit::init);
-    let facade = fixture_facade(tag);
     cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
@@ -70,11 +69,29 @@ fn open_shell(cx: &mut TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new("Общий", Arc::clone(&facade), window, cx)),
+            // Фасад переносится в замыкание (build — FnOnce): владелец у окна.
+            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
         )
         .expect("окно оболочки")
         .0
     })
+}
+
+fn open_shell(cx: &mut TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
+    open_shell_with(cx, fixture_facade(tag))
+}
+
+/// Постановка тестовой задачи через фасад (реальный `BuildJob` + реальная очередь фикстуры):
+/// рецепт photo, тема, бриф ≥ 4 букв (иначе `IdeaTooShort` — не цель теста).
+fn enqueue_job(facade: &ReadFacade, topic: &str) {
+    let mut p = serde_json::Map::new();
+    p.insert("recipe".to_string(), Value::String("photo".to_string()));
+    p.insert("topic".to_string(), Value::String(topic.to_string()));
+    p.insert(
+        "text".to_string(),
+        Value::String(format!("Задача «{topic}» для очереди тестов")),
+    );
+    facade.enqueue(&p).expect("постановка в очередь фикстуры");
 }
 
 #[gpui_kit::test]
@@ -173,7 +190,8 @@ fn create_form_queues_through_ui(cx: &mut TestAppContext) {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new("Общий", Arc::clone(&facade), window, cx)),
+            // Фасад переносится в замыкание (build — FnOnce): владелец у окна.
+            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
         )
         .expect("окно оболочки")
         .0
@@ -309,5 +327,131 @@ fn create_form_tab_order_moves_focus(cx: &mut TestAppContext) {
             "Tab переводит фокус с темы на бриф"
         );
         // Обратно Shift+Tab не проверяем: полный клавиатурный проход — приёмка 6.5.
+    });
+}
+
+// ── «Очередь» (задача 6.2): снимок через фасад, операции владельца, регресс правила 4 ──
+
+/// Пустая очередь — явное пустое состояние, не «здоровый» список; «ждёт ▶ владельца».
+#[gpui_kit::test]
+fn queue_tab_empty_state(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "queue-empty");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-empty").is_empty(),
+            "пустая очередь — явное пустое состояние"
+        );
+        assert_eq!(
+            window.find("queue-running").label(),
+            Some("ждёт ▶ владельца"),
+            "▶ нажимает владелец (правило 4)"
+        );
+    });
+}
+
+/// Строки и сортировка: позиции 1..3 в порядке очереди, сводка счётчиков из снимка.
+#[gpui_kit::test]
+fn queue_tab_rows_sorted_by_position(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-rows");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    enqueue_job(&facade, "Гамма");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        for (i, topic) in ["Альфа", "Бета", "Гамма"].iter().enumerate() {
+            // Снимок в переменной: label() borrow'ит из снимка (E0716).
+            // Метка строки: «#позиция статус · тема · группа · рецепт».
+            let snap = window.find(format!("queue-row-{i}"));
+            let label = snap.label().unwrap_or_default();
+            assert!(
+                label.starts_with(&format!("#{} Ожидает · {topic}", i + 1)),
+                "строка {i} в позиции: {label}"
+            );
+        }
+        let counts_snap = window.find("queue-counts");
+        let counts = counts_snap.label().unwrap_or_default();
+        assert!(counts.contains("Ожидает: 3"), "сводка счётчиков: {counts}");
+    });
+}
+
+/// Отмена: waiting → Отменено (операция владельца через фасад, Queue.cs:295–306);
+/// отменённая строка больше не отменяема (только не начатые).
+#[gpui_kit::test]
+fn queue_tab_cancel_row(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-cancel");
+    enqueue_job(&facade, "Коты");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        window.click("queue-cancel-0", cx);
+        window.render_frame(cx);
+        let snap = window.find("queue-row-0");
+        let label = snap.label().unwrap_or_default();
+        assert!(label.contains("Отменено"), "статус после отмены: {label}");
+        assert!(
+            window.find_all("queue-cancel-0").is_empty(),
+            "отменённая строка не отменяема (Queue.cs:295–306)"
+        );
+    });
+}
+
+/// Hold: waiting → Пауза → Возобновить → Ожидает (QueueOps.cs — только не начатые).
+#[gpui_kit::test]
+fn queue_tab_pause_resume_row(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-pause");
+    enqueue_job(&facade, "Коты");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        window.click("queue-pause-0", cx);
+        window.render_frame(cx);
+        let snap = window.find("queue-row-0");
+        let label = snap.label().unwrap_or_default();
+        assert!(label.contains("Пауза"), "статус после паузы: {label}");
+        window.click("queue-unpause-0", cx);
+        window.render_frame(cx);
+        let snap = window.find("queue-row-0");
+        let label = snap.label().unwrap_or_default();
+        assert!(
+            label.contains("Ожидает"),
+            "статус после возобновления: {label}"
+        );
+    });
+}
+
+/// Негатив по правилу 4: на вкладке «Очередь» НЕТ запуска/остановки движка —
+/// ▶ нажимает только владелец; флаг running — только чтение.
+#[gpui_kit::test]
+fn queue_tab_no_start_controls(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "queue-no-start");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        for forbidden in [
+            "btn-start",
+            "start",
+            "btn-stop",
+            "stop",
+            "resume-engine",
+            "launch",
+        ] {
+            assert!(
+                window.find_all(forbidden).is_empty(),
+                "запрещённый контрол {forbidden} не должен существовать (правило 4)"
+            );
+        }
+        // Единственные контролы — операции очереди владельца и флаг только для чтения.
+        assert!(!window.find_all("queue-running").is_empty());
     });
 }

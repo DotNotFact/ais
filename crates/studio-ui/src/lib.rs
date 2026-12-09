@@ -17,9 +17,11 @@
 mod app;
 
 pub mod create;
+pub mod queue;
 
 pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run};
 pub use create::{FormData, OPTION_KEYS, option_label, status_text};
+pub use queue::{row_cancellable, row_pausable, row_resumable, status_label};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,7 +30,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestSupportExt;
 use gpui_kit::{Context, Entity, Render, SharedString, Window, div, px, rgb};
-use studio_api::ReadFacade;
+use studio_api::{QueueRow, ReadFacade};
 use studio_theme::{Palette, Theme, tokens};
 
 /// Шесть воркспейсов = шесть вкладок окна (parity-map:83): шапка с проектами + вкладки.
@@ -161,6 +163,9 @@ pub struct Shell {
     selected_recipe: SharedString,
     /// Строка статуса «Создать»: «QUEUED {id}» или ошибка дословно ([`create::status_text`]).
     create_status: SharedString,
+    /// Строка статуса «Очередь» (задача 6.2): ошибка операции владельца дословно
+    /// (cancel/bulk — [`ReadFacade`]); успех виден по обновлённому снимку строки.
+    queue_status: SharedString,
 }
 
 impl Shell {
@@ -189,6 +194,7 @@ impl Shell {
             selected_project: SharedString::from(selected_project),
             selected_recipe: SharedString::from(selected_recipe),
             create_status: SharedString::new(""),
+            queue_status: SharedString::new(""),
         }
     }
 
@@ -372,8 +378,17 @@ impl Shell {
                 .child(self.param_row(palette, cx))
                 .child(Self::submit_button(palette, cx))
                 .child(self.create_status_line(palette));
+        } else if self.tab == Tab::Queue {
+            // «Очередь» (6.2): снимок через фасад (позиции/статусы/группы — из модели),
+            // операции владельца (cancel/pause/unpause — только безопасные), ▶ и запуск
+            // движков НЕТ (правило 4 — регресс-тест queue_tab_no_start_controls).
+            panel = panel
+                .child(self.queue_counts_line(palette))
+                .child(self.queue_running_line(palette))
+                .child(self.queue_rows(palette, cx))
+                .child(self.queue_status_line(palette));
         } else {
-            // Пустое состояние вкладки (6.2–6.4).
+            // Пустое состояние вкладки (6.3–6.4).
             panel = panel
                 .child(div().text_size(font(3)).child(self.tab.label()))
                 .child(
@@ -550,6 +565,245 @@ impl Shell {
         let result = self.facade.enqueue(&form.to_payload());
         self.create_status = SharedString::from(create::status_text(&result));
         cx.notify();
+    }
+
+    // ── «Очередь» (задача 6.2): снимок и операции владельца через фасад ──
+
+    /// Сводка очереди: счётчики из снимка (UI их не вычисляет).
+    fn queue_counts_line(&self, palette: Palette) -> impl IntoElement {
+        let counts = self.facade.queue_snapshot().counts;
+        let mut text = format!(
+            "Ожидает: {} · Выполняется: {} · Пауза: {} · Готово: {} · Ошибка: {} · Отменено: {}",
+            counts.waiting,
+            counts.running,
+            counts.paused,
+            counts.done,
+            counts.error,
+            counts.cancelled
+        );
+        if counts.other > 0 {
+            text = format!("{text} · Прочие: {}", counts.other);
+        }
+        div()
+            .id("queue-counts")
+            .test_support()
+            .aria_label(text.clone())
+            .text_size(font(1))
+            .text_color(gpui_color(palette.muted))
+            .child(text)
+    }
+
+    /// «ждёт ▶ владельца»: флаг running только для чтения (▶ нажимает владелец, правило 4).
+    fn queue_running_line(&self, palette: Palette) -> impl IntoElement {
+        let running = self.facade.queue_snapshot().running;
+        let text = if running {
+            "▶ запущено (владелец)"
+        } else {
+            "ждёт ▶ владельца"
+        };
+        div()
+            .id("queue-running")
+            .test_support()
+            .aria_label(text)
+            .text_size(font(1))
+            .text_color(gpui_color(palette.muted))
+            .child(text)
+    }
+
+    /// Строки очереди: позиции/статусы/темы/группы/рецепты из снимка; error-карточка
+    /// дословно; операции владельца по строкам (только безопасные). Пустая очередь —
+    /// явное пустое состояние (не «здоровый» список).
+    fn queue_rows(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let snapshot = self.facade.queue_snapshot();
+        let mut col = div().flex().flex_col().gap(step(2)).flex_1();
+        if snapshot.rows.is_empty() {
+            return col.child(
+                div()
+                    .id("queue-empty")
+                    .test_support()
+                    .aria_label("Очередь пуста")
+                    .text_size(font(2))
+                    .text_color(gpui_color(palette.muted))
+                    .child("Очередь пуста"),
+            );
+        }
+        for (i, row) in snapshot.rows.iter().enumerate() {
+            col = col.child(Self::queue_row(i, row, palette, cx));
+        }
+        col
+    }
+
+    /// Одна строка очереди (6.2): позиция/статус/тема/группа/рецепт из снимка,
+    /// error-карточка дословно, кнопки операций владельца (см. `queue_op_buttons`).
+    fn queue_row(
+        i: usize,
+        row: &QueueRow,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        // Метка строки для AccessKit/тестов: позиция, статус, тема, группа, рецепт.
+        let label = format!(
+            "#{} {} · {} · {} · {}",
+            row.position,
+            queue::status_label(&row.status),
+            row.topic,
+            row.group,
+            row.recipe_title
+        );
+        let mut row_div = div()
+            .id(format!("queue-row-{i}"))
+            .test_support()
+            .aria_label(label)
+            .flex()
+            .items_center()
+            .gap(step(2))
+            .p(step(2))
+            .border_1()
+            .border_color(gpui_color(palette.line))
+            .child(div().text_size(font(1)).child(format!("#{}", row.position)))
+            .child(
+                div()
+                    .text_size(font(1))
+                    .child(queue::status_label(&row.status)),
+            )
+            .child(div().text_size(font(1)).child(row.topic.clone()))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(row.group.clone()),
+            )
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(row.recipe_title.clone()),
+            );
+        // Error-карточка (Queue.cs:106) — текст BuildJob дословно.
+        if let Some(error) = &row.error {
+            row_div = row_div.child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.text))
+                    .child(error.clone()),
+            );
+        }
+        row_div.child(Self::queue_op_buttons(i, row, palette, cx))
+    }
+
+    /// Кнопки операций владельца по строке (6.2): только безопасные — cancel
+    /// (Queue.cs:295–306) и bulk pause/unpause (QueueOps.cs), только не начатые;
+    /// ▶ и запуск движков НЕТ (правило 4).
+    fn queue_op_buttons(
+        i: usize,
+        row: &QueueRow,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut ops = div().flex().gap(step(1));
+        if queue::row_cancellable(row) {
+            let cancel_id = row.id.clone();
+            ops = ops.child(
+                div()
+                    .id(format!("queue-cancel-{i}"))
+                    .role(gpui_kit::Role::Button)
+                    .test_support()
+                    .aria_label("Отменить")
+                    .px(step(2))
+                    .py(step(1))
+                    .border_1()
+                    .border_color(gpui_color(palette.line))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // Ссылка на захваченный id: listener — Fn, не FnOnce.
+                        this.cancel_row(&cancel_id, cx);
+                    }))
+                    .child("Отменить"),
+            );
+        }
+        if queue::row_pausable(row) {
+            let pause_id = row.id.clone();
+            ops = ops.child(
+                div()
+                    .id(format!("queue-pause-{i}"))
+                    .role(gpui_kit::Role::Button)
+                    .test_support()
+                    .aria_label("Пауза")
+                    .px(step(2))
+                    .py(step(1))
+                    .border_1()
+                    .border_color(gpui_color(palette.line))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pause_row(&pause_id, cx);
+                    }))
+                    .child("Пауза"),
+            );
+        }
+        if queue::row_resumable(row) {
+            let resume_id = row.id.clone();
+            ops = ops.child(
+                div()
+                    .id(format!("queue-unpause-{i}"))
+                    .role(gpui_kit::Role::Button)
+                    .test_support()
+                    .aria_label("Возобновить")
+                    .px(step(2))
+                    .py(step(1))
+                    .border_1()
+                    .border_color(gpui_color(palette.line))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.unpause_row(&resume_id, cx);
+                    }))
+                    .child("Возобновить"),
+            );
+        }
+        ops
+    }
+
+    /// Отмена строки (6.2): операция владельца через фасад (Queue.cs:295–306).
+    fn cancel_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.queue_status = match self.facade.cancel(id) {
+            Ok(()) => SharedString::new(""),
+            Err(err) => SharedString::from(err.to_string()),
+        };
+        cx.notify();
+    }
+
+    /// Пауза строки (6.2): операция владельца через фасад (QueueOps.cs `Pause`).
+    fn pause_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.bulk_row(id, studio_api::BulkOp::Pause, cx);
+    }
+
+    /// Возобновление строки (6.2): операция владельца через фасад (QueueOps.cs `Unpause`).
+    fn unpause_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.bulk_row(id, studio_api::BulkOp::Unpause, cx);
+    }
+
+    /// Bulk-правка одной строки (6.2): ошибка — дословно в строку статуса.
+    fn bulk_row(&mut self, id: &str, op: studio_api::BulkOp, cx: &mut Context<Self>) {
+        self.queue_status = match self.facade.bulk(op, &[id.to_string()], "") {
+            Ok(outcome) => match outcome.error {
+                Some(err) => SharedString::from(err),
+                None => SharedString::new(""),
+            },
+            Err(err) => SharedString::from(err.to_string()),
+        };
+        cx.notify();
+    }
+
+    /// Строка статуса «Очередь» (6.2): ошибка операции владельца дословно
+    /// (AccessKit-роль Status).
+    fn queue_status_line(&self, palette: Palette) -> impl IntoElement {
+        div()
+            .id("queue-status")
+            .role(gpui_kit::Role::Status)
+            .test_support()
+            .aria_label(self.queue_status.clone())
+            .text_size(font(1))
+            .text_color(gpui_color(palette.muted))
+            .child(self.queue_status.clone())
     }
 
     /// Строка статуса (AccessKit-роль Status) — на ней стоят headless-тесты.

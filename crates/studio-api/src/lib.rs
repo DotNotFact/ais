@@ -62,11 +62,12 @@ pub mod mcp;
 pub mod read;
 
 pub use read::{
-    ApiError, BulkOutcome, BulkSkipped, ComponentInfo, LevelInfo, ProjectView, ProjectsView,
-    QueueRow, QueueSnapshot, QueueStatus, ReadFacade, RecipeInfo, SettingsView, StatusCounts,
-    StepView,
+    ApiError, BulkOutcome, BulkSkipped, ComponentInfo, KnownQueueStatus, LevelInfo, ProjectView,
+    ProjectsView, QueueRow, QueueSnapshot, QueueStatus, ReadFacade, RecipeInfo, SettingsView,
+    StatusCounts, StepView,
 };
 
-// Типы очереди, которые фасад возвращает наружу (enqueue → [`ReadFacade::enqueue`]):
-// UI называет их через api (граница ui → core+theme+api; studio-queue ui не видит).
-pub use studio_queue::QueueItem;
+// Типы очереди, которые фасад возвращает наружу (enqueue → [`ReadFacade::enqueue`]) и
+// которые принимает bulk (операции владельца, задача 6.2): UI называет их через api
+// (граница ui → core+theme+api; studio-queue ui не видит).
+pub use studio_queue::{BulkOp, QueueItem};
