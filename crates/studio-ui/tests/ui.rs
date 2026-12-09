@@ -25,7 +25,7 @@ const RECIPES: &str = r#"[
 /// Фикстура: реальный временный `AiRoot` + `settings.json` + `app/recipes.json`; фасад —
 /// одной сборкой приложения (паритет `run()`: `studio_api::read::open_app`). Наносекунды
 /// в имени — уникальность на прогон (урок studio-cli 3.7 MINOR-1: переиспользование PID).
-fn fixture_facade(tag: &str) -> Arc<ReadFacade> {
+fn fixture_root(tag: &str) -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -40,7 +40,12 @@ fn fixture_facade(tag: &str) -> Arc<ReadFacade> {
     )
     .expect("settings.json");
     std::fs::write(root.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
-    studio_api::read::open_app(&settings)
+    root
+}
+
+fn fixture_facade(tag: &str) -> Arc<ReadFacade> {
+    let root = fixture_root(tag);
+    studio_api::read::open_app(&root.join("settings.json"))
 }
 
 /// Элементы queue.json с диска (реальный файл очереди фикстуры).
@@ -453,5 +458,109 @@ fn queue_tab_no_start_controls(cx: &mut TestAppContext) {
         }
         // Единственные контролы — операции очереди владельца и флаг только для чтения.
         assert!(!window.find_all("queue-running").is_empty());
+    });
+}
+
+// ── «Результаты» и «Сравнить» (задача 6.3): данные только через фасад ──
+
+/// Пустая галерея «Результаты» — явное пустое состояние (не «здоровый» список).
+#[gpui_kit::test]
+fn results_tab_empty_state(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "results-empty");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-results", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("results-empty").is_empty(),
+            "пустая галерея — явное пустое состояние"
+        );
+    });
+}
+
+/// Пустое «Сравнить» — явное пустое состояние.
+#[gpui_kit::test]
+fn compare_tab_empty_state(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "compare-empty");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-compare", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("compare-empty").is_empty(),
+            "пустое «Сравнить» — явное пустое состояние"
+        );
+    });
+}
+
+/// Карточки сравнений: без решения владельца — «ждёт» (правило 6 — вкус решает человек,
+/// не автоматический «лучший»); с решением — «решение принято».
+#[gpui_kit::test]
+fn compare_tab_pending_and_decided(cx: &mut TestAppContext) {
+    let root = fixture_root("compare-cards");
+    let reviews = root.join("app").join("reviews");
+    std::fs::create_dir_all(&reviews).expect("каталог reviews");
+    std::fs::write(
+        reviews.join("20261209-000000-voice.json"),
+        r#"{ "title": "Голос для Истока", "question": "Какой диктор лучше?",
+             "from": "сессия CosyVoice",
+             "pairs": [ { "a": { "label": "Qwen3", "path": "x.wav" },
+                         "b": { "label": "CosyVoice", "path": "y.wav" } } ] }"#,
+    )
+    .expect("пары");
+    std::fs::write(
+        reviews.join("20261209-111111-refs.json"),
+        r#"{ "title": "Доска референсов", "question": "Что взять в ролик?",
+             "from": "motion-director", "status": "done",
+             "items": [ { "id": "01", "label": "Латунные поля", "path": "01.png" } ] }"#,
+    )
+    .expect("набор");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-compare", cx);
+        window.render_frame(cx);
+        // Порядок детерминированный (по имени файла): пары — первыми.
+        let pending = window.find("review-0");
+        assert!(
+            pending
+                .label()
+                .unwrap_or_default()
+                .contains("ждёт решения владельца"),
+            "без решения — «ждёт»: {:?}",
+            pending.label()
+        );
+        let decided = window.find("review-1");
+        assert!(
+            decided
+                .label()
+                .unwrap_or_default()
+                .contains("решение принято"),
+            "с решением — «решение принято»: {:?}",
+            decided.label()
+        );
+    });
+}
+
+/// Битый файл сравнения — причина дословно в карточке (честность: не молчаливый пропуск).
+#[gpui_kit::test]
+fn compare_tab_broken_file_visible(cx: &mut TestAppContext) {
+    let root = fixture_root("compare-broken");
+    let reviews = root.join("app").join("reviews");
+    std::fs::create_dir_all(&reviews).expect("каталог reviews");
+    std::fs::write(reviews.join("20261209-222222-bad.json"), "{ не json").expect("битый файл");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-compare", cx);
+        window.render_frame(cx);
+        let card = window.find("review-0");
+        assert!(
+            card.label().unwrap_or_default().contains("битый файл"),
+            "битый файл виден: {:?}",
+            card.label()
+        );
     });
 }

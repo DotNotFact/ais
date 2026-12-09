@@ -308,6 +308,28 @@ pub struct ProjectsView {
     pub projects: Vec<ProjectView>,
 }
 
+/// Карточка сравнения в представлении UI (вкладка «Сравнить», задача 6.3): файл
+/// `app\reviews\<id>.json` и минимум полей для показа состояния «ждёт решения
+/// владельца». Формат — шапка `app/src/Reviews.cs` (вид 1 «пары» / вид 2 «набор»);
+/// решение пишет владелец (C#-окно/API) — фасад только читает (срез 6.3).
+/// Битый файл виден (`broken` дословно), а не молча пропускается (честность).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReviewCard {
+    /// Имя файла (`app\reviews\<id>.json`).
+    pub file: String,
+    pub title: String,
+    pub question: String,
+    pub from: String,
+    /// Вид карточки: `pairs` (вид 1 — пары) | `items` (вид 2 — набор) | `unknown`.
+    pub kind: String,
+    /// Число пар/элементов.
+    pub items_count: usize,
+    /// Есть ли решение владельца (`decision` или `status: done`) — иначе «ждёт».
+    pub decided: bool,
+    /// Ошибка разбора/чтения — дословно (битый файл виден, а не пропущен).
+    pub broken: Option<String>,
+}
+
 // ─────────────────────────────── Фасад ───────────────────────────────
 
 /// In-process read-фасад студии (задача 6.0b, slice фазы 7.1): снимок очереди, рецепты,
@@ -550,6 +572,37 @@ impl ReadFacade {
                 })
                 .collect(),
         }
+    }
+
+    // ── Сравнения «Сравнить» (задача 6.3) ──
+
+    /// Карточки сравнений из `AppDir\reviews\*.json` (шапка `app/src/Reviews.cs`):
+    /// вид 1 «пары» (`pairs`) / вид 2 «набор» (`items`); решение владельца — `decision`
+    /// или `status: done` (иначе карточка «ждёт»). Фасад только ЧИТАЕТ (решение пишет
+    /// владелец в C#-окне/API — срез 6.3 не пишет). Битый/нечитаемый файл — карточка
+    /// `broken` с причиной дословно (честность: не молчаливый пропуск). Порядок —
+    /// детерминированный (по имени файла). Каталога нет — пустой список (владелец
+    /// стартует без сравнений, Reviews.cs `Dir` создаёт каталог при первой записи).
+    #[must_use]
+    pub fn reviews(&self) -> Vec<ReviewCard> {
+        let dir = self.settings.app_dir().join("reviews");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut cards = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let file = path.file_name().map_or_else(
+                || path.to_string_lossy().into_owned(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            cards.push(review_card(&file, &path));
+        }
+        cards.sort_by(|a, b| a.file.cmp(&b.file));
+        cards
     }
 
     // ── Восстановление Job (владелец очереди при Load) ──
@@ -830,6 +883,78 @@ pub fn open_app(settings_path: &Path) -> Arc<ReadFacade> {
     let _ = facade.settings().ensure_dirs();
     let _ = queue.load(&|payload| facade.restore(payload));
     Arc::new(facade)
+}
+
+/// Одна карточка сравнения (6.3): чтение + разбор + минимум полей вид 1/вид 2
+/// (шапка `app/src/Reviews.cs`); битый/нечитаемый файл — `broken` дословно.
+fn review_card(file: &str, path: &Path) -> ReviewCard {
+    let base = ReviewCard {
+        file: file.to_owned(),
+        title: String::new(),
+        question: String::new(),
+        from: String::new(),
+        kind: "unknown".to_owned(),
+        items_count: 0,
+        decided: false,
+        broken: None,
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) => {
+            return ReviewCard {
+                broken: Some(err.to_string()),
+                ..base
+            };
+        }
+    };
+    let value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(err) => {
+            return ReviewCard {
+                broken: Some(err.to_string()),
+                ..base
+            };
+        }
+    };
+    let Some(obj) = value.as_object() else {
+        return ReviewCard {
+            broken: Some("payload — не объект".to_owned()),
+            ..base
+        };
+    };
+    let s = |k: &str| {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map_or_else(String::new, str::to_owned)
+    };
+    let pairs = obj
+        .get("pairs")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let items = obj
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let kind = if pairs > 0 {
+        "pairs"
+    } else if items > 0 {
+        "items"
+    } else {
+        "unknown"
+    };
+    // Решение владельца: `decision` или `status: done` (шапка Reviews.cs); иначе «ждёт».
+    let decided =
+        obj.get("decision").is_some() || obj.get("status").and_then(Value::as_str) == Some("done");
+    ReviewCard {
+        file: file.to_owned(),
+        title: s("title"),
+        question: s("question"),
+        from: s("from"),
+        kind: kind.to_owned(),
+        items_count: pairs.max(items),
+        decided,
+        broken: None,
+    }
 }
 
 // ──────────────────────── Glue BuildJob (образец make.rs 3.7) ────────────────────────
@@ -1691,5 +1816,80 @@ mod tests {
             item.payload.get("start").is_none(),
             "«start» удалён и из возвращённого payload"
         );
+    }
+
+    // ── Сравнения «Сравнить» (задача 6.3) ──
+
+    #[test]
+    fn reviews_missing_and_empty_dir_are_empty() {
+        let f = Fixture::new("reviews-empty");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        // Каталога reviews нет — пустой список (владелец стартует без сравнений).
+        assert!(facade.reviews().is_empty(), "нет каталога — пустой список");
+        // Каталог есть, но пуст — тот же результат.
+        fs::create_dir_all(f.settings.app_dir().join("reviews")).expect("каталог");
+        assert!(
+            facade.reviews().is_empty(),
+            "пустой каталог — пустой список"
+        );
+    }
+
+    #[test]
+    fn reviews_cards_pairs_items_and_decided() {
+        let f = Fixture::new("reviews-cards");
+        let dir = f.settings.app_dir().join("reviews");
+        fs::create_dir_all(&dir).expect("каталог");
+        // Вид 1 «пары» — без решения владельца («ждёт»).
+        fs::write(
+            dir.join("20261209-000000-voice.json"),
+            r#"{ "title": "Голос для Истока", "question": "Какой диктор лучше?",
+                 "from": "сессия CosyVoice",
+                 "pairs": [ { "a": { "label": "Qwen3", "path": "x.wav" },
+                             "b": { "label": "CosyVoice", "path": "y.wav" } } ] }"#,
+        )
+        .expect("пары пишется");
+        // Вид 2 «набор» — с решением владельца (status: done).
+        fs::write(
+            dir.join("20261209-111111-refs.json"),
+            r#"{ "title": "Доска референсов", "question": "Что взять в ролик?",
+                 "from": "motion-director", "kind": "image", "status": "done",
+                 "items": [ { "id": "01", "label": "Латунные поля", "path": "01.png" },
+                            { "id": "02", "label": "Медь", "path": "02.png" } ] }"#,
+        )
+        .expect("набор пишется");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let cards = facade.reviews();
+        assert_eq!(cards.len(), 2, "две карточки");
+        // Порядок детерминированный — по имени файла.
+        assert_eq!(cards[0].file, "20261209-000000-voice.json");
+        assert_eq!(cards[0].kind, "pairs");
+        assert_eq!(cards[0].items_count, 1);
+        assert_eq!(cards[0].title, "Голос для Истока");
+        assert!(!cards[0].decided, "без решения — «ждёт»");
+        assert_eq!(cards[1].file, "20261209-111111-refs.json");
+        assert_eq!(cards[1].kind, "items");
+        assert_eq!(cards[1].items_count, 2);
+        assert!(cards[1].decided, "status: done — решение есть");
+        assert!(cards.iter().all(|c| c.broken.is_none()), "битых нет");
+    }
+
+    #[test]
+    fn reviews_broken_file_is_visible_verbatim() {
+        let f = Fixture::new("reviews-broken");
+        let dir = f.settings.app_dir().join("reviews");
+        fs::create_dir_all(&dir).expect("каталог");
+        // Битый JSON — карточка broken с причиной дословно (честность: не молчаливый пропуск).
+        fs::write(dir.join("20261209-222222-bad.json"), "{ не json").expect("битый файл пишется");
+        // Файл не-json — игнорируется (фильтр расширений).
+        fs::write(dir.join("заметка.txt"), "не карточка").expect("txt пишется");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let cards = facade.reviews();
+        assert_eq!(cards.len(), 1, "только json-файл, txt пропущен");
+        let broken = cards[0].broken.as_deref().expect("битый виден");
+        assert!(!broken.is_empty(), "причина дословно непуста");
+        assert_eq!(cards[0].file, "20261209-222222-bad.json");
     }
 }

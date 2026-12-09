@@ -63,8 +63,8 @@ pub mod read;
 
 pub use read::{
     ApiError, BulkOutcome, BulkSkipped, ComponentInfo, KnownQueueStatus, LevelInfo, ProjectView,
-    ProjectsView, QueueRow, QueueSnapshot, QueueStatus, ReadFacade, RecipeInfo, SettingsView,
-    StatusCounts, StepView,
+    ProjectsView, QueueRow, QueueSnapshot, QueueStatus, ReadFacade, RecipeInfo, ReviewCard,
+    SettingsView, StatusCounts, StepView,
 };
 
 // Типы очереди, которые фасад возвращает наружу (enqueue → [`ReadFacade::enqueue`]) и

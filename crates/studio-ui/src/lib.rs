@@ -18,10 +18,12 @@ mod app;
 
 pub mod create;
 pub mod queue;
+pub mod results;
 
 pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run};
 pub use create::{FormData, OPTION_KEYS, option_label, status_text};
 pub use queue::{row_cancellable, row_pausable, row_resumable, status_label};
+pub use results::{FileStatus, file_status};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -387,8 +389,16 @@ impl Shell {
                 .child(self.queue_running_line(palette))
                 .child(self.queue_rows(palette, cx))
                 .child(self.queue_status_line(palette));
+        } else if self.tab == Tab::Results {
+            // «Результаты» (6.3): галерея файлов через песочницу фасада; произвольные
+            // пути не допускаются; превью отложены (честный плейсхолдер, приёмка 6.5).
+            panel = panel.child(self.results_content(palette));
+        } else if self.tab == Tab::Compare {
+            // «Сравнить» (6.3): карточки app\reviews через фасад; отсутствие решения
+            // владельца — «ждёт», не автоматический «лучший» (правило 6).
+            panel = panel.child(self.compare_content(palette));
         } else {
-            // Пустое состояние вкладки (6.3–6.4).
+            // Пустое состояние вкладки (6.4).
             panel = panel
                 .child(div().text_size(font(3)).child(self.tab.label()))
                 .child(
@@ -804,6 +814,99 @@ impl Shell {
             .text_size(font(1))
             .text_color(gpui_color(palette.muted))
             .child(self.queue_status.clone())
+    }
+
+    // ── «Результаты» и «Сравнить» (задача 6.3): данные только через фасад ──
+
+    /// Галерея «Результаты» (6.3): файлы результата задач из снимка очереди — только
+    /// через песочницу фасада ([`results::file_status`]); отсутствующий файл явно
+    /// помечен, вне песочницы — пометка (не показывается как результат). Пустая
+    /// галерея — явное пустое состояние. Превью отложены (честный плейсхолдер).
+    fn results_content(&self, palette: Palette) -> impl IntoElement {
+        let snapshot = self.facade.queue_snapshot();
+        let mut col = div().flex().flex_col().gap(step(2)).flex_1();
+        let mut index = 0usize;
+        let mut any = false;
+        for row in &snapshot.rows {
+            for file in &row.files {
+                any = true;
+                let label = match results::file_status(&self.facade, file) {
+                    results::FileStatus::Ok => file.clone(),
+                    results::FileStatus::Missing => format!("{file} — файла нет"),
+                    results::FileStatus::OutsideSandbox => format!("{file} — вне песочницы"),
+                };
+                col = col.child(
+                    div()
+                        .id(format!("result-{index}"))
+                        .test_support()
+                        .aria_label(label.clone())
+                        .text_size(font(1))
+                        .child(label),
+                );
+                index += 1;
+            }
+        }
+        if !any {
+            col = col.child(
+                div()
+                    .id("results-empty")
+                    .test_support()
+                    .aria_label("Результатов пока нет")
+                    .text_size(font(2))
+                    .text_color(gpui_color(palette.muted))
+                    .child("Результатов пока нет"),
+            );
+        }
+        col
+    }
+
+    /// Карточки «Сравнить» (6.3): `app\reviews\<id>.json` через фасад ([`ReadFacade::reviews`]);
+    /// отсутствие решения владельца — «ждёт решения владельца», не автоматический
+    /// «лучший» (правило 6 — вкус решает человек). Битый файл — причина дословно.
+    fn compare_content(&self, palette: Palette) -> impl IntoElement {
+        let cards = self.facade.reviews();
+        let mut col = div().flex().flex_col().gap(step(2)).flex_1();
+        if cards.is_empty() {
+            return col.child(
+                div()
+                    .id("compare-empty")
+                    .test_support()
+                    .aria_label("Сравнений нет")
+                    .text_size(font(2))
+                    .text_color(gpui_color(palette.muted))
+                    .child("Сравнений нет"),
+            );
+        }
+        for (i, card) in cards.iter().enumerate() {
+            let status = if let Some(broken) = &card.broken {
+                format!("битый файл: {broken}")
+            } else if card.decided {
+                "решение принято".to_string()
+            } else {
+                "ждёт решения владельца".to_string()
+            };
+            let aria = format!("{} · {} · {}", card.title, card.question, status);
+            col = col.child(
+                div()
+                    .id(format!("review-{i}"))
+                    .test_support()
+                    .aria_label(aria.clone())
+                    .flex()
+                    .flex_col()
+                    .gap(step(1))
+                    .p(step(2))
+                    .border_1()
+                    .border_color(gpui_color(palette.line))
+                    .child(div().text_size(font(1)).child(card.title.clone()))
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child(aria),
+                    ),
+            );
+        }
+        col
     }
 
     /// Строка статуса (AccessKit-роль Status) — на ней стоят headless-тесты.
