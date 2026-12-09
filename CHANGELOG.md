@@ -6,6 +6,16 @@
 ## [Unreleased]
 
 ### Добавлено
+- **Срез 6.5b «Роль slider у темы + Tab-достижимость» (10.12.2026, веха B плана
+  восстановления `D:\AI\docs\TODO_PATH.md`).** Переключатель темы — `Role::Slider`; значение
+  темы через AccessKit (`aria_label` «Тема: Тёмная/Светлая», обновляется при смене); стрелки
+  left/right/up/down переключают тему, Home/End ставят первую/последнюю (`on_key_down` +
+  `Keystroke.key`). MINOR-1 ревью 6.5a закрыт: `theme_toggle_reachable_via_tab` — Tab-порядок
+  замыкается на theme-toggle, снятие `tab_stop` ловится мутацией (тест покраснел → восстановлен
+  → зелёный). Тесты: 4 headless. Reduced-motion (Windows `AnimationsEnabled` + переключатель)
+  ОТЛОЖЕН с открытыми вопросами (чтение системного флага не ложится в границу ui → core+theme+api;
+  механизм пока без потребителя — пружин/анимаций нет, правило 5) — см. IMPLEMENTATION_PLAN
+  6.5b-motion и TODO.
 - **Задача 6.5a «Клавиатурная навигация оболочки» (09.12.2026, срез 6.5, веха B плана
   восстановления `D:\AI\docs\TODO_PATH.md`).** Вкладки и переключатель темы стали
   Tab-остановками (`track_focus` + `tab_stop(true)`, focus-handle'ы в `Shell`): клавиша Tab

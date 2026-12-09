@@ -234,6 +234,12 @@ impl Shell {
         };
     }
 
+    /// Установить тему явно (Home/End у переключателя, срез 6.5b): Home — первая
+    /// тема шкалы, End — последняя. Значение slider'а — тема (роль Slider, 6.5b).
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+    }
+
     /// Строка статуса: вкладка + тема (её читает headless-тест).
     #[must_use]
     pub fn status_text(&self) -> SharedString {
@@ -299,12 +305,15 @@ impl Shell {
             .pb(step(4))
             .child(div().text_size(font(5)).child(self.project.clone()))
             .child(
+                // Переключатель темы — роль slider (срез 6.5b): значение темы через
+                // AccessKit (aria_label с текущим значением), стрелки переключают,
+                // Home/End ставят первую/последнюю тему. Клик и Enter/Space — как было (6.5a).
                 div()
                     .id("theme-toggle")
-                    .role(gpui_kit::Role::Button)
+                    .role(gpui_kit::Role::Slider)
                     .test_support()
                     .track_focus(&self.theme_focus)
-                    .aria_label("Тема")
+                    .aria_label(format!("Тема: {}", theme_label(self.theme)))
                     .px(step(4))
                     .py(step(1))
                     .bg(gpui_color(palette.bg2))
@@ -313,6 +322,15 @@ impl Shell {
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_theme();
+                        cx.notify();
+                    }))
+                    .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+                        match event.keystroke.key.as_str() {
+                            "left" | "right" | "up" | "down" => this.toggle_theme(),
+                            "home" => this.set_theme(Theme::Dark),
+                            "end" => this.set_theme(Theme::Light),
+                            _ => return,
+                        }
                         cx.notify();
                     }))
                     .child(format!("Тема: {}", theme_label(self.theme))),

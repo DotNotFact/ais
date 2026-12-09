@@ -817,3 +817,104 @@ fn theme_toggle_activates_with_enter_key(cx: &mut TestAppContext) {
         );
     });
 }
+
+// ── Срез 6.5b: роль slider у темы — стрелки + Home/End, значение через AccessKit ──
+
+/// Стрелки у переключателя темы (роль slider): left/right переключают тему.
+#[gpui_kit::test]
+fn theme_toggle_arrows_switch_theme(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "theme-arrows");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Клик фокусирует переключатель (тема → Светлая).
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Создать · Светлая"));
+        // Стрелка — переключение (slider: значение меняется стрелками).
+        window.press("left", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Тёмная"),
+            "стрелка left переключает тему"
+        );
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Светлая"),
+            "стрелка right переключает тему"
+        );
+    });
+}
+
+/// Home/End у переключателя темы: Home — первая тема (Тёмная), End — последняя (Светлая).
+#[gpui_kit::test]
+fn theme_toggle_home_end_set_theme(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "theme-home-end");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("theme-toggle", cx); // фокус + тема → Светлая
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Создать · Светлая"));
+        // End — последняя тема шкалы (Светлая): уже Светлая, но ставит явно.
+        window.press("home", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Тёмная"),
+            "Home ставит первую тему (Тёмная)"
+        );
+        window.press("end", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Светлая"),
+            "End ставит последнюю тему (Светлая)"
+        );
+    });
+}
+
+/// Значение slider'а через AccessKit: `aria_label` переключателя содержит текущую тему.
+#[gpui_kit::test]
+fn theme_toggle_slider_value_via_accesskit(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "theme-a11y");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let toggle = window.find("theme-toggle");
+        assert_eq!(toggle.role(), Some(gpui_kit::Role::Slider), "роль slider");
+        assert_eq!(
+            toggle.label(),
+            Some("Тема: Тёмная"),
+            "значение темы через AccessKit (aria_label)"
+        );
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("theme-toggle").label(),
+            Some("Тема: Светлая"),
+            "значение обновляется при смене темы"
+        );
+    });
+}
+
+/// MINOR-1 ревью 6.5a: переключатель темы достижим по Tab (это Tab-остановка —
+/// снятие `tab_stop` у темы должно ловиться тестом, а не только кликом).
+#[gpui_kit::test]
+fn theme_toggle_reachable_via_tab(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "theme-tab-reach");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Tab-порядок: theme-toggle — первая остановка (шапка до вкладок). С фокуса
+        // на последней вкладке Tab замыкает порядок на theme-toggle.
+        window.click("tab-health", cx);
+        window.render_frame(cx);
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("theme-toggle").focused(),
+            Some(true),
+            "Tab-порядок замыкается на theme-toggle (Tab-остановка)"
+        );
+    });
+}
