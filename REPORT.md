@@ -874,3 +874,72 @@ ASSUMPTIONS: дефолты лимитов (5с/30с/1MiB/16KiB/100 — числ
 /api/* GET (паритет C# whitelist-до-switch Dashboard.cs:132); error-тело {"error"} на 403/405
 (безопасный суперсет пустого тела C# — оценка ревьюера ИНФО-1); query-строка в Request::query()
 сырая (параметры ?path=/?w=1 — хендлеры 7.3). Закоммичено.
+
+## 23. Итог фазы 7 — API и мосты (7.1–7.10), сводка для приёмки (2026-12-08)
+
+Сессия: Codebuff-агент, `D:\AI\studio-rs`. Задачи 7.1–7.10 приняты по одной; этот раздел
+собирает фазу целиком: что сдано, чем доказан DoD C.7 «7 API», что отложено.
+
+### 23.1 Сданное (факт — WORKLOG, доки — CHANGELOG/decisions)
+
+| # | Что сдано | Коммит | Факт, ИИ-ч | Гейт |
+|---|---|---|---|---|
+| 7.1 | `studio-api::read` — read-фасад для UI и мостов; постановка только через `BuildJob`; НЕТ start/pause/resume/stop | `bef1790` | ≈0.9 | `cargo test -p studio-api` 16/16 |
+| 7.2 | `studio-api::http` — рукописный HTTP/1.1, `127.0.0.1:<DaemonPort>`, порт-лок, Origin-гейт, лимиты/таймауты из `Settings` | `51791bf`, `549ac5d9` | ≈2.2 | 58 тестов studio-api (42 http), фазз 120 клиентов |
+| 7.3 | `studio-api::endpoints` — 10 GET + 4 POST, `/api/file` и `/api/thumb` только из песочницы | `ea17aef` | ≈0.4 | 71/71, routes-gate PASS 14 |
+| 7.4 | Демон на полном API; `make` → `POST /api/run`; follow `--wait`; PID-лок | `a0ecccd` | ≈1.6 | studio-cli 16/16, живой smoke |
+| 7.5 | `studio-api::mcp` + `aistudio-rs mcp` — `generate`/`queue_status`/`cancel` | `80df350` | ≈1.4 | 78/78, живой smoke |
+| 7.6 | `studio-api::acp` + `aistudio-rs acp` — ACP v1 (`session/prompt` → `end_turn`) | `12b5ed8` | ≈1.5 | 87/87, живой smoke |
+| 7.7 | `harness/e2e-phase7.ps1` + гейт в `verify.ps1` | `8c88090` | ≈1.1 | PASS 18 |
+| 7.8 | MCP-tools харнеса: `repo_snapshot`, `verify` (whitelist 13 гейтов) | `66409fe` | ≈1.4 | 92/92, живой smoke |
+| 7.9 | `studio-api::guard` — watchdog, политика `ask`/`never`/`deny`, аудит и инциденты | `ff3f0bb`, `033296d` | ≈1.6 | 106/106, мутации ×2 |
+| 7.10 | Скилл `studio-access` + «Мосты клиентов» в ARCHITECTURE, индекс README | `b71b2e3`, `e8d2103` | ≈0.7 | skills-gate 9 скиллов |
+
+Итог: 10 задач, факт ≈12.8 ИИ-часа; `verify.ps1` GREEN, пропущено 0; `e2e-phase7` PASS 18.
+
+### 23.2 DoD C.7 «7 API» — что входит и чем доказано
+
+Формулировка мастер-промта:613: «e2e HTTP/MCP/ACP зелёные; Origin-проверка; песочница на
+уровне MCP». Проверка — `harness/e2e-phase7.ps1` в одном прогоне на живом демоне (свой
+временный `AiRoot`, свой порт, своя копия exe; очередь и порт 8191 владельца не трогаются):
+
+| Пункт DoD | Наблюдённое доказательство |
+|---|---|
+| e2e HTTP | `HTTP GET /api/health → 200`, `GET /api/queue → 200`, `POST /api/run` с Origin → `200 + id` |
+| e2e MCP | `initialize → serverInfo ai-studio`, `tools/list → 5 инструментов`, `generate` → `задача с id` |
+| e2e ACP | `initialize → protocolVersion 1`, `session/new → sessionId`, `session/prompt → end_turn` |
+| Origin-проверка | `POST /api/run` без Origin → `403` (D-P7-2: строже C#) |
+| Песочница на уровне MCP | `generate` с `text_file` вне песочницы → `isError`; та же проверка в `BuildJob` для трёх входов |
+| Сверх текста DoD | одна очередь на три входа: ровно 3 задачи, все `waiting` (правило 4); демон жив после HTTP+MCP+ACP; после стопа 0 сирот |
+
+### 23.3 Полный список отложенного (сводно; подробно — TODO.md, записи 7.2–7.10)
+
+1. **Волна 2 / паритет MCP**: 10 остальных инструментов (`pc_health`, `whats_running`,
+   `free_pc`, `review_*`, `voices_*`, `dict_add`, `recent_files`); `queue_status` без процента,
+   этапа и остатка (`leftSec`/`startsInSec`); канал вопросов для MCP/HTTP — `ask` там работает
+   как `never`.
+2. **Живое железо владельца (SKIP, SKIP ≠ PASS)**: e2e с движками ComfyUI/TTS/Blender; живой
+   ACP-хост Orca v1/Zed; смоук реального подключения внешнего клиента (7.10); VRAM-замеры.
+3. **Воркер очереди (G8)**: нет e2e «генерация произошла», нет STAGE/PROGRESS в `--wait`.
+4. **ACP**: длинный ход (вариант 2), `session/load`, ACP v2, `session/cancel` во время ожидания
+   разрешения не прерывает его.
+5. **Охрана**: инцидент только файлом `logs/incidents.jsonl` (тост — фаза 6); `allow_always`
+   в памяти сессии; окно watchdog обнуляется с перезапуском; журналы best-effort.
+6. **HTTP/CLI**: Ctrl+C → exit 130; `ps` → `/api/services`; запись `projects.json` при старте;
+   лог автозапуска демона в null; follow-up 7.2 — дубль `Host` и ведущие нули `Content-Length`;
+   GET `/` → 404 (G4).
+7. **Харнес**: полный `verify` через MCP в e2e — нельзя (рекурсия).
+8. **Cutover**: порт 8190 → 8191 и переключение `D:\AI\.mcp.json` на `aistudio-rs.exe`.
+
+### 23.4 Бюджет
+
+Оценки 7.2–7.7: 141.5/240.5 ИИ-ч; с 7.1 — 158.5/273.5; с волной 2 — 198/337.5. Бюджет фазы
+(мастер-промт:76) — 120–240; D-P7-6/D-P7-7 выносят волну 2 (7.8–7.10, 39.5/64) за пределы
+фазы 7, ядро 7.1–7.7 принято по бюджету. Факт ниже нижней границы: ≈12.8 ИИ-ч.
+
+### 23.5 UNKNOWN / ASSUMPTIONS
+
+- UNKNOWN: работа автора 7.3 не наблюдалась (код владельца) — зачтена только приёмка ≈0.4.
+- UNKNOWN: живое подключение внешнего клиента и живой ACP-хост не проверялись — SKIP.
+- ASSUMPTIONS: число тестов `studio-api` — 106 на момент 7.10; `verify.ps1` прогон фазы —
+  GREEN, пропущено 0.
