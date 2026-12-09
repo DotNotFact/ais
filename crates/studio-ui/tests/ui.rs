@@ -564,3 +564,157 @@ fn compare_tab_broken_file_visible(cx: &mut TestAppContext) {
         );
     });
 }
+
+// ── «Настройки» и «Что работает» (задача 6.4): данные только через фасад ──
+
+/// «Настройки»: числа и пути из модели фасада (конфиг), не из UI-литералов; чистые
+/// настройки — без фантомного предупреждения (причина показывается только при фолбэке).
+#[gpui_kit::test]
+fn settings_tab_shows_values_from_model(cx: &mut TestAppContext) {
+    let root = fixture_root("settings-values");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.render_frame(cx);
+        // Строка «Корень AI» — значение из конфига (временный AiRoot фикстуры).
+        let root_str = root.to_string_lossy().to_string();
+        let ai_root = window.find("settings-row-ai-root");
+        let label = ai_root.label().unwrap_or_default();
+        assert!(
+            label.contains(&root_str),
+            "значение из конфига, не UI-литерал: {label}"
+        );
+        // Числа из конфига: порт демона (подпись + значение из Settings).
+        let port = window.find("settings-row-daemon-port");
+        let port_label = port.label().unwrap_or_default();
+        assert!(
+            port_label.contains("Порт демона"),
+            "порт из конфига: {port_label}"
+        );
+        // Чистые настройки — предупреждения НЕТ (не показываем фантомную причину).
+        assert!(
+            window.find_all("settings-warning").is_empty(),
+            "чистые настройки — без предупреждения"
+        );
+    });
+}
+
+/// Битый settings.json — причина фолбэка дословно (владелец видит, почему настройки
+/// взяты по умолчанию; честность, Settings.cs:109–111 — не молчаливый фолбэк).
+#[gpui_kit::test]
+fn settings_tab_load_warning_verbatim(cx: &mut TestAppContext) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("studio-ui-64-{nanos}-warning"));
+    std::fs::create_dir_all(root.join("app")).expect("временный каталог");
+    let settings = root.join("settings.json");
+    // Битый JSON → Settings::load откладывает файл + дефолты + причина (дословно).
+    std::fs::write(&settings, "{ не валидный json").expect("settings.json");
+    let facade = studio_api::read::open_app(&settings);
+    let expected = facade
+        .settings_view()
+        .load_warning
+        .clone()
+        .expect("битый файл — причина есть");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.render_frame(cx);
+        let warning = window.find("settings-warning");
+        assert_eq!(
+            warning.label(),
+            Some(expected.as_str()),
+            "причина дословно (Settings.cs:109–111)"
+        );
+    });
+}
+
+/// Негатив: на вкладке «Настройки» НЕТ контролов правки — фасад read-only (6.0b),
+/// правка настроек — отдельная задача 6.4b (валидация + атомарное сохранение).
+#[gpui_kit::test]
+fn settings_tab_has_no_edit_controls(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "settings-no-edit");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.render_frame(cx);
+        for forbidden in [
+            "settings-save",
+            "settings-edit",
+            "settings-input",
+            "btn-save",
+        ] {
+            assert!(
+                window.find_all(forbidden).is_empty(),
+                "контрол правки {forbidden} не должен существовать (read-only, 6.4b)"
+            );
+        }
+        // Строки только для чтения на месте.
+        assert!(!window.find_all("settings-row-ai-root").is_empty());
+    });
+}
+
+/// «Что работает»: честное «нет данных» (studio-proc вне границы UI) — не «здоровый»
+/// статус; кнопок действий НЕТ (правило 4 — ▶ и запуск движков только у владельца).
+#[gpui_kit::test]
+fn health_tab_shows_no_data(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "health-no-data");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-health", cx);
+        window.render_frame(cx);
+        let empty = window.find("health-empty");
+        let label = empty.label().unwrap_or_default();
+        assert!(label.contains("Нет данных"), "явное «нет данных»: {label}");
+        // Негатив по правилу 4: нет кнопок запуска/остановки/действия движка.
+        for forbidden in [
+            "btn-start",
+            "start",
+            "btn-stop",
+            "stop",
+            "health-action",
+            "launch",
+        ] {
+            assert!(
+                window.find_all(forbidden).is_empty(),
+                "запрещённый контрол {forbidden} не должен существовать (правило 4)"
+            );
+        }
+    });
+}
+
+/// «Настройки» и «Что работает» живёт в обеих темах: переключение темы не ломает
+/// строки и пустое состояние.
+#[gpui_kit::test]
+fn settings_and_health_render_in_both_themes(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "settings-health-themes");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("settings-row-ai-root").is_empty(),
+            "тёмная тема: строки на месте"
+        );
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("settings-row-ai-root").is_empty(),
+            "светлая тема: строки на месте"
+        );
+        window.click("tab-health", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("health-empty").is_empty(),
+            "светлая тема: «Что работает» на месте"
+        );
+        assert_eq!(
+            window.find("status").label(),
+            Some("Что работает · Светлая")
+        );
+    });
+}

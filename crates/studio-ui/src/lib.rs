@@ -17,8 +17,10 @@
 mod app;
 
 pub mod create;
+pub mod health;
 pub mod queue;
 pub mod results;
+pub mod settings;
 
 pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run};
 pub use create::{FormData, OPTION_KEYS, option_label, status_text};
@@ -89,19 +91,6 @@ impl Tab {
         }
     }
 
-    /// Подсказка пустого состояния: что здесь будет (фазы 6.1+).
-    #[must_use]
-    pub const fn hint(self) -> &'static str {
-        match self {
-            Self::Create => "Бриф, рецепт и параметры. Задача встанет в очередь и будет ждать ▶.",
-            Self::Queue => "Задачи и статусы. Запускает владелец кнопкой ▶.",
-            Self::Results => "Готовые файлы и запуски. Результат — в output\\<вид>\\<тема>.",
-            Self::Compare => "Карточки вкуса: что лучше, решает владелец здесь, а не в чате.",
-            Self::Settings => "Числа и пути из settings.json. Правка — только полями настроек.",
-            Self::Health => "Движки и ПК: что живо, что занято, сколько VRAM.",
-        }
-    }
-
     /// Следующая вкладка по порядку (стрелка вправо; последняя замыкается на первую).
     #[must_use]
     pub const fn next(self) -> Self {
@@ -146,8 +135,8 @@ pub fn gpui_color(color: studio_theme::Color) -> gpui_kit::Rgba {
 }
 
 /// Оболочка окна: шапка (проект + тема), строка вкладок, содержимое вкладки.
-/// «Создать» (задача 6.1b) — форма поверх [`ReadFacade`]; остальные вкладки — пустые
-/// состояния до задач 6.2–6.4.
+/// Все шесть вкладок имеют содержимое (задачи 6.1b–6.4): данные — только через
+/// [`ReadFacade`] (ui → core+theme+api); «Что работает» — честное «нет данных» (6.4).
 pub struct Shell {
     tab: Tab,
     theme: Theme,
@@ -348,8 +337,9 @@ impl Shell {
         row
     }
 
-    /// Содержимое вкладки: «Создать» (задача 6.1b) — форма поверх [`ReadFacade`];
-    /// остальные вкладки — пустое состояние до задач 6.2–6.4.
+    /// Содержимое вкладки: «Создать» (6.1b) — форма поверх [`ReadFacade`]; «Очередь»
+    /// (6.2), «Результаты»/«Сравнить» (6.3), «Настройки»/«Что работает» (6.4) — данные
+    /// только через фасад; все шесть вкладок имеют содержимое.
     fn content(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut panel = div()
             .flex()
@@ -397,16 +387,14 @@ impl Shell {
             // «Сравнить» (6.3): карточки app\reviews через фасад; отсутствие решения
             // владельца — «ждёт», не автоматический «лучший» (правило 6).
             panel = panel.child(self.compare_content(palette));
+        } else if self.tab == Tab::Settings {
+            // «Настройки» (6.4): числа и пути из модели фасада (только чтение); правка
+            // настроек — отдельная задача 6.4b (валидация + атомарное сохранение).
+            panel = panel.child(self.settings_content(palette));
         } else {
-            // Пустое состояние вкладки (6.4).
-            panel = panel
-                .child(div().text_size(font(3)).child(self.tab.label()))
-                .child(
-                    div()
-                        .text_size(font(1))
-                        .text_color(gpui_color(palette.muted))
-                        .child(self.tab.hint()),
-                );
+            // «Что работает» (6.4): честное «нет данных» (studio-proc вне границы UI);
+            // кнопок действий НЕТ (правило 4 — ▶ и запуск движков у владельца).
+            panel = panel.child(Self::health_content(palette));
         }
         panel
     }
@@ -907,6 +895,64 @@ impl Shell {
             );
         }
         col
+    }
+
+    // ── «Настройки» и «Что работает» (задача 6.4): данные только через фасад ──
+
+    /// «Настройки» (6.4): строки чисел и путей только для чтения из [`settings::rows`]
+    /// (модель фасада — числа из конфига, UI не вычисляет); `load_warning` дословно
+    /// (владелец видит причину фолбэка). Контролов правки НЕТ: фасад — read-фасад (6.0b),
+    /// правка настроек — отдельная задача 6.4b (валидация + атомарное сохранение).
+    fn settings_content(&self, palette: Palette) -> impl IntoElement {
+        let view = self.facade.settings_view();
+        let mut col = div().flex().flex_col().gap(step(2)).flex_1();
+        for row in settings::rows(&view) {
+            let aria = format!("{}: {}", row.label, row.value);
+            col = col.child(
+                div()
+                    .id(format!("settings-row-{}", row.key))
+                    .test_support()
+                    .aria_label(aria)
+                    .flex()
+                    .items_center()
+                    .gap(step(2))
+                    .child(
+                        div()
+                            .text_size(font(1))
+                            .text_color(gpui_color(palette.muted))
+                            .child(row.label),
+                    )
+                    .child(div().text_size(font(1)).child(row.value)),
+            );
+        }
+        // Причина фолбэка — во владение: `view` живёт до конца функции, а вид требует
+        // 'static (урок E0597: borrow из `view` не может пережить функцию).
+        let warning = settings::load_warning(&view).map(str::to_string);
+        if let Some(warning) = warning {
+            col = col.child(
+                div()
+                    .id("settings-warning")
+                    .test_support()
+                    .aria_label(warning.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.text))
+                    .child(warning),
+            );
+        }
+        col
+    }
+
+    /// «Что работает» (6.4): честное «нет данных» ([`health::no_data_text`]) — не
+    /// «здоровый» статус, не выдуманные значения (studio-proc вне границы UI). Кнопок
+    /// действий НЕТ: ▶ и запуск движков — действие владельца (правило 4).
+    fn health_content(palette: Palette) -> impl IntoElement {
+        div()
+            .id("health-empty")
+            .test_support()
+            .aria_label(health::no_data_text())
+            .text_size(font(2))
+            .text_color(gpui_color(palette.muted))
+            .child(health::no_data_text())
     }
 
     /// Строка статуса (AccessKit-роль Status) — на ней стоят headless-тесты.
