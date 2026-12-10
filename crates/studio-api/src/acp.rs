@@ -58,6 +58,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Map, Value, json};
 use studio_core::Settings;
 
+use crate::endpoints::percent_decode;
 use crate::http::{Client, url_encode};
 
 /// Версия протокола ACP (v1 — stable; v2 — Preview, не реализуется в baseline).
@@ -668,11 +669,14 @@ fn in_sandbox(root: &str, full: &Path) -> bool {
 }
 
 /// `file:///D:/AI/...` → путь файла (Windows: срезать `file://` и ведущий `/`).
+/// ACP v1: URI процент-кодированы; клиенты (Zed/Cursor) кодируют не-ASCII пути
+/// (кириллица и т.п.) — декодируем весь %XX-поток, а не только `%20` (баг-хант
+/// 10.12.2026: раньше не-ASCII путь оставался литералом `%D0%9A…`, картинка
+/// молча обнулялась на File.Exists).
 fn file_uri_path(uri: &str) -> String {
     let rest = uri.strip_prefix("file://").unwrap_or(uri);
     let rest = rest.strip_prefix('/').unwrap_or(rest);
-    // Процент-кодирование ACP не требует, но пробел `%20` встречается — простой случай.
-    rest.replace("%20", " ")
+    percent_decode(rest)
 }
 
 /// Расширение — картинка (уходит в payload как `image`).
@@ -1113,6 +1117,33 @@ mod tests {
         );
         assert_eq!(reply(&messages, 3)["error"]["code"], -32602);
         assert!(env.items().is_empty());
+    }
+
+    /// Баг-хант 10.12.2026: ACP v1 URI процент-кодированы; клиенты (Zed/Cursor) кодируют
+    /// не-ASCII пути. Раньше `file_uri_path` декодировал только `%20` — кириллический путь
+    /// оставался литералом `%D0%9A…`, картинка молча обнулялась на File.Exists.
+    #[test]
+    fn file_uri_path_decodes_percent_encoded_non_ascii() {
+        assert_eq!(
+            file_uri_path("file:///D:/AI/output/%D0%9A%D0%BE%D1%82%D1%8B/x.png"),
+            "D:/AI/output/Коты/x.png",
+            "кириллица декодируется (было: литерал %D0%9A…)"
+        );
+        assert_eq!(
+            file_uri_path("file:///D:/AI/my%20file.png"),
+            "D:/AI/my file.png",
+            "%20 по-прежнему пробел"
+        );
+        assert_eq!(
+            file_uri_path("file:///D:/AI/x.png"),
+            "D:/AI/x.png",
+            "путь без кодировки — как есть"
+        );
+        assert_eq!(
+            file_uri_path("file:///D:/AI/%zz.png"),
+            "D:/AI/%zz.png",
+            "кривой escape — литерал"
+        );
     }
 
     #[test]

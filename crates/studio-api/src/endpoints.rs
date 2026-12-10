@@ -390,7 +390,11 @@ fn query_param(query: &str, name: &str) -> Option<String> {
 /// (C# `QueryString` — form-кодирование в контракте не используется; index.html кодирует
 /// `encodeURIComponent`, index.html:1027). Работаем по байтам: срез `&str` по байтовым
 /// индексам паникует на не-char-boundary (урок sandbox.rs M1), в либе паник нет.
-fn percent_decode(s: &str) -> String {
+///
+/// `pub(crate)` — общий percent-dekod: query-строки HTTP-эндпоинтов и `file://` URI
+/// ACP-клиентов (Zed/Cursor кодируют не-ASCII пути, например кириллицу, — `%D0%9A…`);
+/// баг-хант 10.12.2026: ACP раньше декодировал только `%20`, не-ASCII пути ломались.
+pub(crate) fn percent_decode(s: &str) -> String {
     let hex_nibble = |b: u8| -> Option<u8> {
         match b {
             b'0'..=b'9' => Some(b - b'0'),
