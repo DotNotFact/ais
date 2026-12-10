@@ -266,9 +266,15 @@ impl ComfyClient {
             .map(|t| t.duration_since(std::time::SystemTime::UNIX_EPOCH))
             .ok()
             .and_then(Result::ok);
-        // Windows ticks (100 нс от 0001-01-01) — C# LastWriteTimeUtc.Ticks
+        // Windows ticks (100 нс от 0001-01-01) — C# LastWriteTimeUtc.Ticks.
+        // Баг-хант 10.12.2026: `as_secs()` отбрасывал дробную часть секунды → тики с
+        // секундным разрешением, тогда как C# Ticks — 100нс; два входа с одинаковой
+        // длиной и mtime в пределах секунды дали бы одно имя (коллизия/перезапись).
+        // subsec_nanos()/100 — 100нс-единицы внутри секунды (полный паритет Ticks).
         let ticks: u128 = modified.map_or(0, |d| {
-            u128::from(d.as_secs()) * 10_000_000 + 116_444_736_000_000_000
+            u128::from(d.as_secs()) * 10_000_000
+                + u128::from(d.subsec_nanos()) / 100
+                + 116_444_736_000_000_000
         });
         let ext = src
             .extension()
