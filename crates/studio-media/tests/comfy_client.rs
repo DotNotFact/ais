@@ -71,6 +71,23 @@ fn success_frames(pid: &str) -> Vec<Vec<u8>> {
     ]
 }
 
+/// Как [`success_frames`], но `node` — ЧИСЛО (1, 2), не строка. `ComfyUI` может слать
+/// `node` числом; C# берёт `node.ToString()` (Comfy.cs:273/286), т.е. число и строка
+/// равноценны. Баг-хант 10.12.2026: Rust-машина прогресса использовала `as_str`
+/// (только строка) → числовой `node` терялся.
+fn numeric_node_frames(pid: &str) -> Vec<Vec<u8>> {
+    vec![
+        common::frame(&json!({ "type": "execution_start", "data": { "prompt_id": pid } })),
+        common::frame(&json!({ "type": "executing", "data": { "node": 1, "prompt_id": pid } })),
+        common::frame(&json!({ "type": "executing", "data": { "node": 2, "prompt_id": pid } })),
+        common::frame(
+            &json!({ "type": "progress", "data": { "value": 2, "max": 4, "prompt_id": pid } }),
+        ),
+        common::frame(&json!({ "type": "executed", "data": { "node": 2, "prompt_id": pid } })),
+        common::frame(&json!({ "type": "execution_success", "data": { "prompt_id": pid } })),
+    ]
+}
+
 /// Ответ `/history/<pid>`: temp-файл (пропуск), subfolder, дубликат.
 fn history_with_files(pid: &str) -> Value {
     json!({
@@ -242,6 +259,52 @@ async fn run_happy_path_progress_outputs_vram() {
     assert!(
         (client.vram_total_gb() - 16.0).abs() < 1e-6,
         "всего VRAM 16 ГБ"
+    );
+    common::cleanup(&tmp);
+}
+
+/// Числовой `node` в кадрах прогресса обрабатывается как строковый (C#
+/// `node.ToString()`), а не обрывает прогон преждевременно. Баг-хант 10.12.2026:
+/// `as_str` терял числовой node → `None` → `ok=true` → `Finish` на первом же
+/// кадре executing; стадии нод («Выборка»/«SaveImage») не появлялись.
+#[tokio::test]
+async fn run_numeric_node_frames_process_like_strings() {
+    let server =
+        common::TestServer::start(|req| match req.path.split('?').next().unwrap_or_default() {
+            "/prompt" => common::Reply::json(200, &json!({ "prompt_id": "pid1" })),
+            "/system_stats" => common::Reply::json(
+                200,
+                &json!({ "devices": [ { "vram_total": 16e9f64, "vram_free": 6e9f64 } ] }),
+            ),
+            p if p.starts_with("/history/") => {
+                common::Reply::json(200, &history_with_files("pid1"))
+            }
+            p if p.starts_with("/ws") => common::Reply::ws(numeric_node_frames("pid1"), false),
+            _ => common::Reply::json(200, &json!({})),
+        });
+    let tmp = common::temp_dir("numnode");
+    let client = client_for(&tmp, &server.url());
+    let reports: Arc<Mutex<Vec<ComfyProgress>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = reports.clone();
+    client
+        .run(
+            &two_node_graph(),
+            &json!({ "nodes": [] }),
+            move |p| sink.lock().expect("репорты").push(p),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("прогон успех");
+    let reps = reports.lock().expect("репорты").clone();
+    let stages: Vec<&str> = reps.iter().map(|p| p.stage.as_str()).collect();
+    // Числовой node → current = node_id → стадии нод разрешаются (как строковые).
+    assert!(
+        reps.iter().any(|p| p.stage == "Выборка"),
+        "стадия ноды 1 (числовой node) должна появляться: {stages:?}"
+    );
+    assert!(
+        reps.iter().any(|p| p.stage == "SaveImage"),
+        "стадия ноды 2 (числовой node): {stages:?}"
     );
     common::cleanup(&tmp);
 }

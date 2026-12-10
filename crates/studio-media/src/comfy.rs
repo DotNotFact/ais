@@ -827,10 +827,15 @@ impl ProgressState {
                 if !self.current.is_empty() {
                     self.done_ids.insert(self.current.clone()); // перешли к следующей — прошлая готова
                 }
-                match data.and_then(|d| d.get("node")).and_then(Value::as_str) {
+                // node_id (строка ИЛИ число) — как C# `node.ToString()` (Comfy.cs:273);
+                // null/нет поля → ok=true. Баг-хант 10.12.2026: `as_str` терял числовой
+                // node → None → ok=true → преждевременный Finish, тогда как C# ставит
+                // current = ToString() и продолжает.
+                match data.and_then(|d| d.get("node")) {
                     None => self.ok = true,
+                    Some(v) if v.is_null() => self.ok = true,
                     Some(node) => {
-                        self.current = node.to_string();
+                        self.current = node_id(node);
                         self.stage = titles
                             .get(&self.current)
                             .cloned()
@@ -844,8 +849,12 @@ impl ProgressState {
                 }
             }
             Some("executed") => {
-                if let Some(node) = data.and_then(|d| d.get("node")).and_then(Value::as_str) {
-                    self.done_ids.insert(node.to_string());
+                // node_id (строка ИЛИ число) — как C# `en.ToString()` (Comfy.cs:286);
+                // баг-хант 10.12.2026: as_str терял числовой node (не попадал в done_ids).
+                if let Some(node) = data.and_then(|d| d.get("node")) {
+                    if !node.is_null() {
+                        self.done_ids.insert(node_id(node));
+                    }
                 }
             }
             Some("progress") => {
