@@ -381,7 +381,7 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
         let problems = plugin_problems(ctx, &r);
         if !problems.is_empty() {
             return Err(BuildError::PluginNotReady {
-                key: r.key.clone(),
+                key: r.key,
                 problems: problems.join("; "),
             });
         }
@@ -1201,7 +1201,7 @@ mod tests {
         // Мутационно-атрибутируемо: удаление `is_control()` из valid_topic красит этот assert.
         let b_ctrl = BuildRequest {
             topic: Some("тема\u{1}".to_string()),
-            ..b.clone()
+            ..b
         };
         let e3 = c
             .build(&recipes, &TmpTexts, &b_ctrl)
@@ -1240,7 +1240,7 @@ mod tests {
         // force=true — проходит (Program.cs:311).
         let b2 = BuildRequest {
             force: Some(true),
-            ..b.clone()
+            ..b
         };
         assert!(c.build(&recipes, &TmpTexts, &b2).is_ok());
     }
@@ -1560,7 +1560,7 @@ mod tests {
         // Явный projectId перекрывает topicMatch.
         let b2 = BuildRequest {
             project_id: Some("general".to_string()),
-            ..b.clone()
+            ..b
         };
         let job2 = c.build(&recipes, &TmpTexts, &b2).expect("ок");
         assert_eq!(job2.project_id.as_deref(), Some("general"));
@@ -1622,7 +1622,7 @@ mod tests {
         let link = PathBuf::from(&c.ai_root).join("link.md");
         // File.Exists(link) в C# — true (ссылка существует как файл); existence-факт задаём явно.
         c.existing.push(link.clone());
-        c.facts.links.push((link.clone(), outside.clone()));
+        c.facts.links.push((link.clone(), outside));
         let b = BuildRequest {
             recipe: Some("photo".to_string()),
             topic: Some("тема".to_string()),

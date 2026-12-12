@@ -357,7 +357,7 @@ fn create_form_tab_order_moves_focus(cx: &mut TestAppContext) {
             Some(true),
             "Tab переводит фокус с темы на бриф"
         );
-        // Обратно Shift+Tab не проверяем: полный клавиатурный проход — приёмка 6.5.
+        // Обратно Shift+Tab — в полном Tab-проходе create_screen_tab_pass_* ниже.
     });
 }
 
@@ -918,7 +918,6 @@ fn settings_tab_load_warning_verbatim(cx: &mut TestAppContext) {
     let expected = facade
         .settings_view()
         .load_warning
-        .clone()
         .expect("битый файл — причина есть");
     let handle = open_shell_with(cx, facade);
     let _ = cx.update_window(handle, |_, window, cx| {
@@ -979,6 +978,9 @@ fn settings_tab_edits_only_two_fields_via_facade(cx: &mut TestAppContext) {
         );
 
         // Валидная правка: стереть «0», ввести 7 — применяется и перерисовывает строку.
+        // Клик по «Применить» увёл фокус на кнопку (она теперь Tab-остановка) —
+        // возвращаем в инпут кликом, как человек.
+        window.click("settings-input-default-count", cx);
         window.press("backspace", cx);
         window.input("7", cx);
         window.click("settings-apply-count", cx);
@@ -1010,6 +1012,7 @@ fn settings_tab_edits_only_two_fields_via_facade(cx: &mut TestAppContext) {
             "отказ режима дословно: {}",
             status.label().unwrap_or_default()
         );
+        window.click("settings-input-rewrite-mode", cx);
         for _ in 0..5 {
             window.press("backspace", cx);
         }
@@ -1612,6 +1615,459 @@ fn ctrl_enter_submits_create_form(cx: &mut TestAppContext) {
         assert!(
             status.starts_with("QUEUED"),
             "Ctrl+Enter поставил задачу: {status}"
+        );
+    });
+}
+
+// ── Tab-волна: полный Tab-проход по экранам, Shift+Tab, Ctrl+K/Ctrl+цифры, F5 ──
+
+/// Полный Tab-проход «Создать»: тема → бриф → рецепт → параметры → постановка;
+/// Shift+Tab возвращает фокус на предыдущую остановку.
+#[gpui_kit::test]
+fn create_screen_tab_pass_reaches_submit_and_back(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "create-tab-pass");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-topic", cx);
+        assert_eq!(window.find("create-topic").focused(), Some(true));
+        let candidates = [
+            "create-brief",
+            "recipe-0",
+            "create-params-toggle",
+            "create-param-aspect",
+            "create-param-count",
+            "create-submit",
+        ];
+        let mut seen: Vec<&str> = Vec::new();
+        for _ in 0..16 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            for candidate in candidates {
+                if window.find(candidate).focused() == Some(true) {
+                    seen.push(candidate);
+                }
+            }
+            if seen.last() == Some(&"create-submit") {
+                break;
+            }
+        }
+        let pos = |id: &str| seen.iter().position(|seen_id| *seen_id == id);
+        assert!(
+            pos("create-submit").is_some(),
+            "Tab-проход обязан достичь create-submit: {seen:?}"
+        );
+        assert!(
+            pos("create-submit") == Some(seen.len() - 1),
+            "create-submit — последняя остановка цепочки: {seen:?}"
+        );
+        assert!(
+            pos("create-brief") < pos("recipe-0")
+                && pos("recipe-0") < pos("create-param-aspect")
+                && pos("create-param-aspect") < pos("create-param-count")
+                && pos("create-param-count") < pos("create-submit"),
+            "Tab-цепочка «Создать»: {seen:?}"
+        );
+        window.press("shift-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("create-param-count").focused(),
+            Some(true),
+            "Shift+Tab с постановки возвращает на последнее поле параметров"
+        );
+    });
+}
+
+/// Tab-проход «Очереди»: от чипа группы — к операциям строк и детали.
+#[gpui_kit::test]
+fn queue_tab_pass_reaches_group_chips_and_ops(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-tab-pass");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        window.click("queue-group-all", cx);
+        assert_eq!(
+            window.find("queue-group-all").focused(),
+            Some(true),
+            "клик по чипу группы даёт фокус (Tab-остановка)"
+        );
+        let candidates = [
+            "queue-group-0",
+            "queue-group-1",
+            "queue-cancel-0",
+            "detail-cancel",
+            "detail-remove",
+        ];
+        let mut seen: Vec<&str> = Vec::new();
+        for _ in 0..40 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            for candidate in candidates {
+                if window.find(candidate).focused() == Some(true) {
+                    seen.push(candidate);
+                }
+            }
+            if seen.last() == Some(&"detail-remove") {
+                break;
+            }
+        }
+        let pos = |id: &str| seen.iter().position(|seen_id| *seen_id == id);
+        assert!(
+            pos("queue-group-0").is_some(),
+            "Tab дошёл до чипов групп: {seen:?}"
+        );
+        assert!(
+            pos("detail-cancel").is_some() && pos("queue-group-0") < pos("detail-cancel"),
+            "Tab: чипы групп раньше операций детали: {seen:?}"
+        );
+        assert!(
+            seen.contains(&"queue-cancel-0"),
+            "Tab дошёл до операций строки: {seen:?}"
+        );
+        assert!(
+            pos("detail-remove").is_some(),
+            "Tab-цепочка дошла до конца операций детали (detail-remove): {seen:?}"
+        );
+    });
+}
+
+/// Ctrl+K открывает палитру и фокусирует её инпут; Esc закрывает и
+/// возвращает фокус на раздел-источник (UIX §5).
+#[gpui_kit::test]
+fn palette_ctrl_k_focuses_input_and_esc_returns_focus(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "palette-keys");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        window.press("ctrl-k", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("command-panel").is_empty(),
+            "Ctrl+K открыл палитру"
+        );
+        assert_eq!(
+            window.find("command-input").focused(),
+            Some(true),
+            "палитра отдала фокус своему инпуту"
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("command-panel").is_empty(),
+            "Esc закрыл палитру"
+        );
+        assert_eq!(
+            window.find("tab-create").focused(),
+            Some(true),
+            "Esc вернул фокус на раздел-источник"
+        );
+    });
+}
+
+/// Клавиатурный выбор команды палитры: ↓ на вторую строку, Enter выполняет;
+/// после фильтра Enter ведёт в отфильтрованный раздел.
+#[gpui_kit::test]
+fn palette_arrows_and_enter_choose_command(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "palette-arrows");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("command-open", cx);
+        assert_eq!(
+            window.find("command-input").focused(),
+            Some(true),
+            "клик по «Команды» открыл палитру и отдал фокус её инпуту"
+        );
+        window.press("ctrl-k", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Очередь · Тёмная"),
+            "↓+Enter выбрал вторую команду («Очередь»)"
+        );
+        // Фильтр: печать сбрасывает выбор на первую совпавшую команду.
+        window.press("ctrl-k", cx);
+        window.render_frame(cx);
+        window.input("рез", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Результаты · Тёмная"),
+            "Enter после фильтра выбрал «Результаты»"
+        );
+        assert!(
+            window.find_all("command-panel").is_empty(),
+            "палитра закрылась после выполнения команды"
+        );
+    });
+}
+
+/// Ctrl+2…7 переключают разделы с клавиатуры (UIX §6).
+#[gpui_kit::test]
+fn ctrl_digits_navigate_sections(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "ctrl-digits");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        for (digit, label) in [
+            (2, "Очередь"),
+            (3, "Результаты"),
+            (4, "Сравнить"),
+            (5, "Хочу"),
+            (6, "Что работает"),
+            (7, "Настройки"),
+        ] {
+            window.press(&format!("ctrl-{digit}"), cx);
+            window.render_frame(cx);
+            let status = window.find("status").label().unwrap_or_default().to_owned();
+            assert!(
+                status.starts_with(label),
+                "Ctrl+{digit} → «{label}»: {status}"
+            );
+            if digit == 2 {
+                assert_eq!(
+                    window.find("tab-queue").focused(),
+                    Some(true),
+                    "Ctrl+2 перенёс фокус на вкладку выбранного раздела"
+                );
+            }
+        }
+    });
+}
+
+/// F5 не ломает окно, а снимок перечитывается при рендере: задача,
+/// поставленная в фасад извне открытого окна, появляется в «Очереди».
+/// Честно: `press` сам рендерит кадры, поэтому ветка f5→notify этим тестом
+/// не пинится (покрыта только ревью кода) — тест пинит живой путь чтения
+/// снапшотов фасада в рендере и отсутствие вреда от F5.
+#[gpui_kit::test]
+fn f5_key_does_not_break_and_snapshot_rereads_on_render(cx: &mut TestAppContext) {
+    let facade = fixture_facade("f5-refresh");
+    let handle = open_shell_with(cx, facade.clone());
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-empty").is_empty(),
+            "старт: очередь пуста"
+        );
+        enqueue_job(&facade, "Альфа");
+        window.press("f5", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-row-0").is_empty(),
+            "F5 показал новую задачу из снимка"
+        );
+    });
+}
+
+/// «Хочу»: Tab из инпута новой идеи на кнопку «Добавить»; Enter добавляет.
+#[gpui_kit::test]
+fn wishlist_tab_reaches_add_button(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "wish-tab");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-wishlist", cx);
+        window.click("wish-input", cx);
+        window.input("котик-слизень", cx);
+        window.press("tab", cx);
+        assert_eq!(
+            window.find("wish-add").focused(),
+            Some(true),
+            "Tab из инпута идеи — на кнопку «Добавить»"
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("wish-item-0").is_empty(),
+            "Enter по «Добавить» создал идею"
+        );
+    });
+}
+
+/// «Настройки»: Tab из инпута числа на кнопку «Применить» поля.
+#[gpui_kit::test]
+fn settings_tab_reaches_apply_button(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "settings-tab");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.render_frame(cx);
+        window.click("settings-input-default-count", cx);
+        assert_eq!(
+            window.find("settings-input-default-count").focused(),
+            Some(true),
+            "инпут числа настроек фокусируется кликом"
+        );
+        window.press("tab", cx);
+        assert_eq!(
+            window.find("settings-apply-count").focused(),
+            Some(true),
+            "Tab из инпута числа — на «Применить» (варианты по умолчанию)"
+        );
+    });
+}
+
+/// Space активирует тоггл «Хочу» под фокусом (клавиатурный путь без мыши).
+#[gpui_kit::test]
+fn wishlist_toggle_activates_with_space_key(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "wish-space");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-wishlist", cx);
+        window.click("wish-input", cx);
+        window.input("котик-слизень", cx);
+        window.click("wish-add", cx);
+        window.render_frame(cx);
+        window.click("wish-toggle-0", cx);
+        let snap = window.find("wish-item-0");
+        let label = snap.label().unwrap_or_default().to_owned();
+        assert!(
+            label.starts_with("сделано"),
+            "клик отметил сделанным: {label}"
+        );
+        assert_eq!(
+            window.find("wish-toggle-0").focused(),
+            Some(true),
+            "тоггл под фокусом после клика"
+        );
+        window.press("space", cx);
+        window.render_frame(cx);
+        let snap = window.find("wish-item-0");
+        let label = snap.label().unwrap_or_default().to_owned();
+        assert!(
+            !label.starts_with("сделано"),
+            "Space вернул идею в работу: {label}"
+        );
+    });
+}
+
+/// Enter активирует карточку рецепта под фокусом: выбранный рецепт меняется
+/// (параметры формы следуют выбору).
+#[gpui_kit::test]
+fn recipe_card_activates_with_enter_key(cx: &mut TestAppContext) {
+    // Два рецепта с разными опциями: выбор виден по полям параметров.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("studio-ui-recipe-enter-{nanos}"));
+    std::fs::create_dir_all(root.join("app")).expect("временный каталог создаётся");
+    let settings = root.join("settings.json");
+    let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
+    std::fs::write(
+        &settings,
+        serde_json::to_string_pretty(&json).expect("json"),
+    )
+    .expect("settings.json");
+    std::fs::write(
+        root.join("app").join("recipes.json"),
+        r#"[
+            { "key": "photo", "title": "Фото", "engine": "comfy", "kind": "Images",
+              "options": [ "aspect", "count" ] },
+            { "key": "voice", "title": "Голос", "engine": "tts", "kind": "Audio",
+              "options": [ "duration" ] }
+        ]"#,
+    )
+    .expect("recipes.json");
+    let facade = studio_api::read::open_app(&settings);
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-topic", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert_eq!(
+            window.find("recipe-0").focused(),
+            Some(true),
+            "Tab из брифа — на первую карточку рецепта"
+        );
+        assert!(
+            !window.find_all("create-param-aspect").is_empty(),
+            "выбран первый рецепт (параметры photo)"
+        );
+        window.press("tab", cx);
+        assert_eq!(
+            window.find("recipe-1").focused(),
+            Some(true),
+            "Tab — на вторую карточку рецепта"
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("create-param-duration").is_empty(),
+            "Enter выбрал второй рецепт (параметры voice)"
+        );
+        assert!(
+            window.find_all("create-param-aspect").is_empty(),
+            "параметры первого рецепта ушли с экрана"
+        );
+    });
+}
+
+/// Стабильность фокуса при смене выбора роумингом (MAJOR-1 ревью волны 6):
+/// деталь-«Отменить» сфокусирована клавиатурой; стрелка ↓ меняет
+/// выбранную строку — фокус НЕ перевязывается на «Отменить» другой задачи
+/// (ключ фокуса включает id строки), Enter после роуминга ничего не отменяет.
+#[gpui_kit::test]
+fn focus_stays_bound_after_roaming_selection_change(cx: &mut TestAppContext) {
+    let facade = fixture_facade("focus-bound");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    enqueue_job(&facade, "Гамма");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        // Tab-проходом — на «detail-cancel» выбранной первой строки (Альфа).
+        let mut reached = false;
+        for _ in 0..40 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            if window.find("detail-cancel").focused() == Some(true) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab дошёл до «detail-cancel» строки «Альфа»");
+        assert_eq!(
+            window.find("queue-detail-topic").label(),
+            Some("Альфа"),
+            "деталь — строка «Альфа»"
+        );
+        // ↓ роумингом выбирает «Бету»: деталь перерисовывается под неё.
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("queue-detail-topic").label(),
+            Some("Бета"),
+            "↓ выбрал строку «Бета»"
+        );
+        assert_ne!(
+            window.find("detail-cancel").focused(),
+            Some(true),
+            "фокус НЕ перевязался на «Отменить» строки «Бета»"
+        );
+        // Enter после роуминга не должен отменить чужую (или свою) задачу.
+        window.press("enter", cx);
+        window.render_frame(cx);
+        let row0 = window.find("queue-row-0");
+        assert!(
+            row0.label().unwrap_or_default().starts_with("#1 Ожидает"),
+            "строка «Альфа» не отменена: {}",
+            row0.label().unwrap_or_default()
+        );
+        let row1 = window.find("queue-row-1");
+        assert!(
+            row1.label().unwrap_or_default().starts_with("#2 Ожидает"),
+            "строка «Бета» не отменена: {}",
+            row1.label().unwrap_or_default()
         );
     });
 }

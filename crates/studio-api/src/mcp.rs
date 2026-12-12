@@ -1776,7 +1776,7 @@ mod tests {
         let doc = json!({
             "title": "Картинки", "status": "done", "decision": "done", "comment": "",
             "improveChosen": ["ярче"],
-            "items": [item_a.clone(), json!({ "id": "02", "label": "Бета", "rating": 2, "verdict": "no" })],
+            "items": [item_a, json!({ "id": "02", "label": "Бета", "rating": 2, "verdict": "no" })],
             "summary": { "take": [item_a] },
             "ranking": [{ "id": "01", "label": "Альфа", "elo": 1010, "wins": 1, "losses": 0 }],
         });

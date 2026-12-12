@@ -418,7 +418,7 @@ pub fn schema(min: usize, max: usize) -> Value {
     props.insert("file2".to_string(), str_type(&[]));
     props.insert("from2".to_string(), int_type.clone());
     props.insert("to2".to_string(), int_type.clone());
-    props.insert("highlight2".to_string(), arr_of(int_type.clone()));
+    props.insert("highlight2".to_string(), arr_of(int_type));
     props.insert(
         "demo".to_string(),
         str_type(&[("enum", json!(["", "bad", "good", "both"]))]),

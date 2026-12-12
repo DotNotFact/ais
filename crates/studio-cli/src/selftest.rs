@@ -939,7 +939,7 @@ fn queue_test(_settings: &Settings) -> Result<String, String> {
         "нет копии queue.json.bak",
     )?;
     std::fs::write(&file, "{битый").map_err(|e| e.to_string())?;
-    let q = JobQueue::default_with_file(file.clone());
+    let q = JobQueue::default_with_file(file);
     q.load(&restore).map_err(|e| e.to_string())?;
     check(
         q.snapshot().len() == 4,
@@ -1022,13 +1022,7 @@ fn bulk_test(settings: &Settings) -> Result<String, String> {
     .map_err(|e| e.to_string())?;
     q.mark_running(&c).map_err(|e| e.to_string())?;
     q.mark_done(&d).map_err(|e| e.to_string())?;
-    let ids = vec![
-        a.clone(),
-        b.clone(),
-        c.clone(),
-        d.clone(),
-        "нет-такого".to_owned(),
-    ];
+    let ids = vec![a.clone(), b.clone(), c.clone(), d, "нет-такого".to_owned()];
     let res = studio_queue::ops::bulk(&q, BulkOp::Voice, &ids, &voice_id, 500)
         .map_err(|e| e.to_string())?;
     check(
@@ -1053,7 +1047,7 @@ fn bulk_test(settings: &Settings) -> Result<String, String> {
             && voice_of(&c).is_none(),
         "голос записан не туда",
     )?;
-    let hold = studio_queue::ops::bulk(&q, BulkOp::Pause, &[a.clone(), b.clone()], "", 500)
+    let hold = studio_queue::ops::bulk(&q, BulkOp::Pause, &[a.clone(), b], "", 500)
         .map_err(|e| e.to_string())?;
     check(
         hold.changed == 2
@@ -1434,6 +1428,17 @@ fn review_test(_settings: &Settings) -> Result<String, String> {
     check(
         o["items"][2]["comment"].is_null(),
         "набор: пустой комментарий не стёрт",
+    )?;
+    // #74 (SelfTest.cs:374): показной (resolve в detail) «file» не должен
+    // попадать в сырой файл запроса — SetItem пишет документ как есть с диска.
+    let raw_path = dir.join("app").join("reviews").join(format!("{id}.json"));
+    let raw_text = std::fs::read_to_string(&raw_path).map_err(|e| e.to_string())?;
+    let raw: serde_json::Value = serde_json::from_str(&raw_text).map_err(|e| e.to_string())?;
+    check(
+        raw["items"][2]
+            .get("file")
+            .is_none_or(serde_json::Value::is_null),
+        "набор: показной «file» попал в файл запроса",
     )?;
     // 3. Викторина.
     for (a, b, winner) in [

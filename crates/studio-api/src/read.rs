@@ -1849,11 +1849,7 @@ impl ReadFacade {
         let _gate = self.keep_lock();
         let plan = self.keep_plan_build(&settings)?;
         if let Ok(mut cache) = self.keep_plan_cache.lock() {
-            *cache = Some((
-                std::time::Instant::now(),
-                settings.ai_root.clone(),
-                plan.clone(),
-            ));
+            *cache = Some((std::time::Instant::now(), settings.ai_root, plan.clone()));
         }
         Ok(plan)
     }
@@ -2589,7 +2585,7 @@ impl ReadFacade {
         let ffmpeg = if settings.ffmpeg.is_empty() {
             "ffmpeg".to_owned()
         } else {
-            settings.ffmpeg.clone()
+            settings.ffmpeg
         };
         let src_str = source.to_string_lossy().into_owned();
         let dst_str = dst.to_string_lossy().into_owned();
@@ -2598,7 +2594,7 @@ impl ReadFacade {
                 "-t".into(),
                 "3".into(),
                 "-i".into(),
-                src_str.clone(),
+                src_str,
                 "-vf".into(),
                 "fps=8,scale='min(360,iw)':-2:flags=lanczos".into(),
                 "-c:v".into(),
@@ -2608,27 +2604,27 @@ impl ReadFacade {
                 "-q:v".into(),
                 "55".into(),
                 "-an".into(),
-                dst_str.clone(),
+                dst_str,
             ]
         } else if is_audio {
             vec![
                 "-i".into(),
-                src_str.clone(),
+                src_str,
                 "-filter_complex".into(),
                 "showwavespic=s=480x140:split_channels=0:colors=0xE8913A".into(),
                 "-frames:v".into(),
                 "1".into(),
-                dst_str.clone(),
+                dst_str,
             ]
         } else {
             vec![
                 "-i".into(),
-                src_str.clone(),
+                src_str,
                 "-vf".into(),
                 "scale='if(gt(iw,ih),min(360,iw),-2)':'if(gt(iw,ih),-2,min(360,ih))'".into(),
                 "-q:v".into(),
                 "5".into(),
-                dst_str.clone(),
+                dst_str,
             ]
         };
         let _ = run_ffmpeg_wait(&ffmpeg, &args, std::time::Duration::from_secs(120));
@@ -3769,7 +3765,7 @@ impl ReadFacade {
         let size = body.get("sizeCm").and_then(Value::as_f64);
         let obj_name = text_of("name").unwrap_or_default();
         let mut task = Map::new();
-        task.insert("recipe".to_string(), Value::String(recipe.key.clone()));
+        task.insert("recipe".to_string(), Value::String(recipe.key));
         task.insert(
             "topic".to_string(),
             info.get("topic").cloned().unwrap_or(Value::Null),
@@ -4627,7 +4623,7 @@ impl ReadFacade {
                 ));
                 return Ok(outcome);
             }
-            (found_id, voice.name.clone())
+            (found_id, voice.name)
         };
         outcome.voice = Some(voice_name);
         let edits = self.queue.edit(ids, |it| {
@@ -5226,40 +5222,9 @@ fn step_view(s: &StepState) -> StepView {
 }
 
 /// Текущее время в формате «s» ISO 8601 (Queue.cs:127 `Added = DateTime.Now` → «s»).
-/// Зеркало приватного `now_iso` studio-queue (queue.rs:571–586) — тот же UTC-формат в
-/// queue.json; трогать studio-queue в 6.0b нельзя — унифицировать в фазе 7 (открытый
-/// вопрос — REPORT 6.0b).
-pub(crate) fn now_iso() -> String {
-    use std::time::SystemTime;
-    let d = SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = d.as_secs();
-    let days = secs / 86_400;
-    let rem = secs % 86_400;
-    let (y, m, day) = civil_from_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!(
-        "{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
-}
-
-/// Дни с 1970-01-01 → (год, месяц, день) — алгоритм Howard Hinnant (без зависимостей;
-/// зеркало queue.rs:589–600 — см. `now_iso`).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
-    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
+/// Единая реализация — `studio_core::timefmt` (NIT-2 6.0b закрыт в волне 6);
+/// переэкспорт сохраняет все вызовы `crate::read::now_iso` в крейте.
+pub(crate) use studio_core::timefmt::now_iso;
 
 /// Сбор файлов галереи рекурсивно с фильтром видимости (`Keep.Visible`,
 /// Keep.cs:112–113): media-расширение, имя и сегменты пути без `_`-префикса.
@@ -5655,19 +5620,7 @@ fn run_ffmpeg_wait(ffmpeg: &str, args: &[String], timeout: std::time::Duration) 
 
 /// ISO8601 «s» из системного времени (для `created` карточки из метаданных файла).
 fn iso_at_systemtime(at: std::time::SystemTime) -> String {
-    let secs = at
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let days = secs / 86_400;
-    let rem = secs % 86_400;
-    let (y, m, day) = civil_from_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!(
-        "{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
+    studio_core::timefmt::format_iso_at(at)
 }
 
 /// `Resolve` карточки набора (Reviews.cs:73–85): id по порядку, `file` —
@@ -6613,7 +6566,7 @@ mod tests {
         let queue = f.queue_arc();
         let facade = f.facade(&queue);
         let (error, id) = facade
-            .project_add(&serde_json::json!({ "name": "Мой проект", "folder": f.ai_root.clone() }))
+            .project_add(&serde_json::json!({ "name": "Мой проект", "folder": f.ai_root }))
             .expect("add");
         assert_eq!(error, None);
         let id = id.expect("id выдан");
@@ -6945,11 +6898,7 @@ mod tests {
         let out = facade
             .bulk(
                 BulkOp::Voice,
-                &[
-                    tts_item.id.clone(),
-                    photo_item.id.clone(),
-                    film_item.id.clone(),
-                ],
+                &[tts_item.id.clone(), photo_item.id, film_item.id.clone()],
                 "Анна",
             )
             .expect("bulk");

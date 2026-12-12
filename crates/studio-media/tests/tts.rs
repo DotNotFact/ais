@@ -306,7 +306,7 @@ fn parse_prep_and_wav_lines_real_files() {
     std::fs::write(&prep, b"tekst").expect("prep записан");
     assert_eq!(
         parse_line(&format!("PREP {}", prep.to_string_lossy())),
-        Some(TtsLine::Prep(prep.clone()))
+        Some(TtsLine::Prep(prep))
     );
     assert_eq!(parse_line("PREP нет-такого-файла.txt"), None);
 

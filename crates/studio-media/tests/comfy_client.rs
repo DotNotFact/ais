@@ -731,7 +731,7 @@ fn put_input_parallel_distinct_mtimes_distinct_names() {
         .expect("mtime b");
     let client = Arc::new(client_for(&tmp, "http://127.0.0.1:1"));
     let (ca, cb) = (Arc::clone(&client), Arc::clone(&client));
-    let (sa, sb) = (src_a.clone(), src_b.clone());
+    let (sa, sb) = (src_a, src_b);
     let ha = std::thread::spawn(move || ca.put_input(&sa));
     let hb = std::thread::spawn(move || cb.put_input(&sb));
     let name_a = ha.join().expect("поток a").expect("копия a");

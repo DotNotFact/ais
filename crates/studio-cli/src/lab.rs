@@ -54,16 +54,9 @@ fn opt<'a>(args: &'a [String], key: &str) -> &'a str {
         .map_or("", String::as_str)
 }
 
-/// Текущее время unix-секундами (штампы `s` формата — `studio_core::keep::format_iso`).
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
-}
-
-/// ISO-штамп `s` (C# `DateTime.Now.ToString("s")` — UTC-версия через ядро).
+/// ISO-штамп `s` (C# `DateTime.Now.ToString("s")` — единая реализация в ядре, NIT-2 6.0b).
 fn now_iso() -> String {
-    studio_core::keep::format_iso(unix_now())
+    studio_core::timefmt::now_iso()
 }
 
 /// Случайный сид A/B (C# `Random.Shared.NextInt64(1, 1_000_000_000)`).
@@ -324,7 +317,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
     let stamp = if digits.len() >= 12 {
         format!("{}-{}", &digits[4..8], &digits[8..14.min(digits.len())])
     } else {
-        digits.clone()
+        digits
     };
     let topic_a = format!("_lab-{}-{stamp}-a", candidate.name);
     let topic_b = format!("_lab-{}-{stamp}-b", candidate.name);

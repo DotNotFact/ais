@@ -34,6 +34,7 @@ pub use create::{FormData, OPTION_KEYS, option_label, status_text};
 pub use queue::{row_cancellable, row_pausable, row_resumable, status_label};
 pub use results::{FileStatus, file_status};
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -201,6 +202,9 @@ pub struct Shell {
     /// Палитра команд открыта (Ctrl+K).
     palette_open: bool,
     palette_input: Entity<InputState>,
+    /// Клавиатурный выбор команды палитры (↑↓ + Enter): индекс в текущем
+    /// отфильтрованном списке; ввод текста сбрасывает его на первую команду.
+    palette_selected: usize,
     /// Меню проектов в шапке открыто.
     project_open: bool,
     wish_input: Entity<InputState>,
@@ -219,6 +223,16 @@ pub struct Shell {
     /// Enter/Space — как у вкладок (ревью №2: без них кнопки были mouse-only).
     nav_focus: FocusHandle,
     inspector_focus: FocusHandle,
+    /// Пул Tab-остановок контентных кнопок (хелперы `button`/`chip_button`/
+    /// `group_chip` и точечные контролы), ключуемый СТАБИЛЬНЫМ id контрола
+    /// (`alloc_focus`): ключ включает id связанной сущности там, где кнопка
+    /// действует на выбранный объект (деталь очереди — id строки задачи,
+    /// карточки — id элемента/файла). Хэндл одного контрола переживает
+    /// смену дерева: появление/исчезновение соседей и смена выбора не
+    /// перепривязывают фокус на чужой контрол. Пул растёт по требованию —
+    /// лимита нет (худшие экраны: «Сравнить» 9 кнопок на элемент детали,
+    /// очередь — по кнопке на строку; все укладываются по факту ключей).
+    dyn_focus: RefCell<BTreeMap<String, FocusHandle>>,
 }
 
 impl Shell {
@@ -261,6 +275,7 @@ impl Shell {
             inspector_hidden: false,
             palette_open: false,
             palette_input: cx.new(|cx| InputState::new(window, cx)),
+            palette_selected: 0,
             project_open: false,
             wish_input: cx.new(|cx| InputState::new(window, cx)),
             wish_status: SharedString::new(""),
@@ -274,6 +289,7 @@ impl Shell {
             theme_focus,
             nav_focus,
             inspector_focus,
+            dyn_focus: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -332,6 +348,20 @@ impl Shell {
         }
     }
 
+    /// Tab-остановка контрола по стабильному ключу: тот же ключ — тот же
+    /// хэндл во всех кадрах (фокус не перепривязывается при смене дерева);
+    /// новый ключ создаёт хэндл по требованию. Ключ обязан включать id
+    /// связанной сущности, если контрол действует на выбранный объект
+    /// (напр. `detail-cancel:<id строки>`): иначе после смены выбора тот же
+    /// хэндл сядет на кнопку другой задачи.
+    fn alloc_focus(&self, cx: &mut Context<Self>, key: &str) -> FocusHandle {
+        self.dyn_focus
+            .borrow_mut()
+            .entry(key.to_owned())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
     /// Индекс текущего раздела в [`Tab::ALL`].
     fn tab_index(&self) -> usize {
         Tab::ALL
@@ -343,6 +373,7 @@ impl Shell {
     /// Открыть палитру команд и отдать ей фокус.
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = true;
+        self.palette_selected = 0;
         self.project_open = false;
         let handle = self.palette_input.read(cx).focus_handle(cx);
         handle.focus(window, cx);
@@ -357,7 +388,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// Клавиатура окна: Ctrl+K — палитра, Ctrl+1…7 — разделы, Esc — закрыть слой.
+    /// Клавиатура окна: Ctrl+K — палитра, Ctrl+1…7 — разделы, F5 — обновить
+    /// снимок, Esc — закрыть слой; в палитре ↑↓/Enter ведут выбор команды.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.control {
@@ -375,12 +407,57 @@ impl Shell {
             }
             if let Some(digit) = key.chars().next().and_then(|c| c.to_digit(10)) {
                 if digit >= 1 {
-                    if let Some(tab) = Tab::ALL.get(digit as usize - 1).copied() {
+                    let index = (digit - 1) as usize;
+                    if let Some(tab) = Tab::ALL.get(index).copied() {
                         self.tab = tab;
+                        // Фокус — на выбранный раздел (как run_action палитры):
+                        // иначе он остаётся на старом контроле поверх нового экрана.
+                        self.tab_focus[index].focus(window, cx);
                         cx.notify();
                     }
                 }
                 return;
+            }
+        }
+        // F5 (UIX §6): обновить снимок. Фасад читает данные при каждом
+        // рендере (снапшоты очереди/проектов/настроек — живые), поэтому
+        // принудительный кадр и есть перезагрузка снимка.
+        if key == "f5" {
+            cx.notify();
+            return;
+        }
+        // Клавиатурный выбор команды палитры: ↑↓ двигают выбор (кламп),
+        // Enter выполняет, прочие клавиши (печать фильтра) сбрасывают
+        // выбор на первую команду. Esc — общий блок ниже.
+        if self.palette_open {
+            let query = self.palette_input.read(cx).value().to_string();
+            let found = command::filter(&query);
+            match key {
+                "down" => {
+                    if !found.is_empty() {
+                        self.palette_selected = (self.palette_selected + 1).min(found.len() - 1);
+                    }
+                    cx.notify();
+                    return;
+                }
+                "up" => {
+                    self.palette_selected = self.palette_selected.saturating_sub(1);
+                    cx.notify();
+                    return;
+                }
+                "enter" => {
+                    if let Some(command) =
+                        found.get(self.palette_selected.min(found.len().saturating_sub(1)))
+                    {
+                        let action = command.action;
+                        self.run_action(action, window, cx);
+                    }
+                    return;
+                }
+                "escape" => {}
+                _ => {
+                    self.palette_selected = 0;
+                }
             }
         }
         // Роуминг по очереди (UIX §6, v6): ↑/↓/Home/End двигают выбор.
@@ -517,12 +594,17 @@ const fn row_status(status: &QueueStatus) -> Status {
 
 /// Кнопка оболочки: 1 px граница, наведение светлее, primary — акцентная рамка 2 px.
 /// `big` — `.btn.big` v6 (16rem × 3rem, только постановка в очередь).
+/// `focus` — Tab-остановка этого кадра (`Shell::alloc_focus`): с ней
+/// `track_focus` + `on_click` активируется с клавиатуры (Enter/Space),
+/// как у кнопок шапки; визуально фокус не отличается (паритет шапки).
+#[allow(clippy::too_many_arguments)]
 fn button(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<SharedString>,
     palette: Palette,
     primary: bool,
     big: bool,
+    focus: &FocusHandle,
     cx: &mut Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
@@ -530,6 +612,7 @@ fn button(
         .id(id)
         .role(gpui_kit::Role::Button)
         .test_support()
+        .track_focus(focus)
         .px(step(3))
         .py(step(2))
         // v6 .btn.primary: акцент-заливка + on_accent текст (не рамка).
@@ -572,10 +655,12 @@ fn button(
 }
 
 /// Малая кнопка строки очереди: текст 10 px, отступы 8/2 — не сжимает строку.
+/// `focus` — Tab-остановка кадра, как у `button`.
 fn chip_button(
     id: impl Into<gpui_kit::ElementId>,
     label: &'static str,
     palette: Palette,
+    focus: &FocusHandle,
     cx: &mut Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
@@ -583,6 +668,7 @@ fn chip_button(
         .id(id)
         .role(gpui_kit::Role::Button)
         .test_support()
+        .track_focus(focus)
         .px(step(2))
         .py(step(1))
         .text_size(font(0))
@@ -597,11 +683,13 @@ fn chip_button(
 }
 
 /// Чип фильтра по группе (v6): активный — акцентная рамка и текст.
+/// `focus` — Tab-остановка кадра, как у `button`.
 fn group_chip(
     id: impl Into<gpui_kit::ElementId>,
     label: SharedString,
     active: bool,
     palette: Palette,
+    focus: &FocusHandle,
     cx: &mut Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
@@ -609,6 +697,7 @@ fn group_chip(
         .id(id)
         .role(gpui_kit::Role::Button)
         .test_support()
+        .track_focus(focus)
         .aria_label(format!("Группа: {label}"))
         .px(step(2))
         .py(step(1))
@@ -684,6 +773,7 @@ impl Shell {
                     .id("command-open")
                     .role(gpui_kit::Role::Button)
                     .test_support()
+                    .track_focus(&self.alloc_focus(cx, "command-open"))
                     .aria_label("Команды")
                     .flex()
                     .items_center()
@@ -869,6 +959,7 @@ impl Shell {
             .id("project-open")
             .role(gpui_kit::Role::Button)
             .test_support()
+            .track_focus(&self.alloc_focus(cx, "project-open"))
             .aria_label(format!("Проект: {}", self.project_name()))
             .flex()
             .items_center()
@@ -923,6 +1014,7 @@ impl Shell {
                     .id(format!("project-{i}"))
                     .role(gpui_kit::Role::Button)
                     .test_support()
+                    .track_focus(&self.alloc_focus(cx, &format!("project-{name}")))
                     .aria_label(name.clone())
                     .px(step(2))
                     .py(step(1))
@@ -1114,6 +1206,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, "inspector-open"),
                 cx,
                 |this, _, cx| {
                     this.inspector_open = !this.inspector_open;
@@ -1224,6 +1317,7 @@ impl Shell {
                         palette,
                         true,
                         true,
+                        &self.alloc_focus(cx, "create-submit"),
                         cx,
                         |this, _, cx| {
                             this.submit(cx);
@@ -1296,6 +1390,7 @@ impl Shell {
                         .id(format!("recipe-{i}"))
                         .role(gpui_kit::Role::Button)
                         .test_support()
+                        .track_focus(&self.alloc_focus(cx, &format!("recipe-{key}")))
                         .aria_label(title.clone())
                         .flex()
                         .items_center()
@@ -1380,6 +1475,7 @@ impl Shell {
                         palette,
                         false,
                         false,
+                        &self.alloc_focus(cx, "create-params-toggle"),
                         cx,
                         |this, _, cx| {
                             this.show_params = !this.show_params;
@@ -1536,6 +1632,7 @@ impl Shell {
                             palette,
                             false,
                             false,
+                            &self.alloc_focus(cx, "queue-start-all"),
                             cx,
                             |this, _, cx| {
                                 this.start_all(cx);
@@ -1547,6 +1644,7 @@ impl Shell {
                             palette,
                             false,
                             false,
+                            &self.alloc_focus(cx, "queue-pause-all"),
                             cx,
                             |this, _, cx| {
                                 this.pause_all(cx);
@@ -1558,6 +1656,7 @@ impl Shell {
                             palette,
                             false,
                             false,
+                            &self.alloc_focus(cx, "queue-clear"),
                             cx,
                             |this, _, cx| {
                                 this.clear_finished(cx);
@@ -1587,6 +1686,7 @@ impl Shell {
                         palette,
                         true,
                         false,
+                        &self.alloc_focus(cx, "queue-empty-create"),
                         cx,
                         |this, _, cx| {
                             this.tab = Tab::Create;
@@ -1618,6 +1718,7 @@ impl Shell {
             SharedString::from("Все"),
             self.queue_group.is_none(),
             palette,
+            &self.alloc_focus(cx, "queue-group-all"),
             cx,
             |this, _, cx| {
                 this.queue_group = None;
@@ -1638,6 +1739,7 @@ impl Shell {
                 label,
                 self.queue_group.as_deref() == Some(group_name.as_str()),
                 palette,
+                &self.alloc_focus(cx, &format!("queue-group:{group_name}")),
                 cx,
                 move |this, _, cx| {
                     this.queue_group = Some(picked.clone());
@@ -1812,7 +1914,7 @@ impl Shell {
                         )
                     }),
             );
-        line.child(Self::queue_op_buttons(i, row, palette, cx))
+        line.child(self.queue_op_buttons(i, row, palette, cx))
     }
 
     /// Детали выбранной задачи: группа, шаги, прогресс, ошибка, операции.
@@ -1961,6 +2063,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-pause:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.pause_row(&id, cx);
@@ -1975,6 +2078,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-unpause:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.unpause_row(&id, cx);
@@ -1989,6 +2093,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-cancel:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.cancel_row(&id, cx);
@@ -2010,6 +2115,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-move-up:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.move_row(&id, studio_api::MoveDir::Up, cx);
@@ -2022,6 +2128,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-move-down:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.move_row(&id, studio_api::MoveDir::Down, cx);
@@ -2034,6 +2141,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-move-next:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.move_row(&id, studio_api::MoveDir::Next, cx);
@@ -2046,6 +2154,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, &format!("detail-remove:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.remove_row(&id, cx);
@@ -2057,6 +2166,7 @@ impl Shell {
 
     /// Кнопки операций владельца по строке: только безопасные (cancel, pause, unpause).
     fn queue_op_buttons(
+        &self,
         i: usize,
         row: &QueueRow,
         palette: Palette,
@@ -2069,6 +2179,7 @@ impl Shell {
                 format!("queue-cancel-{i}"),
                 "Отменить",
                 palette,
+                &self.alloc_focus(cx, &format!("queue-cancel:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.cancel_row(&id, cx);
@@ -2081,6 +2192,7 @@ impl Shell {
                 format!("queue-pause-{i}"),
                 "Пауза",
                 palette,
+                &self.alloc_focus(cx, &format!("queue-pause:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.pause_row(&id, cx);
@@ -2093,6 +2205,7 @@ impl Shell {
                 format!("queue-unpause-{i}"),
                 "Возобновить",
                 palette,
+                &self.alloc_focus(cx, &format!("queue-unpause:{id}")),
                 cx,
                 move |this, _, cx| {
                     this.unpause_row(&id, cx);
@@ -2480,6 +2593,7 @@ impl Shell {
                     .id(format!("review-{i}"))
                     .role(gpui_kit::Role::Button)
                     .test_support()
+                    .track_focus(&self.alloc_focus(cx, &format!("review:{file_pick}")))
                     .aria_label(aria.clone())
                     .flex()
                     .flex_col()
@@ -2560,9 +2674,9 @@ impl Shell {
             .border_color(gpui_color(palette.line));
         let is_set = doc.get("items").is_some_and(serde_json::Value::is_array);
         if is_set {
-            col = col.child(Self::compare_items_detail(&doc, file, palette, cx));
+            col = col.child(self.compare_items_detail(&doc, file, palette, cx));
         } else {
-            col = col.child(Self::compare_pairs_detail(&doc, file, palette, cx));
+            col = col.child(self.compare_pairs_detail(&doc, file, palette, cx));
         }
         // Решение + комментарий.
         let decisions: &[(&'static str, &'static str)] = if is_set {
@@ -2591,6 +2705,10 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(
+                    cx,
+                    &format!("cmp-decide-{}:{file}", decision.replace('-', "_")),
+                ),
                 cx,
                 move |this, _, cx| {
                     this.compare_decide(&file_decide, decision, cx);
@@ -2610,6 +2728,7 @@ impl Shell {
 
     /// Элементы набора в детали «Сравнить»: вердикты и рейтинг кнопками.
     fn compare_items_detail(
+        &self,
         doc: &serde_json::Value,
         file: &str,
         palette: Palette,
@@ -2651,6 +2770,7 @@ impl Shell {
                         palette,
                         current_verdict.as_deref() == Some(verdict),
                         false,
+                        &self.alloc_focus(cx, &format!("cmp-item-{item_id}-{verdict}")),
                         cx,
                         move |this, _, cx| {
                             let body = serde_json::json!({ "verdict": verdict });
@@ -2667,6 +2787,7 @@ impl Shell {
                         palette,
                         current_rating == Some(rating),
                         false,
+                        &self.alloc_focus(cx, &format!("cmp-item-{item_id}-r{rating}")),
                         cx,
                         move |this, _, cx| {
                             let body = serde_json::json!({ "rating": rating });
@@ -2683,6 +2804,7 @@ impl Shell {
 
     /// Пары A/B в детали «Сравнить»: вердикт пары кнопками (`Reviews.SetPair`).
     fn compare_pairs_detail(
+        &self,
         doc: &serde_json::Value,
         file: &str,
         palette: Palette,
@@ -2746,6 +2868,7 @@ impl Shell {
                         palette,
                         current.as_deref() == Some(verdict),
                         false,
+                        &self.alloc_focus(cx, &format!("cmp-pair-{index}-{verdict}")),
                         cx,
                         move |this, _, cx| {
                             this.compare_set_pair(&file_verdict, index, verdict, cx);
@@ -2795,6 +2918,7 @@ impl Shell {
                     palette,
                     true,
                     false,
+                    &self.alloc_focus(cx, "wish-add"),
                     cx,
                     |this, _, cx| {
                         this.wish_add(cx);
@@ -2834,6 +2958,9 @@ impl Shell {
                                 .id(format!("wish-toggle-{i}"))
                                 .role(gpui_kit::Role::Button)
                                 .test_support()
+                                .track_focus(
+                                    &self.alloc_focus(cx, &format!("wish-toggle:{toggle_id}")),
+                                )
                                 .aria_label(if done {
                                     "Снять отметку"
                                 } else {
@@ -2869,6 +2996,7 @@ impl Shell {
                             palette,
                             false,
                             false,
+                            &self.alloc_focus(cx, &format!("wish-remove:{remove_id}")),
                             cx,
                             move |this, _, cx| {
                                 this.wish_remove(&remove_id, cx);
@@ -3175,6 +3303,7 @@ impl Shell {
     /// Ряд правки поля настроек (6.4b): ввод (placeholder — текущее значение)
     /// + кнопка «Применить» через фасад.
     fn settings_edit_controls(
+        &self,
         row: &settings::SettingRow,
         input: &Entity<InputState>,
         apply_id: &'static str,
@@ -3198,6 +3327,7 @@ impl Shell {
                 palette,
                 false,
                 false,
+                &self.alloc_focus(cx, apply_id),
                 cx,
                 move |this, _, cx| apply(this, cx),
             ))
@@ -3237,7 +3367,7 @@ impl Shell {
             _ => None,
         };
         if let Some((input, apply_id, apply)) = editable {
-            let edit_row = Self::settings_edit_controls(row, input, apply_id, apply, palette, cx);
+            let edit_row = self.settings_edit_controls(row, input, apply_id, apply, palette, cx);
             if narrow {
                 item = item
                     .flex()
@@ -3514,6 +3644,7 @@ impl Shell {
                         palette,
                         false,
                         false,
+                        &self.alloc_focus(cx, "inspector-close"),
                         cx,
                         |this, _, cx| {
                             this.inspector_open = false;
@@ -3617,52 +3748,15 @@ impl Shell {
                     .child("Ничего не найдено — измени запрос."),
             );
         }
-        for command in found {
-            let action = command.action;
-            // Подпись с подсветкой совпавших букв (v6 fuzzy `.cmd mark`):
-            // сегменты по runs совпало/нет, совпавшее — акцентом темы.
-            let marks = command::matched_indices(command.label, &query);
-            let mut segments: Vec<(String, bool)> = Vec::new();
-            for (index, ch) in command.label.chars().enumerate() {
-                let on = marks.contains(&index);
-                match segments.last_mut() {
-                    Some((text, last_on)) if *last_on == on => text.push(ch),
-                    _ => segments.push((ch.to_string(), on)),
-                }
-            }
-            let mut label_el = div().flex().text_size(font(2));
-            for (text, on) in segments {
-                label_el = label_el.child(
-                    div()
-                        .text_color(gpui_color(if on { palette.accent } else { palette.text }))
-                        .child(text),
-                );
-            }
-            list = list.child(
-                div()
-                    .id(format!("command-{}", command.id))
-                    .role(gpui_kit::Role::Button)
-                    .test_support()
-                    .aria_label(command.label)
-                    .flex()
-                    .items_center()
-                    .gap(step(2))
-                    .px(step(2))
-                    .py(step(1))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(gpui_color(palette.bg2)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run_action(action, window, cx);
-                    }))
-                    .child(label_el)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_size(font(0))
-                            .text_color(gpui_color(palette.muted))
-                            .child(command.hint),
-                    ),
-            );
+        let selected_index = self.palette_selected.min(found.len().saturating_sub(1));
+        for (index, command) in found.into_iter().enumerate() {
+            list = list.child(Self::command_item(
+                command,
+                &query,
+                index == selected_index,
+                palette,
+                cx,
+            ));
         }
         div()
             .id("command-overlay")
@@ -3702,6 +3796,69 @@ impl Shell {
                             .text_color(gpui_color(palette.muted))
                             .child("Esc — закрыть · Ctrl+K — открыть"),
                     ),
+            )
+    }
+
+    /// Строка команды палитры: подпись с подсветкой совпавших букв (v6 fuzzy
+    /// `.cmd mark`); выбранная ↑↓ строка — рамка акцентом + заливка bg2.
+    fn command_item(
+        command: command::Command,
+        query: &str,
+        is_selected: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let action = command.action;
+        let marks = command::matched_indices(command.label, query);
+        let mut segments: Vec<(String, bool)> = Vec::new();
+        for (index, ch) in command.label.chars().enumerate() {
+            let on = marks.contains(&index);
+            match segments.last_mut() {
+                Some((text, last_on)) if *last_on == on => text.push(ch),
+                _ => segments.push((ch.to_string(), on)),
+            }
+        }
+        let mut label_el = div().flex().text_size(font(2));
+        for (text, on) in segments {
+            label_el = label_el.child(
+                div()
+                    .text_color(gpui_color(if on { palette.accent } else { palette.text }))
+                    .child(text),
+            );
+        }
+        div()
+            .id(format!("command-{}", command.id))
+            .role(gpui_kit::Role::Button)
+            .test_support()
+            .aria_label(command.label)
+            .border_1()
+            .border_color(gpui_color(if is_selected {
+                palette.accent
+            } else {
+                palette.surface
+            }))
+            .bg(gpui_color(if is_selected {
+                palette.bg2
+            } else {
+                palette.surface
+            }))
+            .flex()
+            .items_center()
+            .gap(step(2))
+            .px(step(2))
+            .py(step(1))
+            .cursor_pointer()
+            .hover(|style| style.bg(gpui_color(palette.bg2)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.run_action(action, window, cx);
+            }))
+            .child(label_el)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(command.hint),
             )
     }
 }

@@ -45,6 +45,7 @@ pub mod reviews;
 pub mod sandbox;
 pub mod settings;
 pub mod telemetry;
+pub mod timefmt;
 pub mod voices;
 pub mod workflow_patch;
 

@@ -328,7 +328,7 @@ mod tests {
         // Ссылка «внутри песочницы», ведущая ВНЕ — отказ по конечной цели.
         let link_in = inside.join("link.md");
         let target_out = outside.join("secret.md");
-        facts.links.push((link_in.clone(), target_out.clone()));
+        facts.links.push((link_in.clone(), target_out));
         let projects: [Project; 0] = [];
         {
             let sb = Sandbox {
@@ -345,7 +345,7 @@ mod tests {
         // ссылка лежит вне (outside), а её конечная цель — внутри песочницы.
         let link_out = outside.join("innocent.md");
         let target_in = inside.join("real.md");
-        facts.links.push((link_out.clone(), target_in.clone()));
+        facts.links.push((link_out.clone(), target_in));
         let sb = Sandbox {
             facts: &facts,
             ai_root: &inside.to_string_lossy(),

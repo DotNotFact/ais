@@ -100,7 +100,7 @@ impl TestServer {
         let handler = Arc::new(handler);
         let (rq, cu, mx, st, hd) = (
             requests.clone(),
-            current.clone(),
+            current,
             max_concurrent.clone(),
             stop.clone(),
             handler,

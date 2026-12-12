@@ -1282,7 +1282,7 @@ mod tests {
         // 61 знак — отказ; 60 — ок (лимит из настроек: project_name_max_len=60).
         let long: String = "и".repeat(61);
         let body_long = ProjectBody {
-            name: Some(long.clone()),
+            name: Some(long),
             ..ProjectBody::default()
         };
         assert_eq!(

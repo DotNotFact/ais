@@ -136,12 +136,15 @@ C#-эталону прежде чем чинить (урок сессии: ча�
   заодно закрыт откат мутаций cancel/edit/add при Err(save) под одним замком (`save_locked`).
   | `crates/studio-queue/src/queue.rs`, `crates/studio-api/src/read.rs` | закрыто — см. исход выше |
   классификация баг-ханта: закрыт; владелец studio-queue/studio-api
-- [Open] Прочие мутаторы очереди без отката при Err(save): `set_hold`, `mark_running/done/error`,
-  `start/pause/resume_item/try_claim/move_item/remove/clear_finished` мутируют память и зовут
-  `save()?` — при сбое записи Err наружу, но память расходится с диском (тот же класс, что
-  починен для add/cancel/edit). Найдено ревью волны 4 (MINOR, вне scope). |
-  `crates/studio-queue/src/queue.rs` | лечение: тот же приём (снапшот + `save_locked` под замком)
-  | классификация: пробел согласованности (MINOR); владелец studio-queue; триггер — следующий срез очереди или реальный сбой save
+- [Closed] ~~Прочие мутаторы очереди без отката при Err(save)~~ — **исход 12.12.2026 (волна 6):**
+  тот же приём у всех мутаторов (`load`, `mark_running/done/done_files/error`, `set_hold`,
+  `start`/`pause`/`resume_item`/`try_claim`, `move_item`, `remove`, `clear_finished`):
+  снапшот затрагиваемого состояния + `save_locked` под замком + откат при Err; claim-семантика
+  сохранена (save-Err → Err, элемент остаётся runnable); 4 теста `.tmp`-каталогом
+  (`set_hold_/remove_/mark_done_/try_claim_rolls_back_when_save_fails`). Единственный оставшийся
+  `self.save()` — ветка load без мутации памяти (откатывать нечего). Найдено ревью волны 4 (MINOR). |
+  `crates/studio-queue/src/queue.rs` | закрыто — см. исход выше |
+  классификация: закрыт; владелец studio-queue
 - [Closed] ~~`sandbox::under` (studio-core): корень-диск («D:\») как root песочницы никогда не
   совпадает (C# TrimEnd-семантика, Program.cs:220)~~ — **исход 12.12.2026 (волна 4):** TrimEnd
   корня + граница-разделитель по C#-канону PathCheck.cs:12; корень диска и UNC-шара покрыты

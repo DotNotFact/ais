@@ -261,6 +261,10 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затрагиваемого состояния до мутации — откат при Err(save), как в add().
+        let before_items = inner.items.clone();
+        let before_running = inner.running.flag;
+        let before_groups = inner.running_groups.clone();
         // Queue.cs:109: InsertRange без дублей по id (MINOR-4: НЕ clear()).
         for l in loaded {
             if !inner.items.iter().any(|i| i.id == l.id) {
@@ -270,10 +274,14 @@ impl JobQueue {
         // Queue.cs:110: Running=false, runningGroups.Clear().
         inner.running.flag = false;
         inner.running_groups.clear();
-        drop(inner);
 
-        // Queue.cs:112: Save() после Load.
-        self.save()?;
+        // Queue.cs:112: Save() после Load — под тем же замком (save_locked), без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            inner.items = before_items;
+            inner.running.flag = before_running;
+            inner.running_groups = before_groups;
+            return Err(e);
+        }
         Ok(())
     }
 
@@ -415,6 +423,15 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
+        let snapshot = inner.items.iter().find(|it| it.id == id).map(|it| {
+            (
+                it.status.clone(),
+                it.started.clone(),
+                it.finished.clone(),
+                it.error.clone(),
+            )
+        });
         if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
             it.status = STATUS_RUNNING.to_string();
             // Queue.cs:176/201: Started ??= DateTime.Now (не перезаписывать).
@@ -425,8 +442,19 @@ impl JobQueue {
             it.finished = None;
             it.error = None;
         }
-        drop(inner);
-        self.save()
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, started, finished, error)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.started = started;
+                    it.finished = finished;
+                    it.error = error;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Отметить элемент завершённым (Queue.cs:196–206 `SetStatus` done + finished).
@@ -439,13 +467,28 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
+        let snapshot = inner
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| (it.status.clone(), it.finished.clone()));
         let now = now_iso();
         if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
             it.status = STATUS_DONE.to_string();
             it.finished = Some(now);
         }
-        drop(inner);
-        self.save()
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, finished)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.finished = finished;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Отметить элемент завершённым и записать файлы результата (Queue.cs:196–206 `SetStatus`
@@ -459,14 +502,30 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
+        let snapshot = inner
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| (it.status.clone(), it.finished.clone(), it.files.clone()));
         let now = now_iso();
         if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
             it.status = STATUS_DONE.to_string();
             it.finished = Some(now);
             it.files = files;
         }
-        drop(inner);
-        self.save()
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, finished, files)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.finished = finished;
+                    it.files = files;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Отметить элемент ошибкой (Queue.cs:106 — при Load; также рантайм-ошибка задачи).
@@ -479,12 +538,27 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
+        let snapshot = inner
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| (it.status.clone(), it.error.clone()));
         if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
             it.status = STATUS_ERROR.to_string();
             it.error = Some(error);
         }
-        drop(inner);
-        self.save()
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, error)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.error = error;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Отмена задачи до старта (Queue.cs:295–306 `Cancel`): waiting/paused → cancelled.
@@ -534,6 +608,8 @@ impl JobQueue {
         let Some(it) = inner.items.iter_mut().find(|it| it.id == id) else {
             return Ok(Some("нет такой задачи".to_string()));
         };
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
+        let snapshot = (it.status.clone(), it.auto);
         let reason = if hold {
             // Queue.cs:346: уже на паузе → причина.
             if it.status == STATUS_PAUSED {
@@ -552,9 +628,16 @@ impl JobQueue {
                 Some("не на паузе".to_string())
             }
         };
-        drop(inner);
+        // Save только в ветке успешной мутации (reason.is_none()) — откат только там же.
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
         if reason.is_none() {
-            self.save()?;
+            if let Err(e) = self.save_locked(&inner) {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = snapshot.0;
+                    it.auto = snapshot.1;
+                }
+                return Err(e);
+            }
         }
         Ok(reason)
     }
@@ -614,28 +697,47 @@ impl JobQueue {
     /// [`QueueError::Io`] — ошибка записи на диск.
     pub fn start(&self, group: Option<&str>) -> Result<(), QueueError> {
         let group = group.filter(|g| !g.is_empty());
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match group {
-                None => inner.running.flag = true,
-                Some(name) => {
-                    if !inner.running_groups.iter().any(|g| g == name) {
-                        inner.running_groups.push(name.to_string());
-                    }
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затрагиваемого состояния до мутации — откат при Err(save), как в cancel():
+        // флаг/группы и статусы снимаемых с паузы элементов.
+        let before_running = inner.running.flag;
+        let before_groups = inner.running_groups.clone();
+        let before_statuses: Vec<(String, String)> = inner
+            .items
+            .iter()
+            .filter(|it| group.is_none_or(|g| it.group == g) && it.status == STATUS_PAUSED)
+            .map(|it| (it.id.clone(), it.status.clone()))
+            .collect();
+        match group {
+            None => inner.running.flag = true,
+            Some(name) => {
+                if !inner.running_groups.iter().any(|g| g == name) {
+                    inner.running_groups.push(name.to_string());
                 }
             }
-            for it in inner
-                .items
-                .iter_mut()
-                .filter(|it| group.is_none_or(|g| it.group == g) && it.status == STATUS_PAUSED)
-            {
-                it.status = STATUS_WAITING.to_string();
-            }
         }
-        self.save()
+        for it in inner
+            .items
+            .iter_mut()
+            .filter(|it| group.is_none_or(|g| it.group == g) && it.status == STATUS_PAUSED)
+        {
+            it.status = STATUS_WAITING.to_string();
+        }
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            inner.running.flag = before_running;
+            inner.running_groups = before_groups;
+            for (id, status) in before_statuses {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// ⏸ группа/всё (Queue.cs:220–233 `Pause`): флаг/группы сняты, задачам
@@ -647,27 +749,46 @@ impl JobQueue {
     /// [`QueueError::Io`] — ошибка записи на диск.
     pub fn pause(&self, group: Option<&str>) -> Result<(), QueueError> {
         let group = group.filter(|g| !g.is_empty());
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match group {
-                None => {
-                    inner.running.flag = false;
-                    inner.running_groups.clear();
-                }
-                Some(name) => inner.running_groups.retain(|g| g != name),
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затрагиваемого состояния до мутации — откат при Err(save), как в cancel():
+        // флаг/группы и Auto затрагиваемых элементов.
+        let before_running = inner.running.flag;
+        let before_groups = inner.running_groups.clone();
+        let before_autos: Vec<(String, bool)> = inner
+            .items
+            .iter()
+            .filter(|it| group.is_none_or(|g| it.group == g))
+            .map(|it| (it.id.clone(), it.auto))
+            .collect();
+        match group {
+            None => {
+                inner.running.flag = false;
+                inner.running_groups.clear();
             }
-            for it in inner
-                .items
-                .iter_mut()
-                .filter(|it| group.is_none_or(|g| it.group == g))
-            {
-                it.auto = false;
-            }
+            Some(name) => inner.running_groups.retain(|g| g != name),
         }
-        self.save()
+        for it in inner
+            .items
+            .iter_mut()
+            .filter(|it| group.is_none_or(|g| it.group == g))
+        {
+            it.auto = false;
+        }
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            inner.running.flag = before_running;
+            inner.running_groups = before_groups;
+            for (id, auto) in before_autos {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.auto = auto;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// ▶ у карточки (Queue.cs:259–265 `ResumeItem`): paused|waiting → waiting
@@ -678,19 +799,33 @@ impl JobQueue {
     ///
     /// [`QueueError::Io`] — ошибка записи на диск.
     pub fn resume_item(&self, id: &str) -> Result<(), QueueError> {
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
-                if it.status == STATUS_PAUSED || it.status == STATUS_WAITING {
-                    it.status = STATUS_WAITING.to_string();
-                    it.auto = true;
-                }
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
+        let snapshot = inner
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| (it.status.clone(), it.auto));
+        if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+            if it.status == STATUS_PAUSED || it.status == STATUS_WAITING {
+                it.status = STATUS_WAITING.to_string();
+                it.auto = true;
             }
         }
-        self.save()
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, auto)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.auto = auto;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Забрать задачу под замком (Queue.cs:169–180 `TryClaim`): под тем же
@@ -702,30 +837,50 @@ impl JobQueue {
     ///
     /// [`QueueError::Io`] — ошибка записи на диск.
     pub fn try_claim(&self, id: &str) -> Result<bool, QueueError> {
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let runnable = inner
-                .items
-                .iter()
-                .find(|it| it.id == id)
-                .is_some_and(|it| Self::runnable(it, &inner));
-            if !runnable {
-                return Ok(false);
-            }
-            let Some(it) = inner.items.iter_mut().find(|it| it.id == id) else {
-                return Ok(false);
-            };
-            it.status = STATUS_RUNNING.to_string();
-            if it.started.is_none() {
-                it.started = Some(now_iso());
-            }
-            it.finished = None;
-            it.error = None;
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let runnable = inner
+            .items
+            .iter()
+            .find(|it| it.id == id)
+            .is_some_and(|it| Self::runnable(it, &inner));
+        // Claim-семантика прежняя: не runnable — Ok(false) без save.
+        if !runnable {
+            return Ok(false);
         }
-        self.save()?;
+        // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel():
+        // при сбое записи элемент остаётся runnable, воркер сможет повторить claim.
+        let snapshot = inner.items.iter().find(|it| it.id == id).map(|it| {
+            (
+                it.status.clone(),
+                it.started.clone(),
+                it.finished.clone(),
+                it.error.clone(),
+            )
+        });
+        let Some(it) = inner.items.iter_mut().find(|it| it.id == id) else {
+            return Ok(false);
+        };
+        it.status = STATUS_RUNNING.to_string();
+        if it.started.is_none() {
+            it.started = Some(now_iso());
+        }
+        it.finished = None;
+        it.error = None;
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, started, finished, error)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.started = started;
+                    it.finished = finished;
+                    it.error = error;
+                }
+            }
+            return Err(e);
+        }
         Ok(true)
     }
 
@@ -741,17 +896,19 @@ impl JobQueue {
             it.status == STATUS_WAITING || it.status == STATUS_PAUSED
         }
         let mut changed = false;
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(i) = inner.items.iter().position(|it| it.id == id) else {
+            return Ok(());
+        };
+        if !movable(&inner.items[i]) {
+            return Ok(());
+        }
+        // Снапшот порядка items до мутации — откат при Err(save), как в edit().
+        let before = inner.items.clone();
         {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let Some(i) = inner.items.iter().position(|it| it.id == id) else {
-                return Ok(());
-            };
-            if !movable(&inner.items[i]) {
-                return Ok(());
-            }
             match dir {
                 MoveDir::Next => {
                     let it = inner.items.remove(i);
@@ -780,8 +937,13 @@ impl JobQueue {
                 }
             }
         }
+        // Save только если порядок изменился (changed) — откат только в этой ветке,
+        // под тем же замком, что и мутация (save_locked) — без окна гонки.
         if changed {
-            self.save()?;
+            if let Err(e) = self.save_locked(&inner) {
+                inner.items = before;
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -792,16 +954,21 @@ impl JobQueue {
     ///
     /// [`QueueError::Io`] — ошибка записи на диск.
     pub fn remove(&self, id: &str) -> Result<(), QueueError> {
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            inner
-                .items
-                .retain(|it| !(it.id == id && it.status != STATUS_RUNNING));
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот items до мутации — откат при Err(save), как в edit().
+        let before = inner.items.clone();
+        inner
+            .items
+            .retain(|it| !(it.id == id && it.status != STATUS_RUNNING));
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            inner.items = before;
+            return Err(e);
         }
-        self.save()
+        Ok(())
     }
 
     /// Очистить завершённые карточки (Queue.cs:315–319 `ClearFinished`).
@@ -810,19 +977,24 @@ impl JobQueue {
     ///
     /// [`QueueError::Io`] — ошибка записи на диск.
     pub fn clear_finished(&self) -> Result<(), QueueError> {
-        {
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            inner.items.retain(|it| {
-                !matches!(
-                    it.status.as_str(),
-                    STATUS_DONE | STATUS_ERROR | STATUS_CANCELLED
-                )
-            });
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот items до мутации — откат при Err(save), как в edit().
+        let before = inner.items.clone();
+        inner.items.retain(|it| {
+            !matches!(
+                it.status.as_str(),
+                STATUS_DONE | STATUS_ERROR | STATUS_CANCELLED
+            )
+        });
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            inner.items = before;
+            return Err(e);
         }
-        self.save()
+        Ok(())
     }
 
     /// Bulk-правка не начатых задач (Queue.cs:327–341 `Edit`): Distinct по id, только
@@ -930,35 +1102,9 @@ fn bak_path(file: &Path) -> PathBuf {
 }
 
 /// Текущее время в формате «s» ISO 8601 (Queue.cs:127 `Added = DateTime.Now` → «s»).
+/// Единая реализация — `studio_core::timefmt` (NIT-2 6.0b: дубль с api убран).
 fn now_iso() -> String {
-    use std::time::SystemTime;
-    let d = SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = d.as_secs();
-    let days = secs / 86_400;
-    let rem = secs % 86_400;
-    let (y, m, day) = civil_from_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!(
-        "{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
-}
-
-/// Дни с 1970-01-01 → (год, месяц, день) — алгоритм Howard Hinnant (без зависимостей).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = u32::try_from(doy - (153 * mp + 2) / 5 + 1).unwrap_or(1);
-    let m = u32::try_from(if mp < 10 { mp + 3 } else { mp - 9 }).unwrap_or(1);
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    studio_core::timefmt::now_iso()
 }
 
 #[cfg(test)]
@@ -1110,7 +1256,7 @@ mod tests {
         q.mark_done(&a).expect("done");
         q.clear_finished().expect("clear");
         let left: Vec<String> = q.snapshot().iter().map(|it| it.id.clone()).collect();
-        assert_eq!(left, vec![c.clone()], "осталась только идущая");
+        assert_eq!(left, vec![c], "осталась только идущая");
         assert_eq!(q.waiting_count(), 0);
         assert_eq!(q.paused_count(), 0);
     }
@@ -1394,7 +1540,7 @@ mod tests {
             .expect("b");
         // Отмечаем B запущенным — bulk его не трогает.
         q.mark_running(&b.id).expect("mark");
-        let ids = vec![a.id.clone(), b.id.clone()];
+        let ids = vec![a.id.clone(), b.id];
         let res = q
             .edit(&ids, |it| {
                 it.group = format!("{}!", it.group);
@@ -1564,6 +1710,224 @@ mod tests {
     }
 
     #[test]
+    fn set_hold_rolls_back_when_save_fails() {
+        // set_hold(): save упал (.tmp — каталог) — Err(Io) наружу, статус/auto
+        // в памяти прежние и на диске прежние.
+        let q = tmp_queue("set-hold-rollback");
+        let id = add_waiting(&q, "A", true);
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.set_hold(&id, true);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        let mem = q.find(&id).expect("элемент в памяти");
+        assert_eq!(mem.status, STATUS_WAITING, "откат: статус в памяти прежний");
+        assert!(mem.auto, "откат: auto в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_WAITING.to_string()),
+            "на диске статус прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешный set_hold работает и пишется на диск.
+        let reason = q.set_hold(&id, true).expect("set_hold без блокатора");
+        assert_eq!(reason, None, "успешный set_hold: без причины отказа");
+        let mem = q.find(&id).expect("элемент");
+        assert_eq!(
+            mem.status, STATUS_PAUSED,
+            "успешный set_hold: paused в памяти"
+        );
+        assert!(!mem.auto, "успешный set_hold: auto снят в памяти");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_PAUSED.to_string()),
+            "успешный set_hold: paused на диске"
+        );
+    }
+
+    #[test]
+    fn start_rolls_back_when_save_fails() {
+        // start(): save упал (.tmp — каталог) — Err(Io) наружу, флаг Running
+        // и статусы снимаемых с паузы в памяти и на диске прежние.
+        let q = tmp_queue("start-rollback");
+        let id = add_waiting(&q, "A", true);
+        q.set_hold(&id, true).expect("hold: paused");
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.start(None);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        assert!(!q.running(), "откат: флаг Running в памяти прежний (выкл)");
+        let mem = q.find(&id).expect("элемент в памяти");
+        assert_eq!(mem.status, STATUS_PAUSED, "откат: статус в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_PAUSED.to_string()),
+            "на диске статус прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешный start работает и пишется на диск.
+        q.start(None).expect("start без блокатора");
+        assert!(q.running(), "успешный start: флаг Running в памяти");
+        let mem = q.find(&id).expect("элемент");
+        assert_eq!(
+            mem.status, STATUS_WAITING,
+            "успешный start: пауза снята в памяти"
+        );
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_WAITING.to_string()),
+            "успешный start: waiting на диске"
+        );
+    }
+
+    #[test]
+    fn pause_rolls_back_when_save_fails() {
+        // pause(): save упал (.tmp — каталог) — Err(Io) наружу, флаг Running
+        // и Auto в памяти прежние, файл на диске не тронут (auto в queue.json
+        // не сериализуется — проверяем байты файла целиком).
+        let q = tmp_queue("pause-rollback");
+        let id = add_waiting(&q, "A", true);
+        q.start(None).expect("start: флаг Running вкл");
+        let before = fs::read_to_string(q.file()).expect("queue.json до");
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.pause(None);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        assert!(q.running(), "откат: флаг Running в памяти прежний (вкл)");
+        let mem = q.find(&id).expect("элемент в памяти");
+        assert!(mem.auto, "откат: auto в памяти прежний");
+        assert_eq!(
+            fs::read_to_string(q.file()).expect("queue.json после"),
+            before,
+            "на диске файл прежний байт-в-байт"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешная пауза работает.
+        q.pause(None).expect("pause без блокатора");
+        assert!(!q.running(), "успешная пауза: флаг Running снят");
+        let mem = q.find(&id).expect("элемент");
+        assert!(!mem.auto, "успешная пауза: auto снят в памяти");
+    }
+
+    #[test]
+    fn remove_rolls_back_when_save_fails() {
+        // remove(): save упал (.tmp — каталог) — Err(Io) наружу, элемент
+        // в памяти прежний и на диске прежний.
+        let q = tmp_queue("remove-rollback");
+        let id = add_waiting(&q, "A", false);
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.remove(&id);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        assert!(q.find(&id).is_some(), "откат: элемент в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"].as_array().expect("items массив").len(),
+            1,
+            "на диске элемент прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешный remove работает и пишется на диск.
+        q.remove(&id).expect("remove без блокатора");
+        assert!(
+            q.find(&id).is_none(),
+            "успешный remove: элемента нет в памяти"
+        );
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"].as_array().expect("items массив").len(),
+            0,
+            "успешный remove: элемента нет на диске"
+        );
+    }
+
+    #[test]
+    fn mark_done_rolls_back_when_save_fails() {
+        // mark_done(): save упал (.tmp — каталог) — Err(Io) наружу, статус/finished
+        // в памяти прежние и на диске прежние.
+        let q = tmp_queue("mark-done-rollback");
+        let id = add_waiting(&q, "A", false);
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.mark_done(&id);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        let mem = q.find(&id).expect("элемент в памяти");
+        assert_eq!(mem.status, STATUS_WAITING, "откат: статус в памяти прежний");
+        assert_eq!(mem.finished, None, "откат: finished в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_WAITING.to_string()),
+            "на диске статус прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешный mark_done работает и пишется на диск.
+        q.mark_done(&id).expect("mark_done без блокатора");
+        let mem = q.find(&id).expect("элемент");
+        assert_eq!(mem.status, STATUS_DONE, "успешный mark_done: done в памяти");
+        assert!(
+            mem.finished.is_some(),
+            "успешный mark_done: finished в памяти"
+        );
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_DONE.to_string()),
+            "успешный mark_done: done на диске"
+        );
+    }
+
+    #[test]
+    fn try_claim_rolls_back_when_save_fails() {
+        // try_claim(): save упал (.tmp — каталог) — Err(Io) наружу (не Ok(true/false)),
+        // статус/started в памяти прежние и на диске прежние: элемент остаётся
+        // runnable, воркер сможет повторить claim.
+        let q = tmp_queue("try-claim-rollback");
+        let id = add_waiting(&q, "A", true);
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.try_claim(&id);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        let mem = q.find(&id).expect("элемент в памяти");
+        assert_eq!(mem.status, STATUS_WAITING, "откат: статус в памяти прежний");
+        assert_eq!(mem.started, None, "откат: started в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_WAITING.to_string()),
+            "на диске статус прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешный claim работает и пишется на диск.
+        let claimed = q.try_claim(&id).expect("try_claim без блокатора");
+        assert!(claimed, "успешный claim: Ok(true)");
+        let mem = q.find(&id).expect("элемент");
+        assert_eq!(
+            mem.status, STATUS_RUNNING,
+            "успешный claim: running в памяти"
+        );
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_RUNNING.to_string()),
+            "успешный claim: running на диске"
+        );
+    }
+
+    #[test]
     fn reload_picks_up_external_change() {
         // parity-map п.2: перечитывание при ▶ — очередь видит изменения с диска.
         let q = tmp_queue("reload");
@@ -1631,10 +1995,16 @@ mod tests {
 
     #[test]
     fn civil_from_days_matches_known_dates() {
-        // Проверка алгоритма дат (без зависимостей): 1970-01-01, 2000-01-01, 2026-12-06.
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(10_957), (2000, 1, 1));
-        assert_eq!(civil_from_days(20_793), (2026, 12, 6));
+        // Алгоритм дат теперь в studio-core (timefmt/keep::format_iso); даты те же.
+        assert_eq!(studio_core::keep::format_iso(0), "1970-01-01T00:00:00");
+        assert_eq!(
+            studio_core::keep::format_iso(10_957 * 86_400),
+            "2000-01-01T00:00:00"
+        );
+        assert_eq!(
+            studio_core::keep::format_iso(20_793 * 86_400),
+            "2026-12-06T00:00:00"
+        );
     }
 
     #[test]
@@ -1812,7 +2182,7 @@ mod tests {
                 now_iso(),
             )
             .expect("a");
-        let ids = vec![a.id.clone(), a.id.clone(), a.id.clone()];
+        let ids = vec![a.id.clone(), a.id.clone(), a.id];
         let res = q
             .edit(&ids, |it| {
                 it.group = "changed".to_string();
@@ -1849,7 +2219,7 @@ mod tests {
         q.mark_running(&b.id).expect("mark b");
         // Отмечаем a как done — «уже не в очереди (done)».
         q.mark_done(&a.id).expect("mark a done");
-        let ids = vec![a.id.clone(), b.id.clone(), "nonexistent".to_string()];
+        let ids = vec![a.id, b.id, "nonexistent".to_string()];
         let res = q.edit(&ids, |_| None).expect("edit");
         assert_eq!(
             res[0].1.as_deref(),
@@ -1884,12 +2254,12 @@ mod tests {
             .expect("add");
         // Первый mark_running — ставит started.
         q.mark_running(&it.id).expect("mark1");
-        let first_started = q.find(&it.id).expect("it").started.clone();
+        let first_started = q.find(&it.id).expect("it").started;
         assert!(first_started.is_some());
         // Второй mark_running — started НЕ перезаписывается.
         std::thread::sleep(std::time::Duration::from_millis(10));
         q.mark_running(&it.id).expect("mark2");
-        let second_started = q.find(&it.id).expect("it").started.clone();
+        let second_started = q.find(&it.id).expect("it").started;
         assert_eq!(
             first_started, second_started,
             "started ??= не перезаписывается"
