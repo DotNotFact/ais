@@ -286,6 +286,54 @@ async fn chat_idle_first_timeout() {
 }
 
 #[tokio::test]
+async fn chat_idle_line_timeout_after_first_chunk() {
+    // Сервер прислал первый NDJSON-кадр и заглох: таймаут МЕЖстрочного простоя
+    // (llm_idle_line_s, llm.rs:209) — IdleTimeout(2), а не вечное висение и не EOF.
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("порт");
+    let port = listener.local_addr().expect("адрес").port();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+        let mut buf = [0_u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"message\":{\"content\":\"a\"}}\n",
+        );
+        let _ = stream.flush();
+        // Держим соединение открытым дольше llm_idle_line_s=2 — это не EOF, а stall.
+        std::thread::sleep(Duration::from_secs(4));
+    });
+    let client = client_for(&format!("http://127.0.0.1:{port}"));
+    let started = std::time::Instant::now();
+    let err = client
+        .chat(
+            "с",
+            "п",
+            &ChatOptions::new(&fast_cfg()),
+            |_| {},
+            &CancellationToken::new(),
+        )
+        .await
+        .expect_err("stall после первого кадра — IdleTimeout");
+    assert!(
+        matches!(err, LlmError::IdleTimeout(2)),
+        "межстрочный idle (llm_idle_line_s=2): {err:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "таймаут сработал до закрытия сервера"
+    );
+}
+
+#[tokio::test]
 async fn has_model_and_alive() {
     let server = common::TestServer::start(|req| match req.path.as_str() {
         "/api/tags" => common::Reply::json(

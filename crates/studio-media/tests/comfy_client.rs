@@ -11,6 +11,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -701,5 +702,52 @@ fn put_input_copies_with_labelled_name() {
     // Уже лежит в input — имя возвращается без копирования.
     let again = client.put_input(&dst).expect("уже в input");
     assert_eq!(again, name);
+    common::cleanup(&tmp);
+}
+
+#[test]
+fn put_input_parallel_distinct_mtimes_distinct_names() {
+    // Баг-хант 10.12.2026 (тики 100 нс): два входа одной длины с mtime,
+    // отличающимися на 1 мс, не должны давать одно имя (иначе перезапись).
+    // Параллельно из двух потоков — без гонки за один dst (имена разные).
+    let tmp = common::temp_dir("putinput-par");
+    let src_a = tmp.join("a.png");
+    let src_b = tmp.join("b.png");
+    std::fs::write(&src_a, b"aaaaa").expect("a записан");
+    std::fs::write(&src_b, b"bbbbb").expect("b записан");
+    let t0 = std::time::SystemTime::now();
+    // Windows: set_modified на read-only хэндле — PermissionDenied; нужен write-доступ.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&src_a)
+        .expect("a открыт")
+        .set_modified(t0)
+        .expect("mtime a");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&src_b)
+        .expect("b открыт")
+        .set_modified(t0 + Duration::from_millis(1))
+        .expect("mtime b");
+    let client = Arc::new(client_for(&tmp, "http://127.0.0.1:1"));
+    let (ca, cb) = (Arc::clone(&client), Arc::clone(&client));
+    let (sa, sb) = (src_a.clone(), src_b.clone());
+    let ha = std::thread::spawn(move || ca.put_input(&sa));
+    let hb = std::thread::spawn(move || cb.put_input(&sb));
+    let name_a = ha.join().expect("поток a").expect("копия a");
+    let name_b = hb.join().expect("поток b").expect("копия b");
+    assert_ne!(
+        name_a, name_b,
+        "разные mtime — разные имена: {name_a} vs {name_b}"
+    );
+    let input = test_settings(&tmp, "").comfy_root().join("input");
+    assert_eq!(
+        std::fs::read(input.join(&name_a)).expect("чтение a"),
+        b"aaaaa"
+    );
+    assert_eq!(
+        std::fs::read(input.join(&name_b)).expect("чтение b"),
+        b"bbbbb"
+    );
     common::cleanup(&tmp);
 }

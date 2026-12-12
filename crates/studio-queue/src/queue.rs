@@ -156,7 +156,16 @@ impl JobQueue {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.items.push(item.clone());
         drop(inner);
-        self.save()?;
+        if let Err(e) = self.save() {
+            // C# save-ошибки проглатывает (decisions.md); здесь Err — контракт: откатываем
+            // push, иначе задача «не поставлена», но висит в памяти (TODO 3.3).
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.retain(|i| i.id != item.id);
+            return Err(e);
+        }
         Ok(item)
     }
 
@@ -221,6 +230,14 @@ impl JobQueue {
                 Ok(j) => (Some(j), None),
                 Err(e) => (None, Some(e)),
             };
+            // Queue.cs:90: у старой задачи без projectId закрепляем проект восстановленного job в payload.
+            if let Some(j) = &job {
+                if it.payload.get("projectId").is_none_or(Value::is_null) {
+                    if let Some(pid) = &j.project_id {
+                        it.payload["projectId"] = Value::String(pid.clone());
+                    }
+                }
+            }
             it.job = job;
 
             // Queue.cs:104: running → waiting (программа закрылась посреди задачи).
@@ -1369,6 +1386,70 @@ mod tests {
         assert!(res[0].1.is_none(), "A (waiting) изменена");
         assert!(res[1].1.is_some(), "B (running) пропущена");
         assert_eq!(q.find(&a.id).expect("a").group, "A!");
+    }
+
+    #[test]
+    fn load_pins_project_id_into_payload() {
+        // Queue.cs:90: payload без projectId при загрузке получает проект job;
+        // уже проставленный projectId не перезаписывается.
+        let q = tmp_queue("pin-project");
+        let doc = serde_json::json!({
+            "running": false,
+            "items": [
+                {"id": "abc12345", "mode": "local", "added": "2026-12-06T10:00:00",
+                 "payload": {"recipe": "photo", "topic": "Коты"}},
+                {"id": "def67890", "mode": "local", "added": "2026-12-06T10:00:00",
+                 "payload": {"recipe": "photo", "topic": "Лошади", "projectId": "ponial"}}
+            ]
+        });
+        fs::write(&q.file, doc.to_string()).expect("queue.json");
+        q.load(&|payload: &Value| {
+            let mut job = restore_ok(payload)?;
+            job.project_id = Some("istok".to_string());
+            Ok(job)
+        })
+        .expect("load");
+        let pinned = q.find("abc12345").expect("первая задача");
+        assert_eq!(
+            pinned.payload.get("projectId").and_then(Value::as_str),
+            Some("istok"),
+            "Queue.cs:90 — закреплён при загрузке"
+        );
+        let kept = q.find("def67890").expect("вторая задача");
+        assert_eq!(
+            kept.payload.get("projectId").and_then(Value::as_str),
+            Some("ponial"),
+            "явный projectId не перезаписан"
+        );
+    }
+
+    #[test]
+    fn add_rolls_back_when_save_fails() {
+        // add(): save упал — Err наружу и push откачен (память не расходится с диском).
+        let dir =
+            std::env::temp_dir().join(format!("studio-queue-rollback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("временный каталог");
+        let blocker = dir.join("blocker");
+        fs::write(&blocker, "x").expect("файл-блокатор");
+        let q = JobQueue {
+            inner: Mutex::new(Inner::default()),
+            file: blocker.join("queue.json"),
+            id_counter: AtomicU64::new(0),
+        };
+        let res = q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe": "photo"}),
+            "G".into(),
+            false,
+            now_iso(),
+        );
+        assert!(res.is_err(), "save под файл-каталог должен упасть");
+        assert!(
+            q.snapshot().is_empty(),
+            "откат: после Err(save) задачи в памяти нет"
+        );
     }
 
     #[test]
