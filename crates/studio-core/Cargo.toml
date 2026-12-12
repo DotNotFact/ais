@@ -20,6 +20,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Типизированные словари (Recipe.levels/set): IndexMap — порядок записи как у C# Dictionary
 # (serde_json::Map реализует трейты только для Map<String, Value>).
 indexmap = { version = "2", features = ["serde"] }
+# Lab.Promote: SHA-256 кандидата/цели (привязка вердикта к содержимому, Lab.cs:73).
+# Крейт уже в Cargo.lock транзитивно; лицензия MIT/Apache-2.0 (deny-гейт разрешает).
+sha2 = "0.10"
 thiserror = "2"
 
 [lints]

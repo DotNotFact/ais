@@ -42,7 +42,7 @@ Snap   pwsh harness\hydrate.ps1  (repo_snapshot.md — подкладывать 
 
 ## Куда смотреть
 - Скиллы: `.agents/skills/<name>/SKILL.md` (pixel-style, pixel-motion, rust-testing,
-  windows-proc, engine-adapters, parity-map, studio-access — контракт клиента); детали — в
+  windows-proc, engine-adapters, parity-map, gpui-kit, gpui-kit-design-guides, studio-access — контракт клиента); детали — в
   `references/`. `.claude/skills/` — junction на это же
   место (одна физическая копия), править только `.agents/skills/`. На чистом клоне ссылок нет —
   `pwsh harness\skills-link.ps1`; skills-gate в verify краснеет, если скилл не виден через `.claude\skills`.

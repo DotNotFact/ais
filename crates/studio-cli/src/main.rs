@@ -11,8 +11,8 @@
 //! `--wait` — follow-цикл опроса `/api/queue` (`WAITING`/`PAUSED`/`FILE`, parity-map:60).
 //! `BuildJob` и очередь остаются на СЕРВЕРЕ: CLI не пишет `queue.json` сам (снята
 //! interim-гонка known-bugs «Load + Add»). Демон не поднят — CLI поднимает его
-//! (`--no-window`) и ждёт `/api/health`. `ps` (`ShowProcs`) — отдельная задача
-//! (studio-proc, parity-map:115); полные `mcp|ui` — фазы 6–8. Задача 7.6: команда `acp`
+//! (`--no-window`) и ждёт `/api/health`. `ps`/`free` — на studio-proc
+//! (инвентаризация + роли, Program.cs:61–62,1163–1222). Задача 7.6: команда `acp`
 //! (ACP v1 на stdio, `studio_api::acp`) — вторая точка входа внешних клиентов.
 //!
 //! Правила крейта — `AGENTS.md` рядом.
@@ -20,8 +20,13 @@
 mod acp;
 mod client;
 mod daemon;
+mod health;
+mod lab;
 mod make;
 mod mcp;
+mod plugins_cmd;
+mod ps;
+mod selftest;
 
 use std::process::ExitCode;
 
@@ -29,9 +34,12 @@ const USAGE: &str = "\
 aistudio-rs <команда>
 
 Команды:
-  selftest    проверки приложения (скелет фазы 0; полный порт — фаза 8)
+  selftest    проверки приложения [--full] [--only <рецепт>] (порт C# SelfTest)
   make        постановка задачи в очередь (фаза 3, задача 3.7; через демон — 7.4)
-  ps          список процессов (C# ShowProcs; studio-proc — отдельная задача)
+  ps          процессы генерации и видеопамять (C# `ShowProcs`)
+  free|stop   освободить ПК: выгрузить модели, закрыть ComfyUI/Озвучку (C# `FreeAll`)
+  plugins     список плагинов с проверкой (C# `Plugins.Report`)
+  lab         песочница промптов: list|ab|promote|rollback (C# `Lab`)
   mcp         MCP-мост через stdio (фаза 7)
   acp         ACP-адаптер через stdio (фаза 7)
   ui          запуск окна интерфейса (фаза 6)
@@ -44,7 +52,13 @@ aistudio-rs <команда>
 enum Invocation {
     /// `--no-window`: персистентный демон (задача 2.1 + API 7.4).
     Daemon,
-    Selftest,
+    /// `selftest [--full] [--only <рецепт>]` (C# SelfTest.RunAsync).
+    Selftest {
+        /// Полный режим: задачи каждого рецепта в очередь (ждут ▶).
+        full: bool,
+        /// Только этот рецепт в полном режиме.
+        only: Option<String>,
+    },
     /// `mcp`: MCP-сервер на stdio (задача 7.5) — инструменты `generate`/`queue_status`/`cancel`.
     Mcp,
     /// `acp`: ACP-адаптер на stdio (задача 7.6) — протокол ACP v1, studio-rs = агент.
@@ -53,8 +67,14 @@ enum Invocation {
     Make(Vec<String>),
     /// `ui`: окно оболочки в этом же процессе (задача 6.1, `studio_ui::run`).
     Ui,
-    /// Команда известна, но появится в одной из фаз 2–8.
-    NotImplemented(String),
+    /// `ps`: процессы генерации (C# `ShowProcs`, Program.cs:62).
+    Ps,
+    /// `free`/`stop`: освободить ПК (C# `FreeAll`, Program.cs:61; синонимы).
+    Free,
+    /// `plugins`: отчёт по плагинам (C# `Plugins.Report`, Program.cs:64).
+    Plugins,
+    /// `lab <подкоманда> …`: песочница промптов (C# `LabCommand`, Program.cs:1372).
+    Lab(Vec<String>),
     Unknown(String),
     Usage,
 }
@@ -67,14 +87,24 @@ fn parse_invocation(args: &[String]) -> Invocation {
     }
     match args.first().map(String::as_str) {
         None => Invocation::Usage,
-        Some("selftest") => Invocation::Selftest,
+        Some("selftest") => {
+            let full = args.iter().any(|a| a == "--full");
+            let only = args
+                .iter()
+                .position(|a| a == "--only")
+                .and_then(|i| args.get(i + 1).cloned());
+            Invocation::Selftest { full, only }
+        }
         // C# Program.cs:60: `make` → `Cli(args[1..])` — аргументы рецепта после слова `make`.
         Some("make") => Invocation::Make(args.iter().skip(1).cloned().collect()),
         Some("mcp") => Invocation::Mcp,
         Some("acp") => Invocation::Acp,
-        // Задача 6.1: окно оболочки; `ps` (ShowProcs — studio-proc) ждёт своей задачи.
         Some("ui") => Invocation::Ui,
-        Some("ps") => Invocation::NotImplemented("ps".to_owned()),
+        // C# Program.cs:61–62: free/stop → `FreeAll`, ps → `ShowProcs` (studio-proc).
+        Some("ps") => Invocation::Ps,
+        Some("free" | "stop") => Invocation::Free,
+        Some("plugins") => Invocation::Plugins,
+        Some("lab") => Invocation::Lab(args.iter().skip(1).cloned().collect()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
 }
@@ -93,13 +123,14 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Invocation::Selftest => {
-            println!("aistudio-rs selftest — скелет фазы 0");
-            println!("[ok] binary launched");
-            println!("[ok] аргументы разобраны");
-            println!("ВСЁ OK");
-            ExitCode::SUCCESS
-        }
+        Invocation::Selftest { full, only } => ExitCode::from(
+            u8::try_from(selftest::run(
+                &default_settings_path(),
+                full,
+                only.as_deref(),
+            ))
+            .unwrap_or(1),
+        ),
         Invocation::Daemon => {
             match daemon::run(&default_settings_path(), &daemon::default_pid_path()) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -124,15 +155,45 @@ fn main() -> ExitCode {
             }
         },
         Invocation::Ui => {
-            // Окно живёт в этом процессе: `studio_ui::run` блокирует поток до закрытия.
-            // Бинарь — место, где типизированная ошибка становится сообщением (P0-B.2):
-            // в библиотеке паник нет.
-            if let Err(err) = studio_ui::run(studio_ui::DEFAULT_PROJECT) {
+            // Окно живёт в этом процессе: `studio_ui::run_with_facade` блокирует
+            // поток до закрытия. Фасад — демонский (`prepare`: очередь с диска +
+            // restore), refresher health наполняет «Что работает» (cli→proc).
+            // Бинарь — место, где типизированная ошибка становится сообщением (P0-B.2).
+            let settings_path = default_settings_path();
+            let ctx = match daemon::prepare(&settings_path) {
+                Ok(ctx) => ctx,
+                Err(err) => {
+                    eprintln!("окно: подготовка не удалась: {err:#}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            health::spawn_refresher(std::sync::Arc::clone(&ctx.facade), ctx.settings.clone());
+            if let Err(err) = studio_ui::run_with_facade(studio_ui::DEFAULT_PROJECT, ctx.facade) {
                 eprintln!("{err}");
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
         }
+        Invocation::Ps => match ps::run_ps(&default_settings_path()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!(
+                    "процессы не прочитались: {err:#} — проверь PowerShell (Get-CimInstance)"
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Invocation::Free => match ps::run_free(&default_settings_path()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("освободить ПК не удалось полностью: {err:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Invocation::Plugins => {
+            ExitCode::from(u8::try_from(plugins_cmd::run(&default_settings_path())).unwrap_or(1))
+        }
+        Invocation::Lab(args) => ExitCode::from(lab::run(&args, &default_settings_path())),
         Invocation::Make(args) => {
             // Задача 3.7/7.4: `make` → POST /api/run → «QUEUED {id}» (parity-map:59–63).
             let out = make::run(&args, &default_settings_path());
@@ -143,10 +204,6 @@ fn main() -> ExitCode {
                 eprintln!("{line}");
             }
             ExitCode::from(u8::try_from(out.exit).unwrap_or(1))
-        }
-        Invocation::NotImplemented(cmd) => {
-            eprintln!("команда `{cmd}` появится в одной из фаз 2–8 (см. IMPLEMENTATION_PLAN.md)");
-            ExitCode::FAILURE
         }
         Invocation::Unknown(other) => {
             eprintln!("неизвестная команда: {other}");
@@ -184,7 +241,13 @@ mod tests {
     #[test]
     fn existing_commands_dispatch_unchanged() {
         assert_eq!(parse_invocation(&argv(&[])), Invocation::Usage);
-        assert_eq!(parse_invocation(&argv(&["selftest"])), Invocation::Selftest);
+        assert_eq!(
+            parse_invocation(&argv(&["selftest"])),
+            Invocation::Selftest {
+                full: false,
+                only: None
+            }
+        );
         // Задача 3.7: `make` — своя ветка с аргументами после слова `make` (C# Cli(args[1..])).
         assert_eq!(
             parse_invocation(&argv(&["make"])),
@@ -198,13 +261,21 @@ mod tests {
         assert_eq!(parse_invocation(&argv(&["mcp"])), Invocation::Mcp);
         // Задача 7.6: `acp` — своя ветка (ACP-адаптер на stdio).
         assert_eq!(parse_invocation(&argv(&["acp"])), Invocation::Acp);
+        // Lab: своя ветка с подкомандой и флагами (C# LabCommand(args[1..])).
+        assert_eq!(
+            parse_invocation(&argv(&["lab", "promote", "--candidate", "clean.v2"])),
+            Invocation::Lab(argv(&["promote", "--candidate", "clean.v2"]))
+        );
+        assert_eq!(
+            parse_invocation(&argv(&["lab"])),
+            Invocation::Lab(Vec::new())
+        );
         // Задача 6.1a: `ui` — своя ветка (окно оболочки), а не «появится позже».
         assert_eq!(parse_invocation(&argv(&["ui"])), Invocation::Ui);
-        // `ps` (ShowProcs — studio-proc, parity-map:115) остаётся за фаз 2–8.
-        assert_eq!(
-            parse_invocation(&argv(&["ps"])),
-            Invocation::NotImplemented("ps".to_owned())
-        );
+        // `ps`/`free`/`stop` — C# Program.cs:61–62 (`FreeAll`/`ShowProcs` на studio-proc).
+        assert_eq!(parse_invocation(&argv(&["ps"])), Invocation::Ps);
+        assert_eq!(parse_invocation(&argv(&["free"])), Invocation::Free);
+        assert_eq!(parse_invocation(&argv(&["stop"])), Invocation::Free);
         assert_eq!(
             parse_invocation(&argv(&["нет-такой"])),
             Invocation::Unknown("нет-такой".to_owned())

@@ -14,4 +14,4 @@ pub mod queue;
 
 pub use item::{QueueItem, StepState};
 pub use ops::{BulkOp, BulkResult, bulk};
-pub use queue::{JobQueue, QueueError, RestoreFn, RestoreResult};
+pub use queue::{JobQueue, MoveDir, QueueError, RestoreFn, RestoreResult};

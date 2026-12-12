@@ -1,58 +1,98 @@
-//! Вкладка «Что работает» (задача 6.4): состояние движков и ПК — честное «нет данных».
+//! Вкладка «Что работает»: индикаторы движков и ПК из снимка фасада.
 //!
-//! Правила (план восстановления `D:\AI\docs\TODO_PATH.md`, 6.4;
-//! `crates/studio-ui/AGENTS.md`):
-//! - health требует studio-proc (управление процессами) — он ВНЕ границы UI
-//!   (ui → core+theme+api); api не может звать proc (decisions.md 08.12), а демон-
-//!   `/api/health` минимальный (задача 7.3) — в этом срезе источника данных нет;
-//! - при отсутствии данных показываем «нет данных» — НЕ «здоровый» статус и НЕ
-//!   выдуманные значения (`TODO_PATH` 6.4: честность; parity-map:17 — health «ожидает»);
-//! - кнопок действий НЕТ: запуск/остановка движков — действие владельца (правило 4,
-//!   ▶ только владелец; C# Action-кнопка `POST /api/action` в Rust не переносится).
+//! Источник данных — инъекция: снимок наполняет cli-refresher поверх
+//! studio-proc (граница ui → core+theme+api; api → proc запрещён, decisions
+//! 08.12). В окне, запущенном бинарником `aistudio-rs-ui` без cli, продюсера
+//! снимка нет — тогда честное «нет данных», не выдуманные значения.
+//! Кнопок действий нет: запуск/остановка движков — действие владельца (правило 4).
 
-/// Состояние вкладки «Что работает». В срезе 6.4 источника данных внутри границы UI нет
-/// — единственное честное состояние `NoData` (значения не выдумываются).
+use studio_api::ReadFacade;
+
+/// Состояние вкладки «Что работает».
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthState {
-    /// Нет данных о движках и ПК: значения не выдумываются (честное пустое состояние).
+    /// Снимка нет (продюсер не наполнил): значения не выдумываются.
     NoData,
+    /// Снимок есть — индикаторы считаются фасадой по порогам конфига.
+    Live,
 }
 
-/// Состояние вкладки: в срезе 6.4 — всегда [`HealthState::NoData`] (см. доки модуля).
+/// Состояние вкладки по снимку фасада.
 #[must_use]
-pub const fn state() -> HealthState {
-    HealthState::NoData
+pub fn state(facade: &ReadFacade) -> HealthState {
+    if facade.health_snapshot().is_some() {
+        HealthState::Live
+    } else {
+        HealthState::NoData
+    }
 }
 
-/// Текст честного «нет данных»: чего нет и почему (не «здоровый» статус, не выдумка).
+/// Текст честного «нет данных»: чего нет и почему.
 #[must_use]
 pub const fn no_data_text() -> &'static str {
-    "Нет данных о движках и ПК. Состояние требует studio-proc (вне границы UI) и демона-владельца — в этом срезе не подключено. Пустое состояние — не показатель здоровья."
+    "Нет данных о движках и ПК. Снимок ещё не собран: его наполняет cli-refresher поверх studio-proc (запуск через `aistudio-rs ui` или демон). Пустое состояние — не показатель здоровья."
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
-    /// Срез 6.4: единственное честное состояние — `NoData` (источника данных в границе
-    /// UI нет; health «ожидает», parity-map:17).
-    #[test]
-    fn state_is_no_data() {
-        assert_eq!(state(), HealthState::NoData);
+    /// Фасад на временном `AiRoot` (реальный диск, моков нет).
+    fn fixture(tag: &str) -> Arc<ReadFacade> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("studio-ui-health-{nanos}-{tag}"));
+        std::fs::create_dir_all(&dir).expect("временный каталог");
+        let settings_path = dir.join("settings.json");
+        std::fs::write(
+            &settings_path,
+            serde_json::to_string_pretty(&serde_json::json!({ "AiRoot": dir.to_string_lossy() }))
+                .expect("json"),
+        )
+        .expect("settings.json");
+        studio_api::read::open_app(&settings_path)
     }
 
-    /// Текст «нет данных» честен: непустой, не заявляет «здоровый» статус и не
-    /// выдумывает значения (`TODO_PATH` 6.4: «не здоровый статус и не выдуманные
-    /// значения»).
+    #[test]
+    fn no_snapshot_is_no_data() {
+        let facade = fixture("nodata");
+        assert_eq!(state(&facade), HealthState::NoData);
+        assert!(facade.health_indicators().is_empty());
+    }
+
+    #[test]
+    fn injected_snapshot_is_live() {
+        let facade = fixture("live");
+        facade.set_health_snapshot(studio_api::health::HealthSnapshot {
+            gpu: None,
+            free_ram_gb: Some(16.0),
+            disk_free_gb: Some(100.0),
+            disk_name: "D:\\".to_owned(),
+            comfy_alive: false,
+            comfy_proc_visible: false,
+            ollama_alive: false,
+            llm_loaded_gb: 0.0,
+            llm_loaded_names: Vec::new(),
+            net_ok: Some(true),
+            processes: Vec::new(),
+        });
+        assert_eq!(state(&facade), HealthState::Live);
+        let indicators = facade.health_indicators();
+        assert!(
+            indicators
+                .iter()
+                .any(|i| i.key == "ram" && i.value.contains("16")),
+            "RAM-индикатор из снимка: {indicators:?}"
+        );
+    }
+
     #[test]
     fn no_data_text_is_honest() {
         let text = no_data_text();
-        assert!(!text.is_empty());
         assert!(text.contains("Нет данных"), "явное «нет данных»: {text}");
-        // Не «здоровый» статус: текст не утверждает, что всё в порядке.
         assert!(!text.contains("всё в порядке"), "не здоровый статус");
-        assert!(!text.contains("всё OK"), "не здоровый статус");
-        // Причина честна: называет источник, которого нет в срезе.
-        assert!(text.contains("studio-proc"), "называет причину: {text}");
+        assert!(text.contains("cli-refresher"), "называет продюсера: {text}");
     }
 }

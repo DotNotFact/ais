@@ -86,6 +86,32 @@ fn open_shell(cx: &mut TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
     open_shell_with(cx, fixture_facade(tag))
 }
 
+/// Окно заданного размера: каркас UIX проверяется на 375 / 768 / 1280 px.
+fn open_shell_sized(
+    cx: &mut TestAppContext,
+    tag: &str,
+    width: f32,
+    height: f32,
+) -> gpui_kit::AnyWindowHandle {
+    let facade = fixture_facade(tag);
+    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
+        )
+        .expect("окно оболочки")
+        .0
+    })
+}
+
 /// Постановка тестовой задачи через фасад (реальный `BuildJob` + реальная очередь фикстуры):
 /// рецепт photo, тема, бриф ≥ 4 букв (иначе `IdeaTooShort` — не цель теста).
 fn enqueue_job(facade: &ReadFacade, topic: &str) {
@@ -385,6 +411,178 @@ fn queue_tab_rows_sorted_by_position(cx: &mut TestAppContext) {
     });
 }
 
+/// Фильтр очереди по группе (v6): чип группы оставляет только свои строки;
+/// «Все» возвращает полный список. Группы фикстуры = темы задач (дефолт C#).
+#[gpui_kit::test]
+fn queue_group_filter_shows_only_group_rows(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-groups");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    enqueue_job(&facade, "Гамма");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-group-1").is_empty(),
+            "чип второй группы есть"
+        );
+        window.click("queue-group-1", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("queue-row-1").len() == 1,
+            "строка группы Бета видна"
+        );
+        assert!(
+            window.find_all("queue-row-0").is_empty(),
+            "строки чужих групп скрыты"
+        );
+        assert!(
+            window.find_all("queue-row-2").is_empty(),
+            "строки чужих групп скрыты"
+        );
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(detail.label(), Some("Бета"), "детали выбранной группы");
+        window.click("queue-group-all", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_all("queue-row-2").len(),
+            1,
+            "«Все» вернул строки"
+        );
+    });
+}
+
+/// Роуминг по очереди (UIX §6): ↓/End/Home двигают выбор, деталь следует.
+#[gpui_kit::test]
+fn queue_roaming_moves_selection(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-roam");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    enqueue_job(&facade, "Гамма");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(detail.label(), Some("Альфа"), "старт — первая строка");
+        window.press("down", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(detail.label(), Some("Бета"), "↓ — следующая");
+        window.press("end", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(detail.label(), Some("Гамма"), "End — последняя");
+        window.press("down", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(
+            detail.label(),
+            Some("Гамма"),
+            "у края — остаться (кламп, не цикл)"
+        );
+        window.press("home", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(detail.label(), Some("Альфа"), "Home — первая");
+        window.press("up", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(detail.label(), Some("Альфа"), "↑ у края — остаться");
+    });
+}
+
+/// Двойной клик по строке очереди: выбор строки + лист инспектора с её
+/// деталями. Проверяется на узком окне (375px): там лист появляется только
+/// по `inspector_open`, а инспектор в каркасе не виден.
+#[gpui_kit::test]
+fn queue_double_click_opens_inspector_sheet(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-dblclick");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    cx.update(gpui_kit::init);
+    let handle = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(375.), px(700.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
+        )
+        .expect("узкое окно")
+        .0
+    });
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("inspector-sheet").is_empty(),
+            "до dblclick листа нет"
+        );
+        window.double_click("queue-row-1", cx);
+        window.render_frame(cx);
+        let detail = window.find("queue-detail-topic");
+        assert_eq!(
+            detail.label(),
+            Some("Бета"),
+            "dblclick выбрал вторую строку"
+        );
+        assert!(
+            !window.find_all("inspector-sheet").is_empty(),
+            "dblclick открыл лист инспектора"
+        );
+    });
+}
+
+/// Owner-кнопки очереди: ▶/⏸ всё, сдвиг и убрать карточку (Queue.cs
+/// Start/Pause/Move/Remove) — действия владельца в своём окне.
+#[gpui_kit::test]
+fn queue_owner_buttons_move_and_remove(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-owner");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        for id in ["queue-start-all", "queue-pause-all", "queue-clear"] {
+            assert!(!window.find_all(id).is_empty(), "кнопка шапки {id}");
+        }
+        // Первая выбрана по умолчанию: «Вниз» меняет порядок строк.
+        window.click("detail-move-down", cx);
+        window.render_frame(cx);
+        let snap = window.find("queue-row-0");
+        assert!(
+            snap.label().unwrap_or_default().contains("Бета"),
+            "после сдвига вниз первая — Бета: {}",
+            snap.label().unwrap_or_default()
+        );
+        // Убрать карточку Беты (выбрана после сдвига? выбор по id Альфы —
+        // деталь Альфы: убрать её, останется одна Бета).
+        window.click("detail-remove", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("queue-row-1").is_empty(),
+            "строк стало меньше"
+        );
+        window.click("queue-clear", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-row-0").is_empty(),
+            "waiting не зачищена clear-ом"
+        );
+    });
+}
+
 /// Отмена: waiting → Отменено (операция владельца через фасад, Queue.cs:295–306);
 /// отменённая строка больше не отменяема (только не начатые).
 #[gpui_kit::test]
@@ -476,6 +674,109 @@ fn results_tab_empty_state(cx: &mut TestAppContext) {
             "пустая галерея — явное пустое состояние"
         );
     });
+}
+
+/// Превью результатов (6.4c): картинка в песочнице — элемент превью;
+/// видео — плейсхолдер «без превью» с тем же якорем.
+#[gpui_kit::test]
+fn results_preview_for_image_and_placeholder_for_video(cx: &mut TestAppContext) {
+    // 1×1 прозрачный PNG (валидный декодируемый минимум).
+    const PNG_1X1: [u8; 67] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let root = fixture_root("results-preview");
+    let settings = Settings::load(&root.join("settings.json"));
+    let out_dir = settings.output_root();
+    std::fs::create_dir_all(&out_dir).expect("output root");
+    let png = out_dir.join("shot.png");
+    std::fs::write(&png, PNG_1X1).expect("png результата");
+    let mp4 = out_dir.join("clip.mp4");
+    std::fs::write(&mp4, b"x").expect("mp4 результата");
+    let queue_file = settings.queue_file();
+    if let Some(parent) = queue_file.parent() {
+        std::fs::create_dir_all(parent).expect("каталог очереди");
+    }
+    let doc = serde_json::json!({
+        "running": false,
+        "items": [{
+            "id": "aaaa0001", "group": "Тест", "status": "done", "mode": "local",
+            "added": "2026-12-06T10:00:00",
+            "files": [png.to_string_lossy(), mp4.to_string_lossy()],
+            "payload": { "recipe": "photo", "topic": "Котик", "text": "нормальный текст задачи" }
+        }]
+    });
+    std::fs::write(&queue_file, doc.to_string()).expect("queue.json фикстуры");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-results", cx);
+        window.render_frame(cx);
+        let img_snap = window.find("result-preview-0");
+        let img_label = img_snap.label().unwrap_or_default();
+        assert!(
+            img_label.starts_with("Превью:"),
+            "картинка — превью: {img_label}"
+        );
+        let video_snap = window.find("result-preview-1");
+        let video_label = video_snap.label().unwrap_or_default();
+        assert!(
+            video_label.starts_with("Без превью:"),
+            "видео — плейсхолдер: {video_label}"
+        );
+    });
+}
+
+/// Вердикт пары и решение через окно (Reviews SetPair/Decide): клик по карточке
+/// открывает деталь, кнопки пишут в файл на диске.
+#[gpui_kit::test]
+fn compare_verdict_pair_and_decide_via_ui(cx: &mut TestAppContext) {
+    let root = fixture_root("compare-verdict");
+    let reviews = root.join("app").join("reviews");
+    std::fs::create_dir_all(&reviews).expect("каталог reviews");
+    let card_path = reviews.join("voice1.json");
+    std::fs::write(
+        &card_path,
+        r#"{"title":"Голос","question":"Кто лучше?","from":"тест","pairs":[{"a":{"label":"A","path":"a.wav"},"b":{"label":"B","path":"b.wav"}}]}"#,
+    )
+    .expect("карточка");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-compare", cx);
+        window.render_frame(cx);
+        window.click("review-0", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("cmp-pair-0-b").is_empty(),
+            "кнопка вердикта B"
+        );
+        window.click("cmp-pair-0-b", cx);
+        window.render_frame(cx);
+        window.click("cmp-decide-approve_b", cx);
+        window.render_frame(cx);
+        let status = window.find("cmp-status");
+        assert!(
+            status
+                .label()
+                .unwrap_or_default()
+                .starts_with("Решение записано"),
+            "статус решения: {}",
+            status.label().unwrap_or_default()
+        );
+    });
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&card_path).expect("файл карточки"))
+            .expect("json");
+    assert_eq!(saved["pairs"][0]["verdict"], serde_json::json!("b"));
+    assert_eq!(saved["tally"]["b"], serde_json::json!(1));
+    assert_eq!(saved["decision"], serde_json::json!("approve-b"));
+    assert_eq!(saved["status"], serde_json::json!("done"));
 }
 
 /// Пустое «Сравнить» — явное пустое состояние.
@@ -636,25 +937,91 @@ fn settings_tab_load_warning_verbatim(cx: &mut TestAppContext) {
 /// Негатив: на вкладке «Настройки» НЕТ контролов правки — фасад read-only (6.0b),
 /// правка настроек — отдельная задача 6.4b (валидация + атомарное сохранение).
 #[gpui_kit::test]
-fn settings_tab_has_no_edit_controls(cx: &mut TestAppContext) {
-    let handle = open_shell(cx, "settings-no-edit");
+fn settings_tab_edits_only_two_fields_via_facade(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "settings-edit");
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("tab-settings", cx);
         window.render_frame(cx);
-        for forbidden in [
-            "settings-save",
-            "settings-edit",
-            "settings-input",
-            "btn-save",
-        ] {
-            assert!(
-                window.find_all(forbidden).is_empty(),
-                "контрол правки {forbidden} не должен существовать (read-only, 6.4b)"
-            );
-        }
-        // Строки только для чтения на месте.
+        // Контролы правки — только у двух полей 6.4b; путей/порта нет.
+        assert!(!window.find_all("settings-apply-count").is_empty());
+        assert!(!window.find_all("settings-apply-rewrite").is_empty());
+        assert!(
+            window.find_all("settings-save").is_empty(),
+            "общей кнопки сохранения нет — запись по полям через фасад"
+        );
         assert!(!window.find_all("settings-row-ai-root").is_empty());
+
+        // Негатив первым: 0 вне диапазона ядра — отказ дословно, строка прежняя.
+        let before = window
+            .find("settings-row-default-count")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        window.click("settings-input-default-count", cx);
+        window.input("0", cx);
+        window.click("settings-apply-count", cx);
+        window.render_frame(cx);
+        let status = window.find("settings-status");
+        assert!(
+            status
+                .label()
+                .unwrap_or_default()
+                .contains("Вариантов по умолчанию"),
+            "отказ валидации дословно: {}",
+            status.label().unwrap_or_default()
+        );
+        let row = window.find("settings-row-default-count");
+        assert_eq!(
+            row.label().unwrap_or_default(),
+            before,
+            "значение не изменилось при отказе"
+        );
+
+        // Валидная правка: стереть «0», ввести 7 — применяется и перерисовывает строку.
+        window.press("backspace", cx);
+        window.input("7", cx);
+        window.click("settings-apply-count", cx);
+        window.render_frame(cx);
+        let status = window.find("settings-status");
+        assert!(
+            status.label().unwrap_or_default().starts_with("Сохранено"),
+            "статус сохранения: {}",
+            status.label().unwrap_or_default()
+        );
+        let row = window.find("settings-row-default-count");
+        assert!(
+            row.label().unwrap_or_default().contains(": 7"),
+            "строка показала новое значение: {}",
+            row.label().unwrap_or_default()
+        );
+
+        // Режим переписчика: неизвестный — отказ; raw после очистки — применяется.
+        window.click("settings-input-rewrite-mode", cx);
+        window.input("bogus", cx);
+        window.click("settings-apply-rewrite", cx);
+        window.render_frame(cx);
+        let status = window.find("settings-status");
+        assert!(
+            status
+                .label()
+                .unwrap_or_default()
+                .contains("Режим переписчика"),
+            "отказ режима дословно: {}",
+            status.label().unwrap_or_default()
+        );
+        for _ in 0..5 {
+            window.press("backspace", cx);
+        }
+        window.input("raw", cx);
+        window.click("settings-apply-rewrite", cx);
+        window.render_frame(cx);
+        let status = window.find("settings-status");
+        assert!(
+            status.label().unwrap_or_default().starts_with("Сохранено"),
+            "raw применён: {}",
+            status.label().unwrap_or_default()
+        );
     });
 }
 
@@ -684,6 +1051,64 @@ fn health_tab_shows_no_data(cx: &mut TestAppContext) {
                 "запрещённый контрол {forbidden} не должен существовать (правило 4)"
             );
         }
+    });
+}
+
+/// Живой health (инъекция снимка cli→facade): строки индикаторов и служб
+/// рендерятся из снимка; без снимка — прежний честный `NoData` (`health_tab_shows_no_data`).
+#[gpui_kit::test]
+fn health_tab_renders_injected_snapshot(cx: &mut TestAppContext) {
+    let facade = fixture_facade("health-live");
+    facade.set_health_snapshot(studio_api::health::HealthSnapshot {
+        gpu: Some(studio_api::health::GpuHealth {
+            used_mb: 4096,
+            total_mb: 16384,
+            util_pct: 10,
+            temp_c: 55,
+            throttling: false,
+        }),
+        free_ram_gb: Some(2.0),
+        disk_free_gb: Some(500.0),
+        disk_name: "D:\\".to_owned(),
+        comfy_alive: true,
+        comfy_proc_visible: true,
+        ollama_alive: false,
+        llm_loaded_gb: 0.0,
+        llm_loaded_names: Vec::new(),
+        net_ok: Some(true),
+        processes: Vec::new(),
+    });
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-health", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("health-empty").is_empty(),
+            "снапшот есть — NoData нет"
+        );
+        for row in [
+            "health-row-vram",
+            "health-row-ram",
+            "health-row-comfy",
+            "health-row-llm",
+        ] {
+            assert!(!window.find_all(row).is_empty(), "индикатор {row}");
+        }
+        let ram = window.find("health-row-ram");
+        assert!(
+            ram.label().unwrap_or_default().contains("Память"),
+            "RAM-индикатор: {}",
+            ram.label().unwrap_or_default()
+        );
+        assert!(
+            !window.find_all("health-service-comfy").is_empty(),
+            "карточка службы"
+        );
+        assert!(
+            !window.find_all("health-service-tts").is_empty(),
+            "карточка голоса"
+        );
     });
 }
 
@@ -905,16 +1330,288 @@ fn theme_toggle_reachable_via_tab(cx: &mut TestAppContext) {
     let handle = open_shell(cx, "theme-tab-reach");
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Tab-порядок: theme-toggle — первая остановка (шапка до вкладок). С фокуса
-        // на последней вкладке Tab замыкает порядок на theme-toggle.
-        window.click("tab-health", cx);
+        // Tab-порядок: theme-toggle — первая остановка (шапка до навигации).
+        // С фокуса на последнем разделе Tab замыкает порядок на theme-toggle.
+        window.click("tab-settings", cx);
         window.render_frame(cx);
-        window.press("tab", cx);
+        // Достижимость по Tab + относительный порядок шапки: nav-toggle →
+        // inspector-toggle → theme-toggle внутри круга (точный порядок
+        // инпутов экрана не пиним — он следует за деревом рендера).
+        let mut seen: Vec<&str> = Vec::new();
+        for _ in 0..16 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            for candidate in ["nav-toggle", "inspector-toggle", "theme-toggle"] {
+                if window.find(candidate).focused() == Some(true) {
+                    seen.push(candidate);
+                }
+            }
+            if seen.last() == Some(&"theme-toggle") {
+                break;
+            }
+        }
+        let pos = |id: &str| seen.iter().position(|seen_id| *seen_id == id);
+        assert!(
+            pos("nav-toggle") < pos("inspector-toggle")
+                && pos("inspector-toggle") < pos("theme-toggle"),
+            "Tab-порядок шапки nav→inspector→theme в круге: {seen:?}"
+        );
+    });
+}
+
+// ── Каркас UIX: навигация слева, инспектор, статус-строка, 375 / 768 / 1280 ──
+
+/// 1280 px: навигация слева, инспектор 320 и статус-строка внизу.
+#[gpui_kit::test]
+fn wide_shell_has_sidebar_inspector_and_status_bar(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "chrome-wide");
+    let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(!window.find_all("sidebar").is_empty(), "навигация слева");
+        assert!(
+            window.find_all("bottom-nav").is_empty(),
+            "нижней полосы нет"
+        );
+        assert!(!window.find_all("inspector").is_empty(), "инспектор 320");
+        assert!(
+            !window.find_all("status-bar").is_empty(),
+            "статус-строка внизу"
+        );
         assert_eq!(
-            window.find("theme-toggle").focused(),
+            window.find_all("tab-create").len(),
+            1,
+            "раздел в навигации один раз"
+        );
+    });
+}
+
+/// 768 px: рейл без инспектора; инспектор открывается кнопкой листом.
+#[gpui_kit::test]
+fn compact_shell_shows_rail_without_inspector(cx: &mut TestAppContext) {
+    let handle = open_shell_sized(cx, "chrome-compact", 768., 800.);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!window.find_all("sidebar").is_empty(), "рейл 56");
+        assert!(window.find_all("inspector").is_empty(), "инспектор скрыт");
+        assert!(window.find_all("bottom-nav").is_empty());
+        window.click("inspector-open", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("inspector-sheet").is_empty(),
+            "инспектор открывается листом"
+        );
+    });
+}
+
+/// 375 px: одна колонка и нижняя полоса навигации; статус-строка остаётся.
+#[gpui_kit::test]
+fn narrow_shell_uses_bottom_nav(cx: &mut TestAppContext) {
+    let handle = open_shell_sized(cx, "chrome-narrow", 375., 700.);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find_all("sidebar").is_empty(),
+            "боковой навигации нет"
+        );
+        assert!(!window.find_all("bottom-nav").is_empty(), "нижняя полоса");
+        assert!(
+            !window.find_all("status-bar").is_empty(),
+            "статус-строка остаётся"
+        );
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Очередь · Тёмная"));
+    });
+}
+
+/// Палитра команд: кнопка открывает, фильтр ищет, клик ведёт в раздел.
+#[gpui_kit::test]
+fn command_palette_filters_and_navigates(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "command");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("command-open", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("command-panel").is_empty(),
+            "палитра открылась"
+        );
+        window.click("command-input", cx);
+        window.input("очеред", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("command-create").is_empty(),
+            "фильтр убрал лишние команды"
+        );
+        window.click("command-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("command-panel").is_empty(),
+            "после команды палитра закрылась"
+        );
+        assert_eq!(window.find("status").label(), Some("Очередь · Тёмная"));
+    });
+}
+
+/// «Хочу»: добавить, отметить, удалить — настоящий CRUD через фасад (файл на диске).
+#[gpui_kit::test]
+fn wishlist_add_toggle_remove(cx: &mut TestAppContext) {
+    let facade = fixture_facade("wish-crud");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-wishlist", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("wish-empty").is_empty(), "список пуст");
+        window.click("wish-input", cx);
+        window.input("котик-слизень", cx);
+        window.click("wish-add", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("wish-item-0").is_empty(), "идея добавлена");
+        window.click("wish-toggle-0", cx);
+        window.render_frame(cx);
+        let snap = window.find("wish-item-0");
+        let label = snap.label().unwrap_or_default();
+        assert!(label.starts_with("сделано"), "отметка сделана: {label}");
+        window.click("wish-remove-0", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("wish-empty").is_empty(), "идея удалена");
+    });
+}
+
+// ── Дизайн v6 (studio-rs-design-v6): каркас и палитра ──
+
+/// Кнопка рейла в шапке (v6 `#railBtn`): Wide 200px → рейл 56px → обратно.
+#[gpui_kit::test]
+fn nav_toggle_collapses_sidebar_to_rail(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "nav-toggle");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let wide = window.find("sidebar").bounds().size.width;
+        assert!(
+            (wide - gpui_kit::px(200.)).abs() < gpui_kit::px(1.),
+            "широкая навигация: {wide:?}"
+        );
+        window.click("nav-toggle", cx);
+        window.render_frame(cx);
+        let rail = window.find("sidebar").bounds().size.width;
+        assert!(
+            (rail - gpui_kit::px(56.)).abs() < gpui_kit::px(1.),
+            "рейл после сворачивания: {rail:?}"
+        );
+        window.click("nav-toggle", cx);
+        window.render_frame(cx);
+        let back = window.find("sidebar").bounds().size.width;
+        assert!(
+            (back - gpui_kit::px(200.)).abs() < gpui_kit::px(1.),
+            "навигация развернулась: {back:?}"
+        );
+    });
+}
+
+/// Кнопка инспектора в шапке (v6 `#inspBtn`): скрыть/показать на Wide.
+#[gpui_kit::test]
+fn inspector_toggle_hides_and_shows(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "inspector-toggle");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!window.find_all("inspector").is_empty(), "инспектор виден");
+        window.click("inspector-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.find_all("inspector").is_empty(), "инспектор скрыт");
+        window.click("inspector-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("inspector").is_empty(),
+            "инспектор снова виден"
+        );
+    });
+}
+
+/// Группы «Настроек» (v6): три секции-заголовка, строки под ними на месте.
+#[gpui_kit::test]
+fn settings_groups_render(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "settings-groups");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-settings", cx);
+        window.render_frame(cx);
+        // Заголовки читаются дословно: переименование группы красит тест (ревью №4).
+        for (group, expected) in [
+            ("settings-group-0", "Пути"),
+            ("settings-group-1", "Движки и демон"),
+            ("settings-group-2", "Модели"),
+        ] {
+            let found = window.find(group);
+            assert_eq!(found.label(), Some(expected), "заголовок {group}");
+        }
+        assert!(
+            !window.find_all("settings-row-ai-root").is_empty(),
+            "строки под заголовками на месте"
+        );
+    });
+}
+
+/// Кнопки рейла/инспектора шапки — Tab-остановки: Enter после фокуса
+/// (клик) переключает обратно (ревью №2: без `track_focus` путь был mouse-only).
+#[gpui_kit::test]
+fn header_toggles_activate_with_enter_key(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "header-toggles-keys");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("nav-toggle", cx);
+        window.render_frame(cx);
+        let rail = window.find("sidebar").bounds().size.width;
+        assert!(
+            (rail - gpui_kit::px(56.)).abs() < gpui_kit::px(1.),
+            "рейл кликом: {rail:?}"
+        );
+        assert_eq!(
+            window.find("nav-toggle").focused(),
             Some(true),
-            "Tab-порядок замыкается на theme-toggle (Tab-остановка)"
+            "клик дал фокус кнопке рейла"
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        let wide = window.find("sidebar").bounds().size.width;
+        assert!(
+            (wide - gpui_kit::px(200.)).abs() < gpui_kit::px(1.),
+            "Enter развернул навигацию: {wide:?}"
+        );
+        window.click("inspector-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("inspector").is_empty(),
+            "инспектор скрыт кликом"
+        );
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("inspector").is_empty(),
+            "Space показал инспектор обратно"
+        );
+    });
+}
+
+/// Ctrl+Enter в «Создать» ставит задачу (v6): тот же путь, что кнопка.
+#[gpui_kit::test]
+fn ctrl_enter_submits_create_form(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "ctrl-enter");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-topic", cx);
+        window.input("котик в тумане", cx);
+        window.click("create-brief", cx);
+        window.input("туманный рассвет над водой", cx);
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        window.press("ctrl-enter", cx);
+        window.render_frame(cx);
+        let found = window.find("create-status");
+        let status = found.label().unwrap_or_default();
+        assert!(
+            status.starts_with("QUEUED"),
+            "Ctrl+Enter поставил задачу: {status}"
         );
     });
 }

@@ -3,33 +3,38 @@
   "theme_default": "dark",
   "palettes": {
     "dark": {
-      "bg": "#17172b",
-      "bg2": "#1e1e38",
-      "surface": "#26264a",
-      "text": "#e8e8f0",
-      "muted": "#9a9ac0",
-      "line": "#7474b0"
+      "bg": "#0a0a0c",
+      "bg2": "#131316",
+      "surface": "#1a1a1e",
+      "text": "#f2f2ef",
+      "muted": "#96969e",
+      "line": "#656570",
+      "line_strong": "#6a6a76"
     },
     "light": {
-      "bg": "#f4f2f7",
-      "bg2": "#ece8f2",
+      "bg": "#f4f2ef",
+      "bg2": "#eae7e2",
       "surface": "#ffffff",
-      "text": "#26263a",
-      "muted": "#6c6c84",
-      "line": "#847f9c"
+      "text": "#1d1d22",
+      "muted": "#67676f",
+      "line": "#837f78",
+      "line_strong": "#837f78"
     }
   },
   "status": {
     "pending": { "dark": "muted", "light": "muted" },
     "generating": { "dark": "accent.primary", "light": "accent.primary", "dither": true },
-    "ok": { "dark": "#6fbf73", "light": "#2e7d32" },
-    "err": { "dark": "#e87575", "light": "#c62828" },
+    "ok": { "dark": "#4fbf6e", "light": "#166f2c" },
+    "err": { "dark": "#ef5350", "light": "#c5221f" },
     "cancelled": { "dark": "muted", "light": "muted" }
   },
   "accent": {
-    "primary": "#d4654a",
+    "primary": { "dark": "#f5531d", "light": "#bd3a06" },
+    "deep": { "dark": "#c13e12", "light": "#8a2c05" },
+    "on_accent": { "dark": "#0a0a0c", "light": "#ffffff" },
     "decor": {
       "butter-yellow": "#f2d16c",
+      "cream-shade": "#e2bd58",
       "teal": "#2a9d8f",
       "mint": "#94d2bd",
       "indigo": "#5e60ce"
@@ -40,7 +45,7 @@
     "use": ["progress", "skeleton", "generating"],
     "impl": "precomputed sprite, не шейдер"
   },
-  "spacing": { "grid_px": 2, "steps_px": [2, 4, 8, 12, 16, 24] },
+  "spacing": { "grid_px": 2, "steps_px": [2, 4, 8, 12, 16, 24, 32] },
   "border": { "outline_px": 1, "radius_max_px": 4 },
   "shadow": { "outer": "soft", "inner_top": true, "apply_to": "popup_only" },
   "type": {
@@ -63,11 +68,13 @@
       "muted/surface",
       "line/bg",
       "line/surface",
+      "line-strong/surface",
+      "line-strong/bg",
       "accent/bg",
       "accent/surface",
       "ok/surface",
       "err/surface"
     ],
-    "note": "пары статусов резолвятся per-theme; decor-акценты гейт не проходят (декор только в иллюстрациях); статус передаётся иконкой+цветом+текстом (§1)"
+    "note": "пары статусов резолвятся per-theme; decor-акценты гейт не проходят (декор только в иллюстрациях); статус передаётся иконкой+цветом+текстом (§1). Палитра и акцент per-theme — дизайн studio-rs-design-v6 (v4.3, tessl+rust), контраст-гейт tools/audit.py 37 пар PASS."
   }
 }

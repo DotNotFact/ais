@@ -342,7 +342,14 @@ fn parse_headers(
         }
         headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
     }
-    if version == 1 && !headers.iter().any(|(name, _)| name == "host") {
+    // RFC 9110 §3.2: дубль Host → 400 (любая версия); HTTP/1.1 без Host → 400.
+    let host_count = headers.iter().filter(|(name, _)| name == "host").count();
+    if host_count > 1 {
+        return Err(HttpError::BadRequest(
+            "дублирующийся заголовок Host".to_owned(),
+        ));
+    }
+    if version == 1 && host_count == 0 {
         return Err(HttpError::BadRequest(
             "запрос HTTP/1.1 без заголовка Host".to_owned(),
         ));
@@ -367,7 +374,11 @@ fn content_length(headers: &[(String, String)], limits: &Limits) -> Result<usize
     let Some(value) = values.first() else {
         return Ok(0);
     };
-    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+    // Ведущие нули («005») → 400: защита от рассинхрона парсеров (RFC 9110 §8.6, follow-up 7.2).
+    if value.is_empty()
+        || (value.len() > 1 && value.starts_with('0'))
+        || !value.bytes().all(|b| b.is_ascii_digit())
+    {
         return Err(HttpError::BadRequest(format!(
             "некорректный Content-Length: {value:?}"
         )));
@@ -639,10 +650,12 @@ mod tests {
 
     #[test]
     fn bad_content_length_rejected() {
-        let cases: [&[u8]; 4] = [
+        let cases: [&[u8]; 5] = [
             b"GET / HTTP/1.1\r\nHost: h\r\nContent-Length: abc\r\n\r\n",
             b"GET / HTTP/1.1\r\nHost: h\r\nContent-Length: -1\r\n\r\n",
             b"GET / HTTP/1.1\r\nHost: h\r\nContent-Length: \r\n\r\n",
+            // Ведущие нули — 400 (follow-up 7.2, RFC 9110 §8.6).
+            b"GET / HTTP/1.1\r\nHost: h\r\nContent-Length: 005\r\n\r\n12345",
             // Дубликаты Content-Length — request smuggling (RFC 9110 §8.6).
             b"GET / HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n",
         ];
@@ -669,6 +682,15 @@ mod tests {
             Err(HttpError::BadRequest(_))
         ));
         assert!(parse(b"GET / HTTP/1.0\r\n\r\n").is_ok());
+        // Дубль Host → 400 в обеих версиях (follow-up 7.2 MINOR-3, RFC 9110 §3.2).
+        assert!(matches!(
+            parse(b"GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"),
+            Err(HttpError::BadRequest(_))
+        ));
+        assert!(matches!(
+            parse(b"GET / HTTP/1.0\r\nHost: a\r\nHost: b\r\n\r\n"),
+            Err(HttpError::BadRequest(_))
+        ));
     }
 
     #[test]

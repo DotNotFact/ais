@@ -6,7 +6,11 @@
 //!   пути НЕ допускаются;
 //! - отсутствующий файл явно помечен (удалён после генерации / генерация ещё идёт), вне
 //!   песочницы — не показывается;
-//! - превью отложены (нет image-зависимости — честный плейсхолдер; визуальная приёмка 6.5).
+//! - превью (6.4c): статичные картинки — `img(Path)` gpui-kit напрямую с диска
+//!   (`AssetSource` не нужен), только внутри песочницы и только image-расширения;
+//!   видео/прочее — честный плейсхолдер, не картинка.
+
+use std::path::PathBuf;
 
 use studio_api::ReadFacade;
 
@@ -19,6 +23,30 @@ pub enum FileStatus {
     Missing,
     /// Вне песочницы (`AiRoot` и папки проектов) — не показываем.
     OutsideSandbox,
+}
+
+/// Расширения, которые декодирует `img` gpui-kit (png/jpg/gif/webp/svg).
+/// Видео и прочее — не превью: честный плейсхолдер вместо битой картинки.
+pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+
+/// Файл — статичная картинка по расширению (регистр не важен).
+#[must_use]
+pub fn is_image_file(path: &str) -> bool {
+    let ext = path.rsplit('.').next().unwrap_or("");
+    IMAGE_EXTENSIONS.contains(&ext.to_lowercase().as_str())
+}
+
+/// Путь превью: внутри песочницы, существует и картинка — иначе `None`
+/// (вызывающий показывает плейсхолдер или пометку статуса).
+#[must_use]
+pub fn preview_path(facade: &ReadFacade, path: &str) -> Option<PathBuf> {
+    if !is_image_file(path) {
+        return None;
+    }
+    match facade.allowed_output_file(path, false) {
+        Some(full) if full.exists() => Some(full),
+        _ => None,
+    }
 }
 
 /// Статус файла: сначала песочница (фасад), затем существование на диске.
@@ -84,5 +112,48 @@ mod tests {
             FileStatus::OutsideSandbox,
             "вне песочницы"
         );
+    }
+
+    #[test]
+    fn image_file_by_extension() {
+        for path in [
+            "a.png",
+            "b.JPG",
+            "c.jpeg",
+            "d.gif",
+            "e.webp",
+            "f.svg",
+            "dir/x.PNG",
+        ] {
+            assert!(is_image_file(path), "{path} — картинка");
+        }
+        for path in ["a.mp4", "b.txt", "noext", "archive.tar.gz", ""] {
+            assert!(!is_image_file(path), "{path} — не статичная картинка");
+        }
+    }
+
+    #[test]
+    fn preview_path_requires_sandbox_existence_and_image() {
+        let facade = fixture("preview");
+        let out = facade.settings().output_root();
+        std::fs::create_dir_all(&out).expect("output root");
+        let png = out.join("result.png");
+        std::fs::write(&png, b"x").expect("файл результата");
+        assert_eq!(
+            preview_path(&facade, &png.to_string_lossy()),
+            facade.allowed_output_file(&png.to_string_lossy(), false),
+            "существующая картинка в песочнице — превью есть"
+        );
+        // Не-картинка в песочнице — превью нет (плейсхолдер).
+        let mp4 = out.join("clip.mp4");
+        std::fs::write(&mp4, b"x").expect("файл результата");
+        assert_eq!(preview_path(&facade, &mp4.to_string_lossy()), None);
+        // Картинка, которой нет, — превью нет.
+        assert_eq!(
+            preview_path(&facade, &out.join("gone.png").to_string_lossy()),
+            None
+        );
+        // Картинка вне песочницы — превью нет даже при существовании.
+        assert_eq!(preview_path(&facade, "C:\\Windows\\win.png"), None);
     }
 }

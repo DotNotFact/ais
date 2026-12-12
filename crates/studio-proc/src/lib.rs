@@ -50,11 +50,12 @@ pub use classify::{Role, classify, describe};
 pub use config::{ProcConfig, ProcKeys};
 pub use error::ProcError;
 pub use inventory::{
-    ProcInfo, StudioProcess, find_comfy, kill_studio_process, list_processes, studio_processes,
+    ProcInfo, StudioProcess, disk_free_gb, find_comfy, free_ram_gb, kill_studio_process,
+    list_processes, studio_processes,
 };
 pub use job::{Job, JobLimits, JobStatus};
 pub use manager::{ChildInfo, KillResult, ManagedChild, ProcessManager, SpawnSpec};
-pub use nvidia::{GpuSnapshot, gpu_summary, vram_by_pid};
+pub use nvidia::{GpuSnapshot, gpu_summary, parse_gpu_line, vram_by_pid};
 pub use pidfile::{
     PidVerify, StopOutcome, read_pid, remove_pid, stop_by_pidfile, verify_pid, write_pid,
 };

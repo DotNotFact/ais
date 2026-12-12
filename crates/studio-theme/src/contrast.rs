@@ -1,13 +1,13 @@
 //! Контраст по WCAG 2.1: относительная яркость и коэффициент контраста.
 //!
 //! Пороги — `pixel.json contrast` (`RUST-STUDIO-ПРОМПТ.md:585–589`):
-//! текст ≥ 4.5, границы/крупный/фокус ≥ 3.0; все 10 пар × 2 темы проверяются
-//! тестом (`RUST-STUDIO-ПРОМПТ.md:592`: «Все 20 пар палитры выше проверены по
-//! WCAG 2.1 — 0 падений, минимум 3.28 (light accent/bg) при пороге 3»).
+//! текст ≥ 4.5, границы/крупный/фокус ≥ 3.0; все пары × 2 темы проверяются
+//! тестом. Палитра и акцент — v6 (tessl+rust; гейт витрины `tools/audit.py`,
+//! 37 пар PASS, минимум текста 4.41→пары ниже).
 
 use crate::color::Color;
 use crate::tokens::{
-    ACCENT, CONTRAST_BORDER_FOCUS_MIN, CONTRAST_TEXT_MIN, ContrastPair, Palette, Status, Theme,
+    CONTRAST_BORDER_FOCUS_MIN, CONTRAST_TEXT_MIN, ContrastPair, Palette, Status, Theme,
 };
 
 /// Относительная яркость sRGB-цвета (WCAG 2.1, формула relative luminance:
@@ -65,7 +65,8 @@ pub fn resolve_pair(pair: &ContrastPair<'_>, theme: Theme) -> Option<(Color, Col
         "text" => palette.text,
         "muted" => palette.muted,
         "line" => palette.line,
-        "accent" => ACCENT.primary,
+        "line-strong" => palette.line_strong,
+        "accent" => palette.accent,
         "ok" => Status::Ok.color(theme),
         "err" => Status::Err.color(theme),
         _ => return None,
@@ -149,8 +150,8 @@ mod tests {
     }
 
     #[test]
-    fn all_20_pairs_pass_in_both_themes() {
-        // RUST-STUDIO-ПРОМПТ.md:592 — «Все 20 пар … 0 падений».
+    fn all_pairs_pass_in_both_themes() {
+        // v6: 12 пар × 2 темы = 24 проверки, 0 падений (audit.py 37 пар PASS).
         let mut total = 0;
         for raw in CONTRAST_PAIRS {
             let pair = ContrastPair::parse(raw).expect("пара из contrast.pairs валидна");
@@ -167,17 +168,18 @@ mod tests {
                 total += 1;
             }
         }
-        assert_eq!(total, 20);
+        assert_eq!(total, CONTRAST_PAIRS.len() * 2);
     }
 
     #[test]
-    fn minimum_ratio_matches_spec_claim() {
-        // RUST-STUDIO-ПРОМПТ.md:592 — минимум 3.28 (light accent/bg) при пороге 3.
+    fn minimum_ratio_matches_v6_claim() {
+        // v6 DESIGN.md: on-accent/rust 5.78 (dark) / 5.57 (light на белом);
+        // accent/bg светлой темы на #f4f2ef обязан оставаться ≥ 4.5.
         let pair = ContrastPair::parse("accent/bg").expect("валидная пара");
         let check = check_pair(&pair, Theme::Light).expect("резолвится");
         assert!(
-            (check.ratio - 3.28).abs() < 0.01,
-            "light accent/bg = {:.4}, ожидается ≈ 3.28 (ПРОМПТ:592)",
+            check.ratio >= 4.5,
+            "light accent/bg = {:.4}, ожидается ≥ 4.5 (v6)",
             check.ratio
         );
         assert!(

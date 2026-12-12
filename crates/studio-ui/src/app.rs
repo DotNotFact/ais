@@ -53,11 +53,21 @@ pub enum RunError {
 /// Замыкание `Application::run` требует `'static`, поэтому исход несётся в общем
 /// [`OnceLock`](std::sync::OnceLock), а не в мутируемой локальной переменной.
 pub fn run(project: &str) -> Result<(), RunError> {
-    let project = project.to_owned();
     // Модель вкладки «Создать» (задача 6.1b): фасад собирается одной сборкой приложения
     // (паритет старта демона, studio-cli daemon.rs:49–66); путь settings.json общий
     // с CLI (studio_api::read::default_settings_path — единственный источник).
     let facade = read::open_app(&read::default_settings_path());
+    run_with_facade(project, facade)
+}
+
+/// Тот же запуск окна с готовым фасадом (cli-слой кладёт сюда фасад демона
+/// и refresher health поверх studio-proc: граница ui→proc запрещена).
+///
+/// # Errors
+///
+/// Те же, что у [`run`].
+pub fn run_with_facade(project: &str, facade: Arc<studio_api::ReadFacade>) -> Result<(), RunError> {
+    let project = project.to_owned();
     let outcome = std::sync::Arc::new(std::sync::OnceLock::new());
     let outcome_for_app = std::sync::Arc::clone(&outcome);
     gpui_kit::application().run(move |cx: &mut App| {

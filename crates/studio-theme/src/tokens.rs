@@ -23,23 +23,24 @@ pub const SCHEMA_VERSION: u32 = 2;
 /// «Тема по умолчанию — тёмная… светлая равноправна»).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Theme {
-    /// «dusk»: глубокий индиго → графит (`RUST-STUDIO-ПРОМПТ.md:175`, `:562`;
-    /// `Котик.txt:1` — night dark dusk-indigo).
+    /// «tessl»: почти-чёрный нейтрал `#0a0a0c/#131316/#1a1a1e` +
+    /// rust-акцент `#f5531d` (дизайн `studio-rs-design-v6` v4.3, DESIGN.md
+    /// «Палитра»: только пара владельца).
     #[default]
     Dark,
-    /// «morning paper»: бледный лавандово-серый → тёплая бумага
-    /// (`RUST-STUDIO-ПРОМПТ.md:175`, `:563`; `Котик.txt:1`, `:46` —
-    /// pale lavender-grey by day).
+    /// Светлая пара той же витрины: `#f4f2ef/#eae7e2/#ffffff`, rust темнее
+    /// `#bd3a06` (AA на бумаге; v6 DESIGN.md Colors).
     Light,
 }
 
 /// Тема по умолчанию (тёмная) — `RUST-STUDIO-ПРОМПТ.md:560`, `:175`.
 pub const THEME_DEFAULT: Theme = Theme::Dark;
 
-/// Палитра: шесть ролей из `pixel.json palettes.*`
-/// (`RUST-STUDIO-ПРОМПТ.md:561–564`). Палитра следует за состоянием:
-/// вся страница (фон, текст, линии) меняет цвет с переключателем
-/// (`<design_system>` §3, строка 46 брифа «Котик»; `Котик.txt:1`).
+/// Палитра: роли из `pixel.json palettes.*` + акцент темы (v6: шесть
+/// нейтральных ролей + `line_strong`; акцент — per-theme поля ниже).
+/// Палитра следует за состоянием: вся страница (фон, текст, линии)
+/// меняет цвет с переключателем (`<design_system>` §3, строка 46 брифа
+/// «Котик»; `Котик.txt:1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Palette {
     /// Фон страницы (`pixel.json palettes.*.bg`).
@@ -54,27 +55,46 @@ pub struct Palette {
     pub muted: Color,
     /// Линии/границы (`pixel.json palettes.*.line`).
     pub line: Color,
+    /// Сильные линии — границы поверх `surface` (v6 `--c-line-strong`:
+    /// dark `#6a6a76` 3.25 ≥ 3 на surface; light = `line`).
+    pub line_strong: Color,
+    /// Акцент темы (v6: dark rust `#f5531d`, light `#bd3a06`) —
+    /// `pixel.json accent.primary` per-theme.
+    pub accent: Color,
+    /// Тень акцента для дизер-прогресса (`pixel.json accent.deep`).
+    pub accent_deep: Color,
+    /// Текст на акцентной заливке (`pixel.json accent.on_accent`;
+    /// dark = `bg`, light = `surface`).
+    pub on_accent: Color,
 }
 
 impl Palette {
-    /// Тёмная палитра «dusk» — `RUST-STUDIO-ПРОМПТ.md:562`.
+    /// Тёмная палитра «tessl» — v6 `styles.css :root`.
     pub const DARK: Self = Self {
-        bg: Color::rgb(0x17, 0x17, 0x2b),
-        bg2: Color::rgb(0x1e, 0x1e, 0x38),
-        surface: Color::rgb(0x26, 0x26, 0x4a),
-        text: Color::rgb(0xe8, 0xe8, 0xf0),
-        muted: Color::rgb(0x9a, 0x9a, 0xc0),
-        line: Color::rgb(0x74, 0x74, 0xb0),
+        bg: Color::rgb(0x0a, 0x0a, 0x0c),
+        bg2: Color::rgb(0x13, 0x13, 0x16),
+        surface: Color::rgb(0x1a, 0x1a, 0x1e),
+        text: Color::rgb(0xf2, 0xf2, 0xef),
+        muted: Color::rgb(0x96, 0x96, 0x9e),
+        line: Color::rgb(0x65, 0x65, 0x70),
+        line_strong: Color::rgb(0x6a, 0x6a, 0x76),
+        accent: Color::rgb(0xf5, 0x53, 0x1d),
+        accent_deep: Color::rgb(0xc1, 0x3e, 0x12),
+        on_accent: Color::rgb(0x0a, 0x0a, 0x0c),
     };
 
-    /// Светлая палитра «morning paper» — `RUST-STUDIO-ПРОМПТ.md:563`.
+    /// Светлая палитра — v6 `[data-theme=light]`.
     pub const LIGHT: Self = Self {
-        bg: Color::rgb(0xf4, 0xf2, 0xf7),
-        bg2: Color::rgb(0xec, 0xe8, 0xf2),
+        bg: Color::rgb(0xf4, 0xf2, 0xef),
+        bg2: Color::rgb(0xea, 0xe7, 0xe2),
         surface: Color::rgb(0xff, 0xff, 0xff),
-        text: Color::rgb(0x26, 0x26, 0x3a),
-        muted: Color::rgb(0x6c, 0x6c, 0x84),
-        line: Color::rgb(0x84, 0x7f, 0x9c),
+        text: Color::rgb(0x1d, 0x1d, 0x22),
+        muted: Color::rgb(0x67, 0x67, 0x6f),
+        line: Color::rgb(0x83, 0x7f, 0x78),
+        line_strong: Color::rgb(0x83, 0x7f, 0x78),
+        accent: Color::rgb(0xbd, 0x3a, 0x06),
+        accent_deep: Color::rgb(0x8a, 0x2c, 0x05),
+        on_accent: Color::rgb(0xff, 0xff, 0xff),
     };
 
     /// Палитра темы (`RUST-STUDIO-ПРОМПТ.md:175`: тёмная по умолчанию).
@@ -86,7 +106,8 @@ impl Palette {
         }
     }
 
-    /// Цвет по имени роли (`bg`/`bg2`/`surface`/`text`/`muted`/`line`);
+    /// Цвет по имени роли (`bg`/`bg2`/`surface`/`text`/`muted`/`line`/
+    /// `line_strong`/`accent`/`accent_deep`/`on_accent`);
     /// `None` — имя вне палитры.
     #[must_use]
     pub fn role(&self, name: &str) -> Option<Color> {
@@ -97,6 +118,10 @@ impl Palette {
             "text" => Some(self.text),
             "muted" => Some(self.muted),
             "line" => Some(self.line),
+            "line_strong" => Some(self.line_strong),
+            "accent" => Some(self.accent),
+            "accent_deep" => Some(self.accent_deep),
+            "on_accent" => Some(self.on_accent),
             _ => None,
         }
     }
@@ -154,14 +179,14 @@ impl Status {
         let palette = Palette::for_theme(theme);
         match self {
             Self::Pending | Self::Cancelled => palette.muted,
-            Self::Generating => ACCENT.primary,
+            Self::Generating => palette.accent,
             Self::Ok => match theme {
-                Theme::Dark => Color::rgb(0x6f, 0xbf, 0x73), // pixel.json status.ok.dark (:568)
-                Theme::Light => Color::rgb(0x2e, 0x7d, 0x32), // pixel.json status.ok.light (:568)
+                Theme::Dark => Color::rgb(0x4f, 0xbf, 0x6e), // pixel.json status.ok.dark (v6)
+                Theme::Light => Color::rgb(0x16, 0x6f, 0x2c), // pixel.json status.ok.light (v6)
             },
             Self::Err => match theme {
-                Theme::Dark => Color::rgb(0xe8, 0x75, 0x75), // pixel.json status.err.dark (:569)
-                Theme::Light => Color::rgb(0xc6, 0x28, 0x28), // pixel.json status.err.light (:569)
+                Theme::Dark => Color::rgb(0xef, 0x53, 0x50), // pixel.json status.err.dark (v6)
+                Theme::Light => Color::rgb(0xc5, 0x22, 0x1f), // pixel.json status.err.light (v6)
             },
         }
     }
@@ -187,6 +212,8 @@ impl Status {
 pub struct DecorAccents {
     /// butter-yellow (`RUST-STUDIO-ПРОМПТ.md:574`; `Котик.txt:15`).
     pub butter_yellow: Color,
+    /// cream-shade — оттенок кота светлой масти (v6 `--d-cream-shade`).
+    pub cream_shade: Color,
     /// teal (`RUST-STUDIO-ПРОМПТ.md:574`; `Котик.txt:15`).
     pub teal: Color,
     /// mint (`RUST-STUDIO-ПРОМПТ.md:574`; `Котик.txt:18`).
@@ -195,58 +222,90 @@ pub struct DecorAccents {
     pub indigo: Color,
 }
 
-/// Акценты: главный один — coral (`RUST-STUDIO-ПРОМПТ.md:177`, `:573`).
+/// Акценты: главный один — rust (`RUST-STUDIO-ПРОМПТ.md:177`; значение —
+/// v6: dark `#f5531d`, light `#bd3a06`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Accent {
-    /// Главный акцент (coral) — `RUST-STUDIO-ПРОМПТ.md:573`;
-    /// «Главный акцент — один (например coral); остальные — только декор»
+    /// Главный акцент темы — `pixel.json accent.primary` per-theme;
+    /// «Главный акцент — один; остальные — только декор»
     /// (`RUST-STUDIO-ПРОМПТ.md:177`).
     pub primary: Color,
+    /// Тень акцента (`pixel.json accent.deep`) — дизер-прогресс v6.
+    pub deep: Color,
+    /// Текст на акцентной заливке (`pixel.json accent.on_accent`).
+    pub on_accent: Color,
     /// Decor-палитра — только иллюстрации (`RUST-STUDIO-ПРОМПТ.md:574`).
     pub decor: DecorAccents,
 }
 
-/// Значения акцентов — `pixel.json accent` (`RUST-STUDIO-ПРОМПТ.md:572–575`).
-pub const ACCENT: Accent = Accent {
-    primary: Color::rgb(0xd4, 0x65, 0x4a),
-    decor: DecorAccents {
-        butter_yellow: Color::rgb(0xf2, 0xd1, 0x6c),
-        teal: Color::rgb(0x2a, 0x9d, 0x8f),
-        mint: Color::rgb(0x94, 0xd2, 0xbd),
-        indigo: Color::rgb(0x5e, 0x60, 0xce),
-    },
+impl Accent {
+    /// Акцент темы: `primary/deep/on_accent` из палитры темы, декор общий.
+    #[must_use]
+    pub const fn for_theme(theme: Theme) -> Self {
+        let palette = Palette::for_theme(theme);
+        Self {
+            primary: palette.accent,
+            deep: palette.accent_deep,
+            on_accent: palette.on_accent,
+            decor: ACCENT_DECOR,
+        }
+    }
+}
+
+/// Decor-значения — `pixel.json accent.decor` (общие для тем).
+pub const ACCENT_DECOR: DecorAccents = DecorAccents {
+    butter_yellow: Color::rgb(0xf2, 0xd1, 0x6c),
+    cream_shade: Color::rgb(0xe2, 0xbd, 0x58),
+    teal: Color::rgb(0x2a, 0x9d, 0x8f),
+    mint: Color::rgb(0x94, 0xd2, 0xbd),
+    indigo: Color::rgb(0x5e, 0x60, 0xce),
 };
 
-/// Реестр всех легальных цветов токенов (21 = палитры 6+6, статусы ok/err
-/// 2+2, акцент 1 + decor 4). Гейт «в resolved-стилях нет выдуманных
+/// Значения акцентов — `pixel.json accent` (тёмная тема; для светлой —
+/// [`Accent::for_theme`]).
+pub const ACCENT: Accent = Accent {
+    primary: Color::rgb(0xf5, 0x53, 0x1d),
+    deep: Color::rgb(0xc1, 0x3e, 0x12),
+    on_accent: Color::rgb(0x0a, 0x0a, 0x0c),
+    decor: ACCENT_DECOR,
+};
+
+/// Реестр всех легальных цветов токенов (26 = палитры 9+8 с акцентами тем,
+/// статусы ok/err 2+2, decor 5; `on_accent` = `bg` dark / `surface` light и
+/// `line_strong` light = `line` light — уже в реестре, дубли не заводим). Гейт «в resolved-стилях нет выдуманных
 /// цветов»: phase 6 ui-qa сверяет вычисленные стили vs токены
 /// (`RUST-STUDIO-ПРОМПТ.md:223`). pending/cancelled резолвятся в `muted`,
-/// generating — в `ACCENT.primary` (уже в реестре; `RUST-STUDIO-ПРОМПТ.md:566`,
-/// `:567`, `:570`). Decor-акценты легальны как цвета, но гейт контраста по
-/// ним не проходит (`RUST-STUDIO-ПРОМПТ.md:588`).
-pub const LEGAL_TOKEN_COLORS: [Color; 21] = [
-    // Палитра dark — pixel.json palettes.dark (RUST-STUDIO-ПРОМПТ.md:562).
+/// generating — в акцент темы (`RUST-STUDIO-ПРОМПТ.md:566`, `:567`, `:570`).
+/// Decor-акценты легальны как цвета, но гейт контраста по ним не проходит
+/// (`RUST-STUDIO-ПРОМПТ.md:588`).
+pub const LEGAL_TOKEN_COLORS: [Color; 26] = [
+    // Палитра dark — pixel.json palettes.dark + accent (v6 tessl+rust).
     Palette::DARK.bg,
     Palette::DARK.bg2,
     Palette::DARK.surface,
     Palette::DARK.text,
     Palette::DARK.muted,
     Palette::DARK.line,
-    // Палитра light — pixel.json palettes.light (RUST-STUDIO-ПРОМПТ.md:563).
+    Palette::DARK.line_strong,
+    Palette::DARK.accent,
+    Palette::DARK.accent_deep,
+    // Палитра light — pixel.json palettes.light + accent (v6).
     Palette::LIGHT.bg,
     Palette::LIGHT.bg2,
     Palette::LIGHT.surface,
     Palette::LIGHT.text,
     Palette::LIGHT.muted,
-    Palette::LIGHT.line,
-    // Статусы ok/err — pixel.json status (RUST-STUDIO-ПРОМПТ.md:568–569).
-    Color::rgb(0x6f, 0xbf, 0x73), // ok.dark
-    Color::rgb(0x2e, 0x7d, 0x32), // ok.light
-    Color::rgb(0xe8, 0x75, 0x75), // err.dark
-    Color::rgb(0xc6, 0x28, 0x28), // err.light
-    // Акценты — pixel.json accent (RUST-STUDIO-ПРОМПТ.md:573–574).
-    ACCENT.primary,
+    Palette::LIGHT.line, // = line_strong light в v6 (дубль не заводим)
+    Palette::LIGHT.accent,
+    Palette::LIGHT.accent_deep,
+    // Статусы ok/err — pixel.json status (v6).
+    Color::rgb(0x4f, 0xbf, 0x6e), // ok.dark
+    Color::rgb(0x16, 0x6f, 0x2c), // ok.light
+    Color::rgb(0xef, 0x53, 0x50), // err.dark
+    Color::rgb(0xc5, 0x22, 0x1f), // err.light
+    // Decor — pixel.json accent.decor (v6: + cream-shade).
     ACCENT.decor.butter_yellow,
+    ACCENT.decor.cream_shade,
     ACCENT.decor.teal,
     ACCENT.decor.mint,
     ACCENT.decor.indigo,
@@ -268,9 +327,10 @@ pub fn legal_check(color: Color) -> bool {
 /// `spacing.grid_px`).
 pub const SPACING_GRID_PX: u16 = 2;
 
-/// Шаг отступов: 2/4/8/12/16/24 — «шаблоны отступов» владельца
-/// (`RUST-STUDIO-ПРОМПТ.md:178`, `:577` `spacing.steps_px`).
-pub const SPACING_STEPS_PX: [u16; 6] = [2, 4, 8, 12, 16, 24];
+/// Шаг отступов: 2/4/8/12/16/24/32 — «шаблоны отступов» владельца
+/// (`RUST-STUDIO-ПРОМПТ.md:178`, `:577` `spacing.steps_px`; 32 — край региона,
+/// `docs/UIX.md` §3).
+pub const SPACING_STEPS_PX: [u16; 7] = [2, 4, 8, 12, 16, 24, 32];
 
 /// Обводка спрайтов/блоков: 1 px (`RUST-STUDIO-ПРОМПТ.md:179`, `:578`
 /// `border.outline_px`; `Котик.txt:14` — automatic 1-px outline).
@@ -319,8 +379,8 @@ pub const NUMERALS_TABULAR: bool = true;
 // Фокус, курсоры, скроллбар, disabled
 // ---------------------------------------------------------------------------
 
-/// Фокус-ринг: 2 px акцентом — `RUST-STUDIO-ПРОМПТ.md:182`, `:581`
-/// `focus.ring_px`; цвет — `ACCENT.primary` (`:581` `focus.color`).
+/// Фокус-ринг: 2 px акцентом темы — `RUST-STUDIO-ПРОМПТ.md:182`, `:581`
+/// `focus.ring_px`; цвет — `Palette::accent` темы (`:581` `focus.color`).
 pub const FOCUS_RING_PX: u8 = 2;
 
 /// Смещение фокус-ринга: 2 px — `RUST-STUDIO-ПРОМПТ.md:182`, `:581`
@@ -458,16 +518,18 @@ impl<'a> ContrastPair<'a> {
 }
 
 /// Пары, проверяемые тестом, — `RUST-STUDIO-ПРОМПТ.md:587`
-/// `contrast.pairs` (10 пар; × 2 темы = 20 проверок, `:592`).
+/// `contrast.pairs` + v6 `line-strong/*` (12 пар; × 2 темы = 24 проверки).
 /// Статусные пары резолвятся per-theme; decor-акценты гейт не проходят
 /// (`:588`).
-pub const CONTRAST_PAIRS: [&str; 10] = [
+pub const CONTRAST_PAIRS: [&str; 12] = [
     "text/bg",
     "text/surface",
     "muted/bg",
     "muted/surface",
     "line/bg",
     "line/surface",
+    "line-strong/surface",
+    "line-strong/bg",
     "accent/bg",
     "accent/surface",
     "ok/surface",
@@ -493,7 +555,7 @@ mod tests {
     fn spacing_grid_and_steps() {
         // RUST-STUDIO-ПРОМПТ.md:178, :577 — «сетка 2 px, шаг 2/4/8/12/16/24».
         assert_eq!(SPACING_GRID_PX, 2);
-        assert_eq!(SPACING_STEPS_PX, [2, 4, 8, 12, 16, 24]);
+        assert_eq!(SPACING_STEPS_PX, [2, 4, 8, 12, 16, 24, 32]);
     }
 
     #[test]
@@ -540,19 +602,21 @@ mod tests {
 
     #[test]
     fn palette_hex_values() {
-        // RUST-STUDIO-ПРОМПТ.md:562–563 (pixel.json palettes).
-        assert_eq!(Palette::DARK.bg.to_hex(), "#17172b");
-        assert_eq!(Palette::DARK.bg2.to_hex(), "#1e1e38");
-        assert_eq!(Palette::DARK.surface.to_hex(), "#26264a");
-        assert_eq!(Palette::DARK.text.to_hex(), "#e8e8f0");
-        assert_eq!(Palette::DARK.muted.to_hex(), "#9a9ac0");
-        assert_eq!(Palette::DARK.line.to_hex(), "#7474b0");
-        assert_eq!(Palette::LIGHT.bg.to_hex(), "#f4f2f7");
-        assert_eq!(Palette::LIGHT.bg2.to_hex(), "#ece8f2");
+        // v6 tessl+rust (pixel.json palettes; DESIGN.md «Палитра»).
+        assert_eq!(Palette::DARK.bg.to_hex(), "#0a0a0c");
+        assert_eq!(Palette::DARK.bg2.to_hex(), "#131316");
+        assert_eq!(Palette::DARK.surface.to_hex(), "#1a1a1e");
+        assert_eq!(Palette::DARK.text.to_hex(), "#f2f2ef");
+        assert_eq!(Palette::DARK.muted.to_hex(), "#96969e");
+        assert_eq!(Palette::DARK.line.to_hex(), "#656570");
+        assert_eq!(Palette::DARK.line_strong.to_hex(), "#6a6a76");
+        assert_eq!(Palette::LIGHT.bg.to_hex(), "#f4f2ef");
+        assert_eq!(Palette::LIGHT.bg2.to_hex(), "#eae7e2");
         assert_eq!(Palette::LIGHT.surface.to_hex(), "#ffffff");
-        assert_eq!(Palette::LIGHT.text.to_hex(), "#26263a");
-        assert_eq!(Palette::LIGHT.muted.to_hex(), "#6c6c84");
-        assert_eq!(Palette::LIGHT.line.to_hex(), "#847f9c");
+        assert_eq!(Palette::LIGHT.text.to_hex(), "#1d1d22");
+        assert_eq!(Palette::LIGHT.muted.to_hex(), "#67676f");
+        assert_eq!(Palette::LIGHT.line.to_hex(), "#837f78");
+        assert_eq!(Palette::LIGHT.line_strong.to_hex(), "#837f78");
     }
 
     #[test]
@@ -569,12 +633,12 @@ mod tests {
             let palette = Palette::for_theme(theme);
             assert_eq!(Status::Pending.color(theme), palette.muted);
             assert_eq!(Status::Cancelled.color(theme), palette.muted);
-            assert_eq!(Status::Generating.color(theme), ACCENT.primary);
+            assert_eq!(Status::Generating.color(theme), palette.accent);
         }
-        assert_eq!(Status::Ok.color(Theme::Dark).to_hex(), "#6fbf73");
-        assert_eq!(Status::Ok.color(Theme::Light).to_hex(), "#2e7d32");
-        assert_eq!(Status::Err.color(Theme::Dark).to_hex(), "#e87575");
-        assert_eq!(Status::Err.color(Theme::Light).to_hex(), "#c62828");
+        assert_eq!(Status::Ok.color(Theme::Dark).to_hex(), "#4fbf6e");
+        assert_eq!(Status::Ok.color(Theme::Light).to_hex(), "#166f2c");
+        assert_eq!(Status::Err.color(Theme::Dark).to_hex(), "#ef5350");
+        assert_eq!(Status::Err.color(Theme::Light).to_hex(), "#c5221f");
     }
 
     #[test]
@@ -593,9 +657,17 @@ mod tests {
 
     #[test]
     fn accent_values() {
-        // RUST-STUDIO-ПРОМПТ.md:572–575 (pixel.json accent).
-        assert_eq!(ACCENT.primary.to_hex(), "#d4654a"); // coral — главный (:177, :573)
+        // v6 rust per-theme (pixel.json accent): dark — канон ACCENT.
+        assert_eq!(ACCENT.primary.to_hex(), "#f5531d");
+        assert_eq!(ACCENT.deep.to_hex(), "#c13e12");
+        assert_eq!(ACCENT.on_accent.to_hex(), "#0a0a0c");
+        let light = Accent::for_theme(Theme::Light);
+        assert_eq!(light.primary.to_hex(), "#bd3a06");
+        assert_eq!(light.deep.to_hex(), "#8a2c05");
+        assert_eq!(light.on_accent.to_hex(), "#ffffff");
+        assert_eq!(Accent::for_theme(Theme::Dark), ACCENT);
         assert_eq!(ACCENT.decor.butter_yellow.to_hex(), "#f2d16c");
+        assert_eq!(ACCENT.decor.cream_shade.to_hex(), "#e2bd58");
         assert_eq!(ACCENT.decor.teal.to_hex(), "#2a9d8f");
         assert_eq!(ACCENT.decor.mint.to_hex(), "#94d2bd");
         assert_eq!(ACCENT.decor.indigo.to_hex(), "#5e60ce");
@@ -606,6 +678,8 @@ mod tests {
         let dark = Palette::DARK;
         assert_eq!(dark.role("bg"), Some(Palette::DARK.bg));
         assert_eq!(dark.role("line"), Some(Palette::DARK.line));
+        assert_eq!(dark.role("line_strong"), Some(Palette::DARK.line_strong));
+        assert_eq!(dark.role("accent"), Some(Palette::DARK.accent));
         assert_eq!(dark.role("nope"), None);
     }
 
@@ -658,6 +732,7 @@ mod tests {
                 ("text", palette.text),
                 ("muted", palette.muted),
                 ("line", palette.line),
+                ("line_strong", palette.line_strong),
             ];
             for (role, color) in token_colors {
                 let hex = pal
@@ -706,13 +781,28 @@ mod tests {
     #[test]
     fn pixel_json_accent_match_tokens() {
         let json = pixel_json();
-        assert_eq!(
-            json_hex(&json, &["accent", "primary"]),
-            ACCENT.primary,
-            "accent.primary"
-        );
+        // v6: accent.primary/deep/on_accent — per-theme словари.
+        for (theme_name, theme) in [("dark", Theme::Dark), ("light", Theme::Light)] {
+            let accent = Accent::for_theme(theme);
+            assert_eq!(
+                json_hex(&json, &["accent", "primary", theme_name]),
+                accent.primary,
+                "accent.primary.{theme_name}"
+            );
+            assert_eq!(
+                json_hex(&json, &["accent", "deep", theme_name]),
+                accent.deep,
+                "accent.deep.{theme_name}"
+            );
+            assert_eq!(
+                json_hex(&json, &["accent", "on_accent", theme_name]),
+                accent.on_accent,
+                "accent.on_accent.{theme_name}"
+            );
+        }
         let decor = [
             ("butter-yellow", ACCENT.decor.butter_yellow),
+            ("cream-shade", ACCENT.decor.cream_shade),
             ("teal", ACCENT.decor.teal),
             ("mint", ACCENT.decor.mint),
             ("indigo", ACCENT.decor.indigo),
@@ -881,6 +971,20 @@ mod tests {
                 json.path(&["cursor", cursor.as_str()])
                     .and_then(|v| v.as_str()),
                 Some(cursor.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn pixel_json_prose_fields_present() {
+        // NIT-1 (TODO 130): минипарсер не сверяет prose-поля; пустые
+        // dither.impl/contrast.note молча теряли бы пояснения стиля.
+        let json = pixel_json();
+        for keys in [&["dither", "impl"][..], &["contrast", "note"][..]] {
+            let v = json.path(keys).and_then(|v| v.as_str()).unwrap_or("");
+            assert!(
+                !v.trim().is_empty(),
+                "pixel.json: {keys:?} пуст или отсутствует"
             );
         }
     }

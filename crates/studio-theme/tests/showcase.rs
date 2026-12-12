@@ -176,7 +176,7 @@ fn showcase_06_queue_item() {
         })
         .resolve(theme);
         assert_common(&generating);
-        assert_eq!(generating.status, Some(ACCENT.primary));
+        assert_eq!(generating.status, Some(palette.accent));
         assert_eq!(generating.dither, Some(DitherUse::Generating));
         assert!(generating.tabular_nums);
         // pending: нейтральный muted, без дизера (ПРОМПТ:176, :566).
@@ -249,8 +249,8 @@ fn showcase_10_error_card() {
     assert_common(&light);
     assert_eq!(dark.status, Some(Status::Err.color(Theme::Dark)));
     assert_eq!(light.status, Some(Status::Err.color(Theme::Light)));
-    assert_eq!(dark.status.unwrap().to_hex(), "#e87575"); // pixel.json status.err.dark
-    assert_eq!(light.status.unwrap().to_hex(), "#c62828"); // pixel.json status.err.light
+    assert_eq!(dark.status.unwrap().to_hex(), "#ef5350"); // pixel.json status.err.dark (v6)
+    assert_eq!(light.status.unwrap().to_hex(), "#c5221f"); // pixel.json status.err.light (v6)
 }
 
 /// 11. Тултип: 1-px обводка, появляется через 240 мс (ПРОМПТ:188).
@@ -312,7 +312,7 @@ fn showcase_16_navigation() {
     for theme in [Theme::Dark, Theme::Light] {
         let block = sample(TemplateKey::Navigation).resolve(theme);
         assert_common(&block);
-        assert_eq!(block.accent, Some(ACCENT.primary)); // один акцент на экран
+        assert_eq!(block.accent, Some(Palette::for_theme(theme).accent)); // один акцент на экран
     }
 }
 
@@ -380,10 +380,10 @@ fn showcase_resolves_in_both_themes() {
 /// (шкалы, курсоры, реестр цветов) — косвенный гейт «числа из спецификации».
 #[test]
 fn showcase_token_sanity() {
-    assert_eq!(SPACING_STEPS_PX, [2, 4, 8, 12, 16, 24]);
+    assert_eq!(SPACING_STEPS_PX, [2, 4, 8, 12, 16, 24, 32]);
     assert_eq!(TYPE_SCALE_PX, [10, 12, 14, 16, 20, 24, 32]);
     assert_eq!(Cursor::ALL.len(), 4);
-    assert_eq!(LEGAL_TOKEN_COLORS.len(), 21);
+    assert_eq!(LEGAL_TOKEN_COLORS.len(), 26);
     // Реестр не содержит дублей (иначе гейт «выдуманных цветов» слепнет).
     let mut sorted = LEGAL_TOKEN_COLORS;
     sorted.sort_unstable();

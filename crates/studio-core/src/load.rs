@@ -36,8 +36,8 @@ pub struct LoadedRecipes {
 /// # Паритет (Recipes.cs:77–106)
 ///
 /// 1. Пустой текст → пустой список, без broken (C#: `text.Length > 0`, Recipes.cs:84).
-/// 2. Попытка разобрать весь файл как `Vec<Recipe>` (C#: `Deserialize<List<Recipe>>`):
-///    успех → список возвращается КАК ЕСТЬ, key не проверяется (дословно C#).
+/// 2. Попытка разобрать весь файл как `Vec<Recipe>` (C#: `Deserialize<List<Recipe>>`).
+///    Keyless-фильтр ПОСЛЕ обоих путей (Recipes.cs:104–111, аудит C1).
 /// 3. Ошибка → разбор поштучно (Recipes.cs:88–103): элемент без key → «нет key — пропущен»
 ///    (`IsNullOrWhiteSpace`); ошибка разбора элемента → сообщение десериализации;
 ///    не массив → «это не массив рецептов — студия стартует без рецептов»;
@@ -49,8 +49,21 @@ pub fn load_recipes(text: &str) -> LoadedRecipes {
         return out;
     }
     // Целиком (C#: JsonSerializer.Deserialize<List<Recipe>>(text, Settings.Json)).
+    // Keyless-фильтр — ПОСЛЕ обоих путей разбора (Recipes.cs:104–111, аудит C1):
+    // рецепт без key нельзя выбрать и запустить — пропускаем с предупреждением,
+    // номер в предупреждении — исходный индекс в файле.
     if let Ok(list) = json5::from_str::<Vec<Recipe>>(text) {
-        out.recipes = list;
+        for (i, recipe) in list.into_iter().enumerate() {
+            if recipe.key.trim().is_empty() {
+                let _ = i;
+                out.broken.push(BrokenEntry {
+                    what: format!("рецепт #{}", i + 1),
+                    why: "нет key — пропущен".to_owned(),
+                });
+            } else {
+                out.recipes.push(recipe);
+            }
+        }
         return out;
     }
     // Поштучно (C#: Recipes.cs:88–103) — один битый рецепт не роняет старт студии.
@@ -244,12 +257,16 @@ mod tests {
 
     #[test]
     fn missing_key_reported_only_in_per_item_path() {
-        // C#-паритет: whole-parse УСПЕХ → key НЕ проверяется (рецепт с пустым key проходит);
-        // «нет key — пропущен» появляется только при поштучном разборе (Recipes.cs:96).
+        // Аудит C1 (Recipes.cs:104–111): проверка key — ПОСЛЕ обоих путей разбора:
+        // рецепт без key пропускается с «нет key — пропущен» и в whole-parse пути.
         let silent = load_recipes(r#"[ { "uses": [] } ]"#);
-        assert_eq!(silent.recipes.len(), 1);
-        assert_eq!(silent.recipes[0].key, "");
-        assert!(silent.broken.is_empty());
+        assert_eq!(
+            silent.recipes.len(),
+            0,
+            "без key рецепт не должен попадать в список"
+        );
+        assert_eq!(silent.broken.len(), 1);
+        assert_eq!(silent.broken[0].why, "нет key — пропущен");
 
         let reported = load_recipes(r#"[ { "uses": [] }, { "takes": "x" } ]"#);
         // "takes": "x" ломает whole-parse → поштучно: #1 — нет key; #2 — ошибка типа.

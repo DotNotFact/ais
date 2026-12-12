@@ -189,7 +189,11 @@ pub fn stop_by_pidfile(
     match verify_running(pid, expected_name) {
         PidVerify::Match { pid } => {
             let wait = Duration::from_secs(cfg.pid_verify_wait_sec);
-            match sys::kill_tree(pid, wait) {
+            match sys::kill_tree(
+                pid,
+                wait,
+                Duration::from_secs(cfg.kill_tree_run_timeout_sec),
+            ) {
                 Ok(()) => Ok(StopOutcome::Killed { pid }),
                 Err(e) => {
                     // taskkill отработал, но выход не подтверждён — не ошибка остановки,

@@ -293,3 +293,18 @@
   задача (30/55 ИИ-часов), часть аппаратно зависима; атомарный срез по протоколу §3 |
   тимлид (приёмка 6.5a, 09.12.2026) | `D:\AI\docs\TODO_PATH.md` §4 (веха B, 6.5);
   crates/studio-ui (lib.rs)
+
+- 2026-12-10 | Воркер очереди (первый срез) — в `studio-api`, не в `studio-media`:
+  граница крейтов `api → core+queue+media` (AGENTS.md), `media → core+proc` очередь не видит.
+  `Worker::step` — операция ВЛАДЕЛЬЦА (кнопка ▶), автозапуска в демоне нет (правило 4
+  `D:\AI\CLAUDE.md`); эндпоинт ▶ и цикл — отдельная задача. Движок — трейт `EngineSink`
+  (RPITIT, без `async_trait` и новых зависимостей); VRAM-шлюз берётся воркером до вызова
+  движка, освобождается после (C# `finally`, Program.cs:724). Статусы — дословно C#:
+  `mark_done_files` (Queue.cs:196–206) / `mark_error` (Queue.cs:106); задача без `BuiltJob`
+  получает карточку ошибки, а не висит «ждущей». Телеметрия `app\runs` не портирована —
+  записано в known-bugs/TODO, не тихая деградация. | тимлид (срез 10.12.2026) |
+  `crates/studio-api/src/worker.rs`, `crates/studio-queue/src/queue.rs`
+
+- 2026-12-12 | Дизайн v6 принят как эталон GPUI: палитра tessl+rust вместо «dusk» (индиго/coral) — токены только в studio-theme (pixel.json → tokens.rs), акцент per-theme в Palette; PillSwitch-треугольник 999px витрины НЕ перенесён (бан радиусов >4px) — квадратный куб; rem-масштаб окна, лоадер-кот, конвейер, 3D и deco не переносятся без отдельной задачи (нужны API картинок/ассеты). Источник: HTML-витрина D:\AI\studio-rs-design-v6 (v4.3). | владелец (новый HTML UIX) + тимлид | crates/studio-theme/theme/pixel.json, crates/studio-ui/src/lib.rs, DESIGN.md
+
+- 2026-12-12 | Правка настроек (6.4b) узким срезом: только default_count (1–100) и rewrite_mode (auto|local|web|raw) — валидация в core (validate_editable), фасад держит Mutex<Settings> и пишет атомарно ДО замены в памяти; остальные поля read-only (пути производны от ai_root, порт демона занят). Граница ui→api→core(save) не нарушена; api→proc по-прежнему запрещён — живой health отложен инъекцией через cli. | тимлид (разведка recon-next) | crates/studio-core/src/settings.rs, crates/studio-api/src/read.rs, crates/studio-ui/src/lib.rs (settings_screen)

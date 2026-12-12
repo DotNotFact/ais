@@ -109,6 +109,15 @@ pub enum BuildError {
     /// C#: «Нет файла картинки: {path}» (mesh; Program.cs:290).
     #[error("Нет файла картинки: {path}")]
     MeshImageMissing { path: String },
+    /// C#: «Нет уровня детализации «{detail}»: {available}» (Program.cs:292).
+    #[error("Нет уровня детализации «{detail}»: {available}")]
+    MeshDetailMissing { detail: String, available: String },
+    /// C#: «Размер {value} см — вне 1…1000 см (наибольшая сторона предмета).» (Program.cs:295).
+    #[error("Размер {value} см — вне 1…1000 см (наибольшая сторона предмета).")]
+    MeshSizeOutOfRange { value: f64 },
+    /// C#: «Нет сырой модели для доработки: {path}» (Program.cs:302).
+    #[error("Нет сырой модели для доработки: {path}")]
+    MeshRawMissing { path: String },
     /// C#: «Опиши предмет словами или перетащи его картинку.» (mesh; Program.cs:309).
     #[error("Опиши предмет словами или перетащи его картинку.")]
     MeshIdeaMissing,
@@ -127,6 +136,12 @@ pub enum BuildError {
     /// Ошибка чтения текста входного файла на стороне вызывающего (чтение — вне studio-core).
     #[error(transparent)]
     TextRead(#[from] std::io::Error),
+    /// C#: «Нет такого голоса в библиотеке.» (Program.cs:284).
+    #[error("Нет такого голоса в библиотеке.")]
+    VoiceNotFound,
+    /// C#: «Для голоса «{name}» нет рецепта «{recipe}» — движок ещё не подключён.» (Program.cs:285).
+    #[error("Для голоса «{name}» нет рецепта «{recipe}» — движок ещё не подключён.")]
+    VoiceRecipeMissing { name: String, recipe: String },
 }
 
 /// Задача, собранная `BuildJob` — доменная часть `Job` (Recipes.cs:331–388) без рантайм-полей
@@ -142,6 +157,12 @@ pub struct BuiltJob {
     pub takes: i32,
     /// 3D: ключ уровня детализации из `Recipe.levels`.
     pub detail: String,
+    /// 3D: наибольшая сторона предмета, см; 0 — не задано (Program.cs:296).
+    pub size_cm: f64,
+    /// 3D: путь сырой GLB для повторной постобработки (Program.cs:303).
+    pub raw_mesh: Option<String>,
+    /// 3D: дорабатывать существующую модель, не генерировать заново (Program.cs:305).
+    pub refine: bool,
     pub brand: bool,
     /// Текст задачи (`b["text"]` или содержимое textFile).
     pub idea: String,
@@ -149,6 +170,13 @@ pub struct BuiltJob {
     pub image: Option<String>,
     pub seed: Option<i64>,
     pub voice_instruct: Option<String>,
+    /// Аргументы движка озвучки из голоса библиотеки (`Voices.Args`, Program.cs:323);
+    /// пусто у задач без выбранного голоса.
+    pub voice_args: Vec<String>,
+    /// Имя выбранного голоса библиотеки (`VoiceName`, Program.cs:323).
+    pub voice_name: Option<String>,
+    /// Способ записи ударений голоса (`Stress`, Program.cs:323).
+    pub stress: Option<String>,
     pub project_id: Option<String>,
     pub style: Option<String>,
     /// Корень результата проекта; `None` — общая output.
@@ -186,6 +214,12 @@ pub struct BuildRequest {
     pub takes: Option<i32>,
     /// `b["detail"]` — уровень детализации 3D.
     pub detail: Option<String>,
+    /// `b["sizeCm"]` — наибольшая сторона предмета, см (mesh; Program.cs:293).
+    pub size_cm: Option<f64>,
+    /// `b["rawMesh"]` — сырая GLB прошлой модели (mesh-доработка; Program.cs:298).
+    pub raw_mesh: Option<String>,
+    /// `b["refine"]` — доработка существующей модели (mesh; Program.cs:305).
+    pub refine: Option<bool>,
     /// `b["brand"]`.
     pub brand: Option<bool>,
     /// `b["text"]`.
@@ -460,6 +494,9 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
             image,
             seed: b.seed,
             voice_instruct: nonempty(b.voice.as_deref()),
+            voice_args: Vec::new(),
+            voice_name: None,
+            stress: None,
             project_id: proj.map(|p| p.id().to_string()),
             style: proj.and_then(|p| nonempty(Some(p.style()))),
             output_root: output_root(ctx, proj),
@@ -470,20 +507,59 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
             project,
             min_scenes,
             max_scenes,
+            size_cm: 0.0,
+            raw_mesh: None,
+            refine: false,
         });
     }
 
-    // Голос: ApplyVoice (Program.cs:278–286) — в 3.2 не портируется (библиотека голосов —
-    // отдельная задача); voice_instruct остаётся из payload. Отмечено в отчёте (ASSUMPTIONS).
+    // Голос: ApplyVoice (Program.cs:278–286) выполняет фасад после core build_job
+    // (read.rs apply_voice: библиотека голосов — файловый слой, core остаётся чистым).
 
+    let mut size_cm = 0.0_f64;
+    let mut raw_mesh: Option<String> = None;
+    let mut refine = false;
     if r.engine == Engine::Mesh {
-        // Ветка mesh (Program.cs:287–308): в 3.2 портирована проверка «нет файла картинки»
-        // (чистая, над existing_files); detail/sizeCm/rawMesh/refine — пути и I/O, 3.4+.
+        // Ветка mesh (Program.cs:288–309): проверки чистые, над ctx-фактами.
         if let Some(want) = b.image.as_deref().filter(|s| !s.is_empty()) {
             if image.is_none() && !ctx.file_exists(want) {
                 return Err(BuildError::MeshImageMissing {
                     path: want.to_string(),
                 });
+            }
+        }
+        if let Some(want_detail) = b.detail.as_deref().filter(|s| !s.is_empty()) {
+            if !r.levels.contains_key(want_detail) {
+                return Err(BuildError::MeshDetailMissing {
+                    detail: want_detail.to_string(),
+                    available: r.levels.keys().cloned().collect::<Vec<_>>().join(", "),
+                });
+            }
+        }
+        if let Some(cm) = b.size_cm {
+            if cm < 1.0 || cm > 1000.0 {
+                return Err(BuildError::MeshSizeOutOfRange { value: cm });
+            }
+            size_cm = cm;
+        }
+        if let Some(rm) = b.raw_mesh.as_deref().filter(|s| !s.is_empty()) {
+            // Только существующий .glb внутри общего output (Program.cs:298–304).
+            let full = crate::sandbox::full_path(rm);
+            if !ctx.file_exists(rm)
+                || !rm.to_ascii_lowercase().ends_with(".glb")
+                || !crate::sandbox::under(ctx.output_root, &full)
+            {
+                return Err(BuildError::MeshRawMissing {
+                    path: rm.to_string(),
+                });
+            }
+            raw_mesh = Some(rm.to_string());
+        }
+        refine = b.refine == Some(true);
+        // 3D по своей картинке: имя предмета — из имени файла (Program.cs:307–308).
+        if idea.is_empty() {
+            if let Some(img) = &image {
+                idea = mesh_idea_from_image(img);
             }
         }
     }
@@ -518,6 +594,9 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
         image,
         seed: b.seed,
         voice_instruct: nonempty(b.voice.as_deref()),
+        voice_args: Vec::new(),
+        voice_name: None,
+        stress: None,
         project_id: proj.map(|p| p.id().to_string()),
         style: proj.and_then(|p| nonempty(Some(p.style()))),
         output_root: output_root(ctx, proj),
@@ -528,7 +607,30 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
         project,
         min_scenes,
         max_scenes,
+        size_cm,
+        raw_mesh,
+        refine,
     })
+}
+
+/// Имя предмета из имени картинки: срез штампа загрузки в начале имени
+/// (C# Regex.Replace по якорю начала, Program.cs:308).
+fn mesh_idea_from_image(image: &str) -> String {
+    let stem = Path::new(image)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let bytes = stem.as_bytes();
+    let stamped = bytes.len() >= 16
+        && bytes[..8].iter().all(u8::is_ascii_digit)
+        && bytes[8] == b'-'
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+        && bytes[15] == b'_';
+    if stamped {
+        stem[16..].to_string()
+    } else {
+        stem.to_string()
+    }
 }
 
 fn nonempty(s: Option<&str>) -> Option<String> {
@@ -1254,6 +1356,116 @@ mod tests {
     }
 
     #[test]
+    fn mesh_detail_unknown_and_size_range() {
+        // Program.cs:292/293-296 дословно.
+        let c = Ctx::new("mesh2");
+        let mut r = recipe("3d", Engine::Mesh);
+        r.levels
+            .insert("low".to_string(), crate::recipe::MeshLevel::default());
+        r.levels
+            .insert("high".to_string(), crate::recipe::MeshLevel::default());
+        let recipes = [r];
+        let base = BuildRequest {
+            recipe: Some("3d".to_string()),
+            topic: Some("тема".to_string()),
+            text: Some("нормальный текст задачи про предмет".to_string()),
+            ..Default::default()
+        };
+        let mut b = base.clone();
+        b.detail = Some("turbo".to_string());
+        let err = c
+            .build(&recipes, &TmpTexts, &b)
+            .expect_err("неизвестный уровень");
+        assert_eq!(err.to_string(), "Нет уровня детализации «turbo»: low, high");
+        let mut b = base.clone();
+        b.size_cm = Some(0.5);
+        let err = c.build(&recipes, &TmpTexts, &b).expect_err("размер < 1");
+        assert_eq!(
+            err.to_string(),
+            "Размер 0.5 см — вне 1…1000 см (наибольшая сторона предмета)."
+        );
+        let mut b = base;
+        b.size_cm = Some(25.0);
+        let job = c
+            .build(&recipes, &TmpTexts, &b)
+            .expect("размер в диапазоне");
+        assert!(
+            (job.size_cm - 25.0).abs() < f64::EPSILON,
+            "size_cm в задаче: {}",
+            job.size_cm
+        );
+    }
+
+    #[test]
+    fn mesh_raw_mesh_validation() {
+        // Program.cs:298-304: только существующий .glb внутри общего output.
+        let mut c = Ctx::new("mesh3");
+        let recipes = [recipe("3d", Engine::Mesh)];
+        let base = BuildRequest {
+            recipe: Some("3d".to_string()),
+            topic: Some("тема".to_string()),
+            text: Some("нормальный текст задачи про предмет".to_string()),
+            ..Default::default()
+        };
+        let outside = r"C:\outside\m.glb".to_string();
+        c.existing.push(PathBuf::from(&outside));
+        let mut b = base.clone();
+        b.raw_mesh = Some(outside.clone());
+        let err = c.build(&recipes, &TmpTexts, &b).expect_err("вне output");
+        assert_eq!(
+            err.to_string(),
+            format!("Нет сырой модели для доработки: {outside}")
+        );
+
+        let inside_txt = PathBuf::from(&c.output_root)
+            .join("m.txt")
+            .to_string_lossy()
+            .into_owned();
+        c.existing.push(PathBuf::from(&inside_txt));
+        let mut b = base.clone();
+        b.raw_mesh = Some(inside_txt.clone());
+        let err = c.build(&recipes, &TmpTexts, &b).expect_err("не glb");
+        assert_eq!(
+            err.to_string(),
+            format!("Нет сырой модели для доработки: {inside_txt}")
+        );
+
+        let inside_glb = PathBuf::from(&c.output_root)
+            .join("m.glb")
+            .to_string_lossy()
+            .into_owned();
+        c.existing.push(PathBuf::from(&inside_glb));
+        let mut b = base;
+        b.raw_mesh = Some(inside_glb.clone());
+        let job = c
+            .build(&recipes, &TmpTexts, &b)
+            .expect("валидная сырая модель");
+        assert_eq!(job.raw_mesh.as_deref(), Some(inside_glb.as_str()));
+    }
+
+    #[test]
+    fn mesh_refine_and_idea_from_image_name() {
+        // Program.cs:305-308: refine как есть; идея — из имени картинки без штампа загрузки.
+        let mut c = Ctx::new("mesh4");
+        let recipes = [recipe("3d", Engine::Mesh)];
+        let image = PathBuf::from(&c.output_root)
+            .join("20260101-120000_cat статуя.png")
+            .to_string_lossy()
+            .into_owned();
+        c.existing.push(PathBuf::from(&image));
+        let b = BuildRequest {
+            recipe: Some("3d".to_string()),
+            topic: Some("тема".to_string()),
+            image: Some(image),
+            refine: Some(true),
+            ..Default::default()
+        };
+        let job = c.build(&recipes, &TmpTexts, &b).expect("mesh по картинке");
+        assert_eq!(job.idea, "cat статуя");
+        assert!(job.refine);
+    }
+
+    #[test]
     fn image_required_verbatim() {
         // Program.cs:313 дословно.
         let c = Ctx::new("imgreq");
@@ -1490,11 +1702,15 @@ mod tests {
         // Без detail — default_level.
         let job = c.build(&recipes, &TmpTexts, &mk(None, "3d")).expect("ок");
         assert_eq!(job.detail, "mid", "уровень по умолчанию");
-        // Неизвестный уровень — default_level (Program.cs:231: нет в levels → дефолт).
-        let job = c
+        // Неизвестный уровень у mesh-рецепта — отказ mesh-ветки (Program.cs:292):
+        // fallback строки 231 (:231) не спасает, когда detail задан явно.
+        let err = c
             .build(&recipes, &TmpTexts, &mk(Some("xxx"), "3d"))
-            .expect("ок");
-        assert_eq!(job.detail, "mid");
+            .expect_err("неизвестный уровень mesh — отказ");
+        assert_eq!(
+            err.to_string(),
+            "Нет уровня детализации «xxx»: high, low, mid"
+        );
         // Без defaultLevel — первый уровень в порядке файла (SelfTest.cs:185).
         let job = c.build(&recipes, &TmpTexts, &mk(None, "3d2")).expect("ок");
         assert_eq!(job.detail, "high");

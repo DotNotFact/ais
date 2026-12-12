@@ -50,10 +50,107 @@ pub fn row_resumable(row: &QueueRow) -> bool {
     matches!(row.status, QueueStatus::Known(KnownQueueStatus::Paused))
 }
 
+/// Группы очереди в порядке первого появления (v6 фильтр «Группа: …»).
+/// Пустая группа строки — тоже группа (показывается как есть, без переименований).
+#[must_use]
+pub fn group_names(rows: &[QueueRow]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        if !out.contains(&row.group) {
+            out.push(row.group.clone());
+        }
+    }
+    out
+}
+
+/// Строка проходит фильтр группы (`None` — все группы).
+#[must_use]
+pub fn row_matches_group(row: &QueueRow, group: Option<&str>) -> bool {
+    group.is_none_or(|name| row.group == name)
+}
+
+/// Направление роуминга по списку очереди (UIX §6: стрелки + Home/End).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Roam {
+    /// ↑ — предыдущая строка (у края — остаться).
+    Up,
+    /// ↓ — следующая строка (у края — остаться).
+    Down,
+    /// Home — первая строка.
+    Home,
+    /// End — последняя строка.
+    End,
+}
+
+/// Новый индекс выбора при роуминге: кламп по краям, без зацикливания.
+/// Пустой список — `None`; без текущего выбора ↑/End берут последнюю,
+/// ↓/Home — первую.
+#[must_use]
+pub fn roam(current: Option<usize>, len: usize, direction: Roam) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let last = len - 1;
+    Some(match (direction, current) {
+        (Roam::Home, _) | (Roam::Down, None) => 0,
+        (Roam::End, _) | (Roam::Up, None) => last,
+        (Roam::Down, Some(index)) => index.saturating_add(1).min(last),
+        (Roam::Up, Some(index)) => index.saturating_sub(1),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use studio_api::QueueStatus;
+
+    /// Строка с группой (для фильтра/роуминга).
+    fn row_in_group(status: QueueStatus, group: &str) -> QueueRow {
+        let mut row = row(status);
+        row.group = group.to_owned();
+        row
+    }
+
+    #[test]
+    fn groups_dedup_in_first_appearance_order() {
+        let rows = vec![
+            row_in_group(QueueStatus::Known(KnownQueueStatus::Waiting), "Istok"),
+            row_in_group(QueueStatus::Known(KnownQueueStatus::Waiting), "House"),
+            row_in_group(QueueStatus::Known(KnownQueueStatus::Done), "Istok"),
+        ];
+        assert_eq!(
+            group_names(&rows),
+            vec!["Istok".to_owned(), "House".to_owned()]
+        );
+        assert!(group_names(&[]).is_empty());
+        // Фильтр: None — все; Some — только своя группа.
+        assert!(rows.iter().all(|r| row_matches_group(r, None)));
+        assert_eq!(
+            rows.iter()
+                .filter(|r| row_matches_group(r, Some("House")))
+                .count(),
+            1
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|r| row_matches_group(r, Some("Нет такой")))
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn roam_clamps_and_handles_empty() {
+        assert_eq!(roam(None, 0, Roam::Down), None);
+        assert_eq!(roam(Some(0), 0, Roam::End), None);
+        assert_eq!(roam(None, 3, Roam::Down), Some(0));
+        assert_eq!(roam(None, 3, Roam::Up), Some(2));
+        assert_eq!(roam(Some(0), 3, Roam::Up), Some(0)); // кламп, не цикл
+        assert_eq!(roam(Some(2), 3, Roam::Down), Some(2));
+        assert_eq!(roam(Some(1), 3, Roam::Down), Some(2));
+        assert_eq!(roam(Some(1), 3, Roam::Home), Some(0));
+        assert_eq!(roam(Some(1), 3, Roam::End), Some(2));
+    }
 
     /// Минимальная строка очереди под предикаты (поля-заглушки; интересует только статус).
     fn row(status: QueueStatus) -> QueueRow {
@@ -69,6 +166,15 @@ mod tests {
             eta: None,
             vram: Vec::new(),
             auto: false,
+            runnable: false,
+            expected_sec: None,
+            starts_in_sec: None,
+            left_sec: None,
+            stage_index: None,
+            stage: None,
+            percent: None,
+            total: None,
+            quiet_sec: None,
             added: String::new(),
             started: None,
             finished: None,

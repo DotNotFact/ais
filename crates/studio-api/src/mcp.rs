@@ -6,11 +6,12 @@
 //! Демон не поднят — `--no-window` в фоне и опрос `/api/health` (Mcp.cs:321–328);
 //! `Origin` обязателен (D-P7-2 — Rust строже C#).
 //!
-//! Скоуп D-P7-5 — три инструмента из 13 паритет-инструментов C# (parity-map:61):
-//! `generate`, `queue_status`, `cancel`. Остальные 10 — волна 2: `pc_health`/
-//! `whats_running`/`free_pc` требуют daemon-эндпоинтов поверх studio-proc (api НЕ может
-//! звать proc, decisions:85–87); `review_*`/`voices_*`/`dict_add`/`recent_files` — отложенные
-//! домен-модули Reviews/Voices/Dict/Gallery.
+//! Инструменты: D-P7-5 (`generate`, `queue_status`, `cancel`) + голоса/словарь
+//! (`voices_list`, `voices_add`, `tts_prepare`, `dict_add`) + поверх портированных
+//! доменов: `pc_health`/`whats_running` (снимок health поверх studio-proc приносит
+//! cli — api proc не зовёт, decisions:85–87), `recent_files` (Gallery), `review_create`/
+//! `review_result` (Reviews). Из 13 паритет-инструментов C# (parity-map:61) не
+//! портирован только `free_pc` — нужен action-путь владельца (TODO 7.5).
 //!
 //! Протокол: построчный JSON-RPC 2.0 (одно сообщение — одна строка; `notifications/*`
 //! без `id` ответа не ждут — Mcp.cs:144). stdout — только сообщения протокола, логи —
@@ -34,6 +35,7 @@
 //! `promptFile`, `project` в обход UI). `text_file`/`extra_file` песочничит `BuildJob`
 //! на сервере (Р29, Mcp.cs:191); `prompt_file` в MCP НЕТ (parity-map:48).
 
+use std::fmt::Write as _;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -320,13 +322,24 @@ impl McpServer {
         let result = match name {
             "repo_snapshot" => self.repo_snapshot(),
             "verify" => self.verify(args),
-            "generate" | "queue_status" | "cancel" => {
+            "generate" | "queue_status" | "cancel" | "voices_list" | "voices_add"
+            | "tts_prepare" | "dict_add" | "pc_health" | "whats_running" | "recent_files"
+            | "review_create" | "review_result" => {
                 if let Err(why) = self.ensure_daemon() {
                     return Ok(ToolResult::error(why).json());
                 }
                 match name {
                     "generate" => self.generate(args),
                     "queue_status" => self.queue_status(args),
+                    "voices_list" => self.voices_list(),
+                    "voices_add" => self.voices_add(args),
+                    "tts_prepare" => self.tts_prepare(args),
+                    "dict_add" => self.dict_add(args),
+                    "pc_health" => self.pc_health(),
+                    "whats_running" => self.whats_running(),
+                    "recent_files" => self.recent_files(args),
+                    "review_create" => self.review_create(args),
+                    "review_result" => self.review_result(args),
                     _ => self.cancel(args),
                 }
             }
@@ -501,6 +514,404 @@ impl McpServer {
         Ok("Отменяю".to_string())
     }
 
+    /// `voices_list` → GET `/api/voices` → текст (C# Mcp.cs:270–274).
+    fn voices_list(&self) -> Result<String, String> {
+        let (status, body) = self
+            .api
+            .get_json("/api/voices")
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}"));
+        }
+        let Some(voices) = body.as_array() else {
+            return Err("демон вернул не список голосов".to_string());
+        };
+        if voices.is_empty() {
+            return Ok("Библиотека голосов пуста".to_string());
+        }
+        let lines: Vec<String> = voices
+            .iter()
+            .map(|v| {
+                let star = if v.get("favorite").and_then(Value::as_bool) == Some(true) {
+                    "⭐ "
+                } else {
+                    ""
+                };
+                let text = |key: &str| v.get(key).and_then(Value::as_str).unwrap_or("");
+                let mut line = format!(
+                    "{star}{} [{}] — {}, рецепт {}",
+                    text("name"),
+                    text("id"),
+                    text("engine"),
+                    text("recipe")
+                );
+                if !text("notes").is_empty() {
+                    let _ = write!(line, " · {}", text("notes"));
+                }
+                if !text("wishes").is_empty() {
+                    let _ = write!(line, " · поправить: {}", text("wishes"));
+                }
+                line
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// `voices_add` → POST `/api/voices/add` (C# Mcp.cs:275–279).
+    fn voices_add(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let (status, body) = self
+            .api
+            .post_json("/api/voices/add", &Value::Object(args.clone()))
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}: {body}"));
+        }
+        let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+        Ok(format!("Голос добавлен: {id}"))
+    }
+
+    /// `tts_prepare` → POST `/api/dict/prepare` (C# Mcp.cs:280–288).
+    fn tts_prepare(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+        let format = args.get("format").and_then(Value::as_str).unwrap_or("plus");
+        let (status, body) = self
+            .api
+            .post_json(
+                "/api/dict/prepare",
+                &json!({ "text": text, "format": format }),
+            )
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}: {body}"));
+        }
+        if let Some(error) = body.get("error").and_then(Value::as_str) {
+            if !error.is_empty() {
+                return Err(error.to_owned());
+            }
+        }
+        let lines: Vec<String> =
+            body.get("lines")
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                });
+        let risk: Vec<String> =
+            body.get("risk")
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                });
+        let mut out = lines.join("\n");
+        if risk.is_empty() {
+            out.push_str("\n\nСлов риска нет.");
+        } else {
+            let _ = write!(
+                out,
+                "\n\nСлова риска (проверить на слух, при ошибке — dict_add): {}",
+                risk.join(", ")
+            );
+        }
+        Ok(out)
+    }
+
+    /// `dict_add` → POST `/api/dict/set` (C# Mcp.cs:289–294).
+    fn dict_add(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let kind = args.get("kind").and_then(Value::as_str).unwrap_or("stress");
+        let word = args.get("word").and_then(Value::as_str).unwrap_or("");
+        let value = args.get("value").and_then(Value::as_str).unwrap_or("");
+        let (status, body) = self
+            .api
+            .post_json(
+                "/api/dict/set",
+                &json!({ "kind": kind, "word": word, "value": value }),
+            )
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}: {body}"));
+        }
+        if let Some(error) = body.get("error").and_then(Value::as_str) {
+            if !error.is_empty() {
+                return Err(error.to_owned());
+            }
+        }
+        Ok(format!("В словаре: {word} → {value}"))
+    }
+
+    /// `pc_health` → GET `/api/health` → индикаторы строками (C# Mcp.cs:215–219).
+    fn pc_health(&self) -> Result<String, String> {
+        let (status, body) = self
+            .api
+            .get_json("/api/health")
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}"));
+        }
+        // C# /api/health — массив индикаторов; Rust — объект со снимком: индикаторы
+        // лежат в `indicators`, нет снимка — честный текст вместо выдуманных данных.
+        let Some(indicators) = body.get("indicators").and_then(Value::as_array) else {
+            return Ok(
+                "Индикаторы ПК недоступны: снимок health ещё не собран — демон                  наполняет его по расписанию health_cache_sec."
+                    .to_string(),
+            );
+        };
+        let lines: Vec<String> = indicators
+            .iter()
+            .map(|x| {
+                let text = |key: &str| x.get(key).and_then(Value::as_str).unwrap_or("");
+                let ok = text("level") == "ok";
+                let mark = if ok { "\u{2713}" } else { "!" };
+                let mut line = format!("{mark} {}: {}", text("label"), text("value"));
+                if !ok {
+                    let _ = write!(line, " — {}", text("tip"));
+                }
+                line
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// `whats_running` → GET `/api/services` → карточки строками (C# Mcp.cs:220–224).
+    fn whats_running(&self) -> Result<String, String> {
+        let (status, body) = self
+            .api
+            .get_json("/api/services")
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}"));
+        }
+        let Some(cards) = body.as_array() else {
+            return Err("демон вернул не список служб".to_string());
+        };
+        let lines: Vec<String> = cards
+            .iter()
+            .map(|x| {
+                let text = |key: &str| x.get(key).and_then(Value::as_str).unwrap_or("");
+                format!(
+                    "{}: {} — {}",
+                    text("name"),
+                    text("stateText"),
+                    text("detail")
+                )
+            })
+            .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// `recent_files` → GET `/api/library` с фильтром по теме/виду (C# Mcp.cs:225–232).
+    fn recent_files(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let group = args.get("group").and_then(Value::as_str);
+        let kind = args.get("kind").and_then(Value::as_str);
+        let limit_raw = args.get("limit").and_then(Value::as_i64).unwrap_or(10);
+        let limit = usize::try_from(limit_raw).unwrap_or(0);
+        let (status, body) = self
+            .api
+            .get_json("/api/library")
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}"));
+        }
+        let Some(files) = body.as_array() else {
+            return Err("демон вернул не список файлов".to_string());
+        };
+        let group_lower = group.map(str::to_lowercase);
+        let mut lines: Vec<String> = Vec::new();
+        for item in files {
+            let topic_ok = group_lower
+                .as_ref()
+                .is_none_or(|g| json_text(item, "topic").to_lowercase().starts_with(g));
+            let kind_ok = kind.is_none_or(|k| json_text(item, "kind") == k);
+            if !topic_ok || !kind_ok {
+                continue;
+            }
+            let mut line = json_text(item, "path").to_owned();
+            let prompt = json_text(item, "prompt");
+            if !prompt.is_empty() {
+                let shown = if prompt.chars().count() > 120 {
+                    format!("{}…", prompt.chars().take(120).collect::<String>())
+                } else {
+                    prompt.to_owned()
+                };
+                let _ = write!(line, "  ← {shown}");
+            }
+            lines.push(line);
+            if lines.len() >= limit {
+                break;
+            }
+        }
+        Ok(if lines.is_empty() {
+            "Ничего нет".to_string()
+        } else {
+            lines.join("\n")
+        })
+    }
+
+    /// `review_create` → POST `/api/reviews/create` (C# Mcp.cs:233–237).
+    fn review_create(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let (status, body) = self
+            .api
+            .post_json("/api/reviews/create", &Value::Object(args.clone()))
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}: {body}"));
+        }
+        let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+        Ok(format!(
+            "Сравнение создано: id {id}. Владелец увидит его во вкладке «Сравнить».              Ответ — review_result(id)."
+        ))
+    }
+
+    /// `review_result` → GET `/api/reviews` → решение владельца текстом (C# Mcp.cs:238–269).
+    #[allow(clippy::too_many_lines)] // Дословный порт форматирования Mcp.cs:238–269: две ветки (items/pairs) — паритет текста.
+    fn review_result(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+        let (status, body) = self
+            .api
+            .get_json("/api/reviews")
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}"));
+        }
+        let Some(docs) = body.as_array() else {
+            return Err("демон вернул не список сравнений".to_string());
+        };
+        let Some(rv) = docs
+            .iter()
+            .find(|doc| doc.get("id").and_then(Value::as_str) == Some(id))
+        else {
+            return Err("Нет такого сравнения".to_string());
+        };
+        if rv.get("status").and_then(Value::as_str) == Some("open") {
+            return Ok("Владелец ещё не решил (статус open).".to_string());
+        }
+        let field = |key: &str| rv.get(key).and_then(Value::as_str).unwrap_or("");
+        let mut out = String::new();
+        if let Some(chosen) = rv
+            .get("improveChosen")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+        {
+            let joined: Vec<String> = chosen.iter().map(node_text).collect();
+            let _ = writeln!(out, "Улучшить: {}", joined.join("; "));
+        }
+        let _ = write!(out, "Решение: {}", field("decision"));
+        if let Some(approved) = rv.get("approved").filter(|v| !v.is_null()) {
+            let _ = write!(out, " → {}", node_text(approved));
+        }
+        if !field("comment").is_empty() {
+            let _ = write!(out, "\nКомментарий: {}", field("comment"));
+        }
+        if let Some(items) = rv.get("items").and_then(Value::as_array) {
+            let item_line = |x: &Value| -> String {
+                let text = |key: &str| x.get(key).and_then(Value::as_str).unwrap_or("");
+                let id_text = x.get("id").map_or_else(String::new, node_text);
+                let mut line = format!("{id_text} {}", text("label"));
+                if let Some(rating) = x.get("rating").filter(|v| !v.is_null()) {
+                    let _ = write!(line, " [{}]", node_text(rating));
+                }
+                if !text("how").is_empty() {
+                    let _ = write!(line, " — как: {}", text("how"));
+                }
+                if !text("comment").is_empty() {
+                    let _ = write!(line, " — {}", text("comment"));
+                }
+                if let Some(tags) = x
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .filter(|tags| !tags.is_empty())
+                {
+                    let joined: Vec<String> = tags.iter().map(node_text).collect();
+                    let _ = write!(line, " #{}", joined.join(" #"));
+                }
+                line
+            };
+            for (key, title) in [
+                ("take", "Взять как есть"),
+                ("process", "Обработать"),
+                ("improve", "Улучшить"),
+                ("no", "Нет"),
+            ] {
+                let arr: Vec<Value> = match rv
+                    .get("summary")
+                    .and_then(|sum| sum.get(key))
+                    .and_then(Value::as_array)
+                {
+                    Some(arr) => arr.clone(),
+                    None => items
+                        .iter()
+                        .filter(|x| x.get("verdict").and_then(Value::as_str) == Some(key))
+                        .cloned()
+                        .collect(),
+                };
+                if !arr.is_empty() {
+                    let lines: Vec<String> = arr.iter().map(&item_line).collect();
+                    let _ = write!(out, "\n{title} ({}):\n  {}", arr.len(), lines.join("\n  "));
+                }
+            }
+            if let Some(ranking) = rv
+                .get("ranking")
+                .and_then(Value::as_array)
+                .filter(|arr| !arr.is_empty())
+            {
+                let parts: Vec<String> = ranking
+                    .iter()
+                    .take(10)
+                    .enumerate()
+                    .map(|(n, x)| {
+                        let name = match x.get("label") {
+                            Some(v) if !v.is_null() => node_text(v),
+                            _ => x.get("id").map_or_else(String::new, node_text),
+                        };
+                        let num = |key: &str| x.get(key).map_or_else(String::new, node_text);
+                        format!(
+                            "{}. {name} {} ({}–{})",
+                            n + 1,
+                            num("elo"),
+                            num("wins"),
+                            num("losses")
+                        )
+                    })
+                    .collect();
+                let _ = write!(out, "\nВикторина вслепую (Эло): {}", parts.join(", "));
+            }
+            // Путь — дословно C# (Mcp.cs:257): reviews живут в app\reviews.
+            let _ = write!(out, "\nПолный ответ — файл D:\\AI\\app\\reviews\\{id}.json");
+            return Ok(out);
+        }
+        if let Some(tally) = rv.get("tally").filter(|v| !v.is_null()) {
+            let num = |key: &str| tally.get(key).map_or_else(String::new, node_text);
+            let _ = write!(
+                out,
+                "\nПары: A {}, B {}, одинаково {}, оба плохо {}",
+                num("a"),
+                num("b"),
+                num("equal"),
+                num("bothBad")
+            );
+        }
+        if let Some(pairs) = rv.get("pairs").and_then(Value::as_array) {
+            for (i, pair) in pairs.iter().enumerate() {
+                let present = |key: &str| pair.get(key).is_some_and(|v| !v.is_null());
+                if !present("verdict") && !present("comment") && !present("likeA") {
+                    continue;
+                }
+                let note = pair.get("note").map_or_else(String::new, node_text);
+                let verdict = pair.get("verdict").map_or_else(String::new, node_text);
+                let _ = write!(out, "\n{}. {note}: {verdict}", i + 1);
+                let comment = pair.get("comment").and_then(Value::as_str).unwrap_or("");
+                if !comment.is_empty() {
+                    let _ = write!(out, " — {comment}");
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Каталог `harness` + корень репозитория (его родитель); харнеса нет — текст отказа.
     fn harness_dirs(&self) -> Result<(PathBuf, PathBuf), String> {
         let harness = self.harness.clone().ok_or_else(|| {
@@ -621,7 +1032,8 @@ impl McpServer {
         }
     }
 
-    /// `tools/list` — три инструмента D-P7-5 + два харнеса (7.8); enum рецептов — из recipes.json.
+    /// `tools/list` — D-P7-5 + голоса/словарь + волна 2 + два харнеса (7.8); enum рецептов — из recipes.json.
+    #[allow(clippy::too_many_lines)]
     fn tools(&self) -> Value {
         let keys: Vec<Value> = self
             .recipes
@@ -634,6 +1046,36 @@ impl McpServer {
             .map(|(key, title)| format!("{key} — {title}"))
             .collect::<Vec<_>>()
             .join("; ");
+        // Вложенные схемы review_create — отдельно: глубина одного json! упирается в лимит рекурсии.
+        let review_items_schema = json!({
+            "type": "array",
+            "description": "НАБОР вместо pairs: картинки, видео, 3D, HTML. path может быть папкой — покажется самый свежий файл",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Свой id (по умолчанию 01, 02…)" },
+                    "label": { "type": "string", "description": "Название" },
+                    "path": { "type": "string", "description": "Полный путь к файлу или папке" },
+                    "group": { "type": "string", "description": "Группа: «Кодом», «Генерация»" },
+                    "note": { "type": "string", "description": "Что это" },
+                    "prompt": { "type": "string", "description": "Промпт генерации" },
+                    "poster": { "type": "string", "description": "Картинка-превью для 3D/HTML" },
+                    "link": { "type": "string", "description": "Что открыть кнопкой «Открыть» (HTML, GLB)" },
+                },
+            },
+        });
+        let review_pairs_schema = json!({
+            "type": "array",
+            "description": "Пары для сравнения; b можно не указывать — тогда «утвердить / нет»",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "a": { "type": "object", "properties": { "label": { "type": "string", "description": "Название, например модель" }, "path": { "type": "string", "description": "Полный путь к файлу" } } },
+                    "b": { "type": "object", "properties": { "label": { "type": "string", "description": "Название" }, "path": { "type": "string", "description": "Полный путь" } } },
+                    "note": { "type": "string", "description": "Что за пара: «фраза 3: сенсорный экран»" },
+                },
+            },
+        });
         json!([
             {
                 "name": "generate",
@@ -675,6 +1117,109 @@ impl McpServer {
                 "inputSchema": {
                     "type": "object",
                     "properties": { "id": { "type": "string", "description": "id задачи" } },
+                    "required": ["id"],
+                },
+            },
+            {
+                "name": "voices_list",
+                "description": "Голоса из библиотеки владельца (вкладка «Голоса»): имя, движок, ⭐, заметки, как писать ударения, что поправить.",
+                "inputSchema": { "type": "object", "properties": {} },
+            },
+            {
+                "name": "voices_add",
+                "description": "Добавить голос в библиотеку владельца (например, удачный из каталога).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "Имя: «Тёплая Аня»" },
+                        "recipe": { "type": "string", "description": "voice (Qwen3) | voice-cosy (CosyVoice 3) | …" },
+                        "engine": { "type": "string", "description": "Подпись движка: «Qwen3 · по описанию»" },
+                        "instruct": { "type": "string", "description": "Описание голоса (VoiceDesign)" },
+                        "ref": { "type": "string", "description": "Образец для клона (.wav)" },
+                        "refText": { "type": "string", "description": "Текст образца" },
+                        "mode": { "type": "string", "description": "Режим движка (xl-rl…)" },
+                        "sample": { "type": "string", "description": "Пример звучания (.wav)" },
+                        "notes": { "type": "string", "description": "Заметки" },
+                    },
+                    "required": ["name", "recipe"],
+                },
+            },
+            {
+                "name": "tts_prepare",
+                "description": "Как диктор прочитает текст: числа и деньги словами, замены (GPT → «джи пи ти»), ударения RUAccent + словарь владельца. Возвращает готовые строки и «слова риска» (ударение под вопросом — проверить на слух). Делать перед озвучкой важного текста.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "text": { "type": "string", "description": "Текст, строка = фраза" },
+                        "format": { "type": "string", "description": "plus «сенс+орный» (по умолчанию) | acute | caps | plain | respell; или возьми stress голоса из voices_list" },
+                    },
+                    "required": ["text"],
+                },
+            },
+            {
+                "name": "dict_add",
+                "description": "Добавить в словарь озвучки владельца: ударение (kind=stress, value «сенс+орный») или замену (kind=replace, word «GPT», value «джи пи ти»). Действует на все следующие озвучки.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "type": "string", "description": "stress | replace" },
+                        "word": { "type": "string", "description": "Слово как в тексте" },
+                        "value": { "type": "string", "description": "Как сказать / где ударение" },
+                    },
+                    "required": ["word", "value"],
+                },
+            },
+            {
+                "name": "pc_health",
+                "description": "Состояние ПК для генерации: видеопамять, температура, память, диск, генератор, переписчик, не зависло ли — с советом, что сделать.",
+                "inputSchema": { "type": "object", "properties": {} },
+            },
+            {
+                "name": "whats_running",
+                "description": "Какие службы генерации работают и какие модели в памяти (генератор ComfyUI, переписчик Ollama, голос).",
+                "inputSchema": { "type": "object", "properties": {} },
+            },
+            {
+                "name": "recent_files",
+                "description": "Последние результаты из output с промптами.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "group": { "type": "string", "description": "Фильтр по группе (начало пути)" },
+                        "kind": { "type": "string", "description": "Images | Videos | Audio | 3d" },
+                        "limit": { "type": "integer", "description": "Сколько, по умолчанию 10" },
+                    },
+                },
+            },
+            {
+                "name": "review_create",
+                "description": "Попросить владельца сравнить или утвердить результаты во вкладке «Сравнить» окна AI Studio (A слева, B справа, можно слушать/смотреть одновременно). Используй, когда нужен выбор человека: какой голос/картинка/видео лучше, утвердить вариант. Ответ читай через review_result(id). Два вида: pairs — пары A/B (голоса); items — НАБОР картинок/видео/3D/HTML: владелец ставит каждому оценку 1–5, «Взять / Обработать / Улучшить / Нет», комментарий и теги, сравнивает рядом (шторка, синхронное видео) и проходит викторину вслепую (рейтинг Эло). Формат — D:\\AI\\app\\README.md, раздел «Сравнить: наборы».",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "Короткий заголовок: «Голос для рекламы Истока»" },
+                        "question": { "type": "string", "description": "Что решить: «Какой диктор звучит естественнее?»" },
+                        "from": { "type": "string", "description": "Кто спрашивает (имя сессии/агента)" },
+                        "round": { "type": "integer", "description": "Номер прогона (1 — первый)" },
+                        "draft": { "type": "boolean", "description": "true — черновой прогон, переделать дёшево" },
+                        "cost": { "type": "string", "description": "Цена ещё одного прогона: «~5 мин, бесплатно»" },
+                        "metrics": { "type": "array", "items": { "type": "string" }, "description": "Короткие цифры замеров для владельца" },
+                        "improve": { "type": "array", "items": { "type": "string" }, "description": "Варианты улучшения — владелец отметит нужные" },
+                        "kind": { "type": "string", "description": "Для items: image | video | audio | 3d | html | mixed (иначе по расширению)" },
+                        "scale": { "type": "integer", "description": "Для items: шкала оценки 5 (по умолчанию) или 10" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "Для items: подсказки тегов" },
+                        "items": review_items_schema,
+                        "pairs": review_pairs_schema,
+                    },
+                    "required": ["title"],
+                },
+            },
+            {
+                "name": "review_result",
+                "description": "Решение владельца по сравнению: статус, утверждённая сторона, оценки пар, комментарии.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": { "id": { "type": "string", "description": "id из review_create" } },
                     "required": ["id"],
                 },
             },
@@ -768,8 +1313,8 @@ fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Строка задачи в ответе `queue_status`. C# (Mcp.cs:199–208) показывает процент/этап/
-/// остаток — их даёт движковый воркер (G8, не реализован): здесь статус/тема/файлы.
+/// Строка задачи в ответе `queue_status`. C# (Mcp.cs:199–208): процент/этап/остаток
+/// running даёт Live-воркер (поля снимка), waiting — `starts_in_sec` по истории (Eta).
 fn row_line(row: &Value) -> String {
     let get = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
     let id = get("id");
@@ -778,8 +1323,35 @@ fn row_line(row: &Value) -> String {
     let title = get("recipe_title");
     let name = if title.is_empty() { topic } else { title };
     match get("status") {
-        "running" => format!("{id} идёт · {name} [{group}]{}", steps(row)),
-        "waiting" => format!("{id} ждёт ▶ владельца · {name} [{group}]{}", steps(row)),
+        // C# Mcp.cs:206: «идёт {total}% · {stage} · осталось ≈ {leftSec} с» (Live-поля снимка).
+        "running" => {
+            let total = row.get("total").and_then(Value::as_f64);
+            let stage = row.get("stage").and_then(Value::as_str).unwrap_or("");
+            match (total, row.get("left_sec").and_then(Value::as_i64)) {
+                (Some(total), Some(left)) => {
+                    let total_text = if total.fract() == 0.0 {
+                        format!("{total:.0}")
+                    } else {
+                        format!("{total:.1}")
+                    };
+                    format!(
+                        "{id} идёт {total_text}% · {stage} · осталось ≈ {left} с · {name} [{group}]{}",
+                        steps(row)
+                    )
+                }
+                _ => format!("{id} идёт · {name} [{group}]{}", steps(row)),
+            }
+        }
+        // Runnable ждущая со стартом через starts_in_sec (C# Mcp.cs:208); иначе — ждёт ▶.
+        "waiting" => match row.get("starts_in_sec").and_then(Value::as_i64) {
+            Some(starts) if row.get("runnable").and_then(Value::as_bool) == Some(true) => {
+                format!(
+                    "{id} ждёт · начнётся через ≈ {starts} с · {name} [{group}]{}",
+                    steps(row)
+                )
+            }
+            _ => format!("{id} ждёт ▶ владельца · {name} [{group}]{}", steps(row)),
+        },
         "paused" => format!("{id} на паузе · {name} [{group}]{}", steps(row)),
         "done" => {
             let files: Vec<String> = row
@@ -829,6 +1401,20 @@ fn steps(row: &Value) -> String {
     format!("\n   {}", parts.join(" · "))
 }
 
+/// Строковое поле объекта или пустая строка (поля библиотеки/индикаторов).
+fn json_text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Текст JSON-узла как строка (C#-интерполяция `JsonNode`): строка — как есть.
+fn node_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
 /// Ответ с ошибкой JSON-RPC (`id` — как пришёл, `null` для parse error).
 fn error_response(id: &Value, err: &RpcError) -> String {
     json!({
@@ -875,7 +1461,7 @@ mod tests {
         settings: Settings,
         addr: SocketAddr,
         // Фасад держит очередь; тест проверяет её через `queue_file()` (как владелец).
-        _facade: Arc<ReadFacade>,
+        facade: Arc<ReadFacade>,
     }
 
     impl Env {
@@ -902,7 +1488,7 @@ mod tests {
             Self {
                 settings,
                 addr,
-                _facade: facade,
+                facade,
             }
         }
 
@@ -973,6 +1559,29 @@ mod tests {
     }
 
     #[test]
+    fn row_line_running_shows_total_stage_left() {
+        // C# Mcp.cs:206: «идёт {total}% · {stage} · осталось ≈ {leftSec} с».
+        let row = json!({
+            "id": "a1b2c3d4", "status": "running", "total": 55.0,
+            "stage": "генерация", "left_sec": 8,
+            "topic": "Коты", "recipe_title": "Фото", "group": "Группа", "steps": []
+        });
+        let line = row_line(&row);
+        assert!(
+            line.contains("идёт 55% · генерация · осталось ≈ 8 с"),
+            "{line}"
+        );
+        let bare = json!({
+            "id": "a1b2c3d4", "status": "running",
+            "topic": "Коты", "recipe_title": "Фото", "group": "Группа", "steps": []
+        });
+        assert!(
+            row_line(&bare).contains("идёт · Фото [Группа]"),
+            "без Live-полей — старый формат"
+        );
+    }
+
+    #[test]
     fn initialize_ping_unknown_method_and_notifications() {
         let env = Env::new("handshake");
         let server = env.server();
@@ -999,7 +1608,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_has_three_phase7_tools() {
+    fn tools_list_includes_wave2_tools() {
         let env = Env::new("list");
         let server = env.server();
         let replies = run(
@@ -1014,12 +1623,24 @@ mod tests {
                 "generate",
                 "queue_status",
                 "cancel",
+                "voices_list",
+                "voices_add",
+                "tts_prepare",
+                "dict_add",
+                "pc_health",
+                "whats_running",
+                "recent_files",
+                "review_create",
+                "review_result",
                 "repo_snapshot",
                 "verify"
             ],
-            "D-P7-5 (три) + харнес 7.8 (два)"
+            "D-P7-5 (три) + голоса/словарь + волна 2 (пять) + харнес 7.8 (два); free_pc — позже (action-путь владельца)"
         );
-        let verify = &tools[4];
+        let verify = tools
+            .iter()
+            .find(|t| t["name"] == "verify")
+            .expect("verify в списке");
         assert_eq!(
             verify["inputSchema"]["properties"]["gates"]["items"]["enum"],
             json!(VERIFY_GATES),
@@ -1035,6 +1656,149 @@ mod tests {
             json!(["photo"]),
             "enum — из recipes.json"
         );
+    }
+
+    #[test]
+    fn wave2_read_tools_health_services_recent_files() {
+        let env = Env::new("wave2-read");
+        let server = env.server();
+        // pc_health без снимка health: честный текст, не выдуманные индикаторы.
+        let reply = call(&server, 1, "pc_health", &json!({}));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(text.contains("Индикаторы ПК недоступны"), "{text}");
+
+        // whats_running без снимка: nodata-карточки демона.
+        let reply = call(&server, 2, "whats_running", &json!({}));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(text.contains("Генератор · ComfyUI: нет данных"), "{text}");
+
+        // recent_files: пустой output — «Ничего нет»; с файлом — путь; фильтр мимо — пусто.
+        let reply = call(&server, 3, "recent_files", &json!({}));
+        assert_eq!(reply["result"]["content"][0]["text"], "Ничего нет");
+        let img = env
+            .settings
+            .output_root()
+            .join("Images")
+            .join("T")
+            .join("pic.png");
+        std::fs::create_dir_all(img.parent().expect("родитель")).expect("каталог");
+        std::fs::write(&img, [137, 80, 78, 71]).expect("файл");
+        let reply = call(&server, 4, "recent_files", &json!({}));
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(text.contains("pic.png"), "{text}");
+        let reply = call(&server, 5, "recent_files", &json!({ "kind": "Videos" }));
+        assert_eq!(reply["result"]["content"][0]["text"], "Ничего нет");
+        let reply = call(&server, 6, "recent_files", &json!({ "group": "t" }));
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(
+            text.contains("pic.png"),
+            "группа регистронезависимо (тема T): {text}"
+        );
+    }
+
+    #[test]
+    fn wave2_review_create_result_pairs_and_items() {
+        let env = Env::new("wave2-review");
+        let server = env.server();
+        // review_create парами → id; результат пока open.
+        let reply = call(
+            &server,
+            1,
+            "review_create",
+            &json!({
+                "title": "Голос",
+                "pairs": [{ "a": { "path": "a.wav" }, "b": { "path": "b.wav" } }]
+            }),
+        );
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        let id = text
+            .strip_prefix("Сравнение создано: id ")
+            .and_then(|rest| rest.split('.').next())
+            .expect("id в ответе")
+            .to_owned();
+        let reply = call(&server, 2, "review_result", &json!({ "id": id }));
+        assert_eq!(
+            reply["result"]["content"][0]["text"],
+            "Владелец ещё не решил (статус open)."
+        );
+        // Неизвестный id → isError дословно.
+        let reply = call(&server, 3, "review_result", &json!({ "id": "нет-такого" }));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(
+            reply["result"]["content"][0]["text"],
+            "Нет такого сравнения"
+        );
+        // Решение владельца парами — настройка теста через фасад (мост не пишет вердикты).
+        let file = format!("{id}.json");
+        env.facade
+            .review_set_pair(&file, 0, &json!({ "verdict": "a" }))
+            .expect("пара");
+        env.facade
+            .review_decide(
+                &file,
+                &json!({ "decision": "approve-a", "approved": "a", "comment": "хорошо" }),
+            )
+            .expect("решение");
+        let reply = call(&server, 4, "review_result", &json!({ "id": id }));
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(text.contains("Решение: approve-a → a"), "{text}");
+        assert!(text.contains("Комментарий: хорошо"), "{text}");
+        assert!(text.contains("Пары: A 1, B 0"), "{text}");
+
+        // Набор: готовый done-документ → форматтер items/summary/ranking (Mcp.cs:245-258).
+        let reviews_dir = env.settings.app_dir().join("reviews");
+        std::fs::create_dir_all(&reviews_dir).expect("reviews");
+        let item_a = json!({
+            "id": "01", "label": "Альфа", "rating": 5, "verdict": "take",
+            "how": "как есть", "comment": "супер", "tags": ["яркий"]
+        });
+        let doc = json!({
+            "title": "Картинки", "status": "done", "decision": "done", "comment": "",
+            "improveChosen": ["ярче"],
+            "items": [item_a.clone(), json!({ "id": "02", "label": "Бета", "rating": 2, "verdict": "no" })],
+            "summary": { "take": [item_a] },
+            "ranking": [{ "id": "01", "label": "Альфа", "elo": 1010, "wins": 1, "losses": 0 }],
+        });
+        std::fs::write(reviews_dir.join("wave2items.json"), doc.to_string()).expect("док");
+        let reply = call(&server, 5, "review_result", &json!({ "id": "wave2items" }));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(text.contains("Улучшить: ярче"), "{text}");
+        assert!(
+            text.contains("Взять как есть (1):\n  01 Альфа [5] — как: как есть — супер #яркий"),
+            "{text}"
+        );
+        assert!(text.contains("Нет (1):"), "{text}");
+        assert!(
+            text.contains("Викторина вслепую (Эло): 1. Альфа 1010 (1–0)"),
+            "{text}"
+        );
+        assert!(text.contains("Полный ответ — файл"), "{text}");
+        assert!(text.contains("wave2items.json"), "{text}");
     }
 
     #[test]

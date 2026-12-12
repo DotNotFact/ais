@@ -42,14 +42,15 @@ use crate::guard::Guard;
 use crate::http::{HttpError, Request, Response, Router};
 use crate::read::{ApiError, ReadFacade};
 
-/// Таблица маршрутов 7.3: 10 GET + 4 POST (см. модуль-док). Обработчики — замыкания над
+/// Таблица маршрутов 7.3 + health/reviews/voices/dashboard/keep срезы: 20 GET + 27 POST (см. модуль-док). Обработчики — замыкания над
 /// [`Arc<ReadFacade>`] (фасад Send+Sync: очередь — [`Arc<JobQueue>`], мьютекс studio-queue).
 /// Ссылка на `Arc` — владелец (демон 7.4) остаётся владельцем фасада; замыкания клонируют
 /// `Arc` себе (`'static` для потоков обработчиков).
+#[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn router(facade: &Arc<ReadFacade>) -> Router {
     // Охрана вызовов (7.9): один слой на роутер — watchdog/политика/аудит HTTP-действий.
-    let guard = Arc::new(Guard::new(facade.settings()));
+    let guard = Arc::new(Guard::new(&facade.settings()));
     Router::new()
         // ── GET (чтение; Origin-гейт не применяется — D-P7-2) ──
         .get("/api/state", {
@@ -84,6 +85,46 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
             let f = Arc::clone(facade);
             move |req| Ok(handle_health(&f, req))
         })
+        .get("/api/services", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_services(&f, req))
+        })
+        .get("/api/reviews", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_reviews_list(&f, req))
+        })
+        .get("/api/voices", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_voices_list(&f, req))
+        })
+        .get("/api/dict", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_dict_list(&f, req))
+        })
+        .get("/api/history", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_history(&f, req))
+        })
+        .get("/api/library", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_library(&f, req))
+        })
+        .get("/api/keep/info", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_keep_info(&f, req))
+        })
+        .get("/api/cleanup", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_cleanup(&f, req))
+        })
+        .get("/api/meta", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_meta(&f, req))
+        })
+        .get("/api/refine/info", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_refine_info(&f, req))
+        })
         .get("/api/file", {
             let f = Arc::clone(facade);
             move |req| handle_file(&f, req)
@@ -110,6 +151,117 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
             let f = Arc::clone(facade);
             move |req| handle_bulk(&f, req)
         })
+        .post("/api/reviews/create", {
+            let f = Arc::clone(facade);
+            move |req| handle_review_create(&f, req)
+        })
+        .post("/api/reviews/pair", {
+            let f = Arc::clone(facade);
+            move |req| handle_review_pair(&f, req)
+        })
+        .post("/api/reviews/item", {
+            let f = Arc::clone(facade);
+            move |req| handle_review_item(&f, req)
+        })
+        .post("/api/reviews/match", {
+            let f = Arc::clone(facade);
+            move |req| handle_review_match(&f, req)
+        })
+        .post("/api/reviews/decide", {
+            let f = Arc::clone(facade);
+            move |req| handle_review_decide(&f, req)
+        })
+        .post("/api/reviews/reopen", {
+            let f = Arc::clone(facade);
+            move |req| handle_review_reopen(&f, req)
+        })
+        .post("/api/voices/add", {
+            let f = Arc::clone(facade);
+            move |req| handle_voice_add(&f, req)
+        })
+        .post("/api/voices/update", {
+            let f = Arc::clone(facade);
+            move |req| handle_voice_update(&f, req)
+        })
+        .post("/api/voices/delete", {
+            let f = Arc::clone(facade);
+            move |req| handle_voice_delete(&f, req)
+        })
+        .post("/api/dict/set", {
+            let f = Arc::clone(facade);
+            move |req| handle_dict_set(&f, req)
+        })
+        .post("/api/dict/delete", {
+            let f = Arc::clone(facade);
+            move |req| handle_dict_delete(&f, req)
+        })
+        .post("/api/dict/prepare", {
+            let f = Arc::clone(facade);
+            move |req| handle_dict_prepare(&f, req)
+        })
+        .post("/api/settings", {
+            let f = Arc::clone(facade);
+            move |req| handle_settings_post(&f, req)
+        })
+        .post("/api/projects/add", {
+            let f = Arc::clone(facade);
+            move |req| handle_project_add(&f, req)
+        })
+        .post("/api/projects/update", {
+            let f = Arc::clone(facade);
+            move |req| handle_project_update(&f, req)
+        })
+        .post("/api/projects/activate", {
+            let f = Arc::clone(facade);
+            move |req| handle_project_activate(&f, req)
+        })
+        .post("/api/projects/delete", {
+            let f = Arc::clone(facade);
+            move |req| handle_project_delete(&f, req)
+        })
+        .post("/api/upload", {
+            let f = Arc::clone(facade);
+            move |req| handle_upload(&f, req)
+        })
+        .post("/api/open", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_open(&f, req))
+        })
+        .post("/api/keep", {
+            let f = Arc::clone(facade);
+            move |req| handle_keep_set(&f, req)
+        })
+        .post("/api/trash", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_trash(&f, req))
+        })
+        .post("/api/cleanup/apply", {
+            let f = Arc::clone(facade);
+            move |req| handle_cleanup_apply(&f, req)
+        })
+        .post("/api/refine", {
+            let f = Arc::clone(facade);
+            move |req| handle_refine(&f, req)
+        })
+}
+
+/// `/api/refine/info?path=` — «Доработать» 3D: из чего сделан GLB и что советуем
+/// поправить (Dashboard.cs:307–308; ошибки — объектом {error}, статус всегда 200).
+fn handle_refine_info(f: &ReadFacade, req: &Request) -> Response {
+    let path = query_param(req.query(), "path").unwrap_or_default();
+    Response::json(200, &f.refine_info(&path))
+}
+
+/// `POST /api/refine` — задача доработки в очередь: только размер / детализация /
+/// правки вида (Dashboard.cs:310–355; ошибка ветки — 409 + {error, how, id}).
+fn handle_refine(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let out = f.refine_task(&body);
+    let status = if out.error.is_none() { 200 } else { 409 };
+    Ok(Response::json(
+        status,
+        &serde_json::json!({ "error": out.error, "how": out.how, "id": out.id }),
+    ))
 }
 
 // ─────────────────────────────── GET-обработчики ───────────────────────────────
@@ -157,24 +309,378 @@ fn handle_version(_f: &ReadFacade, _req: &Request) -> Response {
     Response::json(200, &json!({ "version": env!("CARGO_PKG_VERSION") }))
 }
 
-/// `/api/health` — МИНИМАЛЬНЫЙ health демона: жив + состояние очереди. Полный health
-/// движков (C# Dashboard.cs:202–208 — массив индикаторов GPU/CPU/диск/прогресс, Health.cs)
-/// требует studio-proc — api НЕ может звать proc (decisions:85–87) → отложен в 7.4
-/// (демон-владелец); UNKNOWN/deferred — в отчёте 7.3. Возврат — не `Result` (см. `handle_version`).
+/// `/api/health` — жив + очередь + (если cli-refresher уже наполнил снимок)
+/// индикаторы ПК/движков по Health.cs. Снимок приносит cli поверх studio-proc
+/// (граница api→proc запрещена — decisions:85–87); нет снимка — только
+/// минимальный ответ 7.3 (совместимость формы). Не `Result` (см. `handle_version`).
 fn handle_health(f: &ReadFacade, _req: &Request) -> Response {
     let snap = f.queue_snapshot();
-    Response::json(
-        200,
-        &json!({
-            "ok": true,
-            "queue": {
-                "running": snap.running,
-                "waiting": snap.counts.waiting,
-                "paused": snap.counts.paused,
-                "items": snap.rows.len(),
-            },
-        }),
+    let mut body = json!({
+        "ok": true,
+        "queue": {
+            "running": snap.running,
+            "waiting": snap.counts.waiting,
+            "paused": snap.counts.paused,
+            "items": snap.rows.len(),
+        },
+    });
+    if let Some(health) = f.health_snapshot() {
+        let settings = f.settings();
+        let indicators = crate::health::indicators(&health, &settings, snap.running);
+        body["indicators"] = serde_json::to_value(&indicators).unwrap_or(serde_json::Value::Null);
+        body["snapshot"] = serde_json::to_value(&health).unwrap_or(serde_json::Value::Null);
+    }
+    Response::json(200, &body)
+}
+
+/// `/api/services` — карточки служб «Что работает» (C# `ServicesAsync`):
+/// генератор/переписчик/голос/прочие процессы по снимку health.
+/// Нет снимка — карточки-состояния `nodata` (честно, не выдуманные данные).
+fn handle_services(f: &ReadFacade, _req: &Request) -> Response {
+    let settings = f.settings();
+    let value = match f.health_snapshot() {
+        Some(snapshot) => serde_json::to_value(crate::health::service_cards(&snapshot, &settings))
+            .unwrap_or(serde_json::Value::Null),
+        None => serde_json::Value::Array(
+            ["Генератор · ComfyUI", "Переписчик", "Голос · Qwen3-TTS"]
+                .iter()
+                .map(|name| {
+                    json!({
+                        "key": "nodata", "name": name, "state": "nodata",
+                        "stateText": "нет данных", "detail": "Снимок health ещё не собран — демон наполняет его по расписанию health_cache_sec.",
+                        "pid": null, "ramMb": null,
+                    })
+                })
+                .collect(),
+        ),
+    };
+    Response::json(200, &value)
+}
+
+/// Результат review-операции: отказ фасада — 400 с причиной дословно
+/// (C# `ArgumentException` → тело ошибки Dashboard), успех — тело `value`.
+fn review_result(result: Result<Value, crate::read::ApiError>) -> Result<Response, HttpError> {
+    match result {
+        Ok(value) => Ok(Response::json(200, &value)),
+        Err(crate::read::ApiError::Review(message)) => {
+            Ok(Response::json(400, &json!({ "error": message })))
+        }
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+fn review_id_param(req: &Request) -> Result<String, HttpError> {
+    query_param(req.query(), "id")
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| HttpError::BadRequest("нужен параметр id".to_owned()))
+}
+
+/// `GET /api/reviews` — полные документы карточек (C# `Reviews.List`):
+/// открытые сверху, внутри — новые первыми; битые файлы пропускаются (catch).
+fn handle_reviews_list(f: &ReadFacade, _req: &Request) -> Response {
+    let mut docs: Vec<Value> = Vec::new();
+    for card in f.reviews() {
+        if card.broken.is_some() {
+            continue;
+        }
+        if let Ok(doc) = f.review_detail(&card.file) {
+            docs.push(doc);
+        }
+    }
+    docs.sort_by(|a, b| {
+        let open = |doc: &Value| doc.get("status").and_then(Value::as_str) == Some("open");
+        open(b).cmp(&open(a)).then_with(|| {
+            b.get("created")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .cmp(a.get("created").and_then(Value::as_str).unwrap_or(""))
+        })
+    });
+    Response::json(200, &Value::Array(docs))
+}
+
+/// `POST /api/reviews/create` — создать карточку (Dashboard.cs:165); ответ `{id}`.
+fn handle_review_create(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = Value::Object(req.json_object()?);
+    review_result(f.review_create(body).map(|id| json!({ "id": id })))
+}
+
+/// `POST /api/reviews/pair?id=&i=` — оценка пары (Dashboard.cs:166).
+fn handle_review_pair(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    let index: usize = query_param(req.query(), "i")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(0);
+    let body = Value::Object(req.json_object()?);
+    review_result(f.review_set_pair(&id, index, &body).map(|()| json!({})))
+}
+
+/// `POST /api/reviews/item?id=&item=` — оценка элемента набора (Dashboard.cs:170).
+fn handle_review_item(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    let item_id = query_param(req.query(), "item")
+        .filter(|item| !item.is_empty())
+        .ok_or_else(|| HttpError::BadRequest("нужен параметр item".to_owned()))?;
+    let body = Value::Object(req.json_object()?);
+    review_result(f.review_set_item(&id, &item_id, &body).map(|()| json!({})))
+}
+
+/// `POST /api/reviews/match?id=` — ответ викторины (Dashboard.cs:171).
+fn handle_review_match(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    let body = Value::Object(req.json_object()?);
+    review_result(f.review_match(&id, &body))
+}
+
+/// `POST /api/reviews/decide?id=` — итоговое решение (Dashboard.cs:167).
+fn handle_review_decide(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    let body = Value::Object(req.json_object()?);
+    review_result(f.review_decide(&id, &body).map(|()| json!({})))
+}
+
+/// `POST /api/reviews/reopen?id=` — вернуть в работу (Dashboard.cs:168).
+fn handle_review_reopen(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    review_result(f.review_reopen(&id).map(|()| json!({})))
+}
+
+/// `GET /api/history` — история запусков (Dashboard.cs:138,506–520).
+fn handle_history(f: &ReadFacade, _req: &Request) -> Response {
+    Response::json(200, &Value::Array(f.history()))
+}
+
+/// `GET /api/library` — галерея файлов output (Dashboard.cs:139,633–670;
+/// штампы Keep — после домена Keep, пока keep=false).
+fn handle_library(f: &ReadFacade, _req: &Request) -> Response {
+    Response::json(200, &Value::Array(f.library()))
+}
+
+/// `POST /api/settings` — сохранить подмножество настроек (Dashboard.cs:270–272,481–488);
+/// ответ — то же подмножество после сохранения.
+fn handle_settings_post(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = Value::Object(req.json_object()?);
+    match f.save_settings_subset(&body) {
+        Ok(subset) => Ok(Response::json(200, &subset)),
+        Err(crate::read::ApiError::Settings(message)) => Ok(Response::json(
+            500,
+            &json!({ "error": message.to_string() }),
+        )),
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `POST /api/projects/add` — {error, id} (Dashboard.cs:184).
+fn handle_project_add(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = Value::Object(req.json_object()?);
+    match f.project_add(&body) {
+        Ok((error, id)) => Ok(Response::json(200, &json!({ "error": error, "id": id }))),
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `POST /api/projects/update?id=` — {error} (Dashboard.cs:185).
+fn handle_project_update(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = query_param(req.query(), "id").unwrap_or_default();
+    let body = Value::Object(req.json_object()?);
+    match f.project_update(&id, &body) {
+        Ok(error) => Ok(Response::json(200, &json!({ "error": error }))),
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `POST /api/projects/activate?id=` — {error} (Dashboard.cs:186).
+fn handle_project_activate(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = query_param(req.query(), "id").unwrap_or_default();
+    match f.project_activate(&id) {
+        Ok(error) => Ok(Response::json(200, &json!({ "error": error }))),
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `POST /api/projects/delete?id=` — {error} (Dashboard.cs:187–189).
+fn handle_project_delete(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = query_param(req.query(), "id").unwrap_or_default();
+    match f.project_delete(&id) {
+        Ok(error) => Ok(Response::json(200, &json!({ "error": error }))),
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `POST /api/upload?name=` — тело запроса → `runs\uploads\<stamp>_<name>` (Dashboard.cs:366–373).
+fn handle_upload(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let name = query_param(req.query(), "name").unwrap_or_else(|| "image.png".to_owned());
+    match f.save_upload(&name, req.body()) {
+        Ok(path) => Ok(Response::json(
+            200,
+            &json!({ "path": path.to_string_lossy() }),
+        )),
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `POST /api/open?path=` — открыть в Проводнике (Dashboard.cs:361–365):
+/// только внутри output или файлы своих библиотек (песочница); ответ всегда `{}`.
+fn handle_open(f: &ReadFacade, req: &Request) -> Response {
+    let target = query_param(req.query(), "path")
+        .unwrap_or_else(|| f.settings().output_root().to_string_lossy().into_owned());
+    if f.open_allowed(&target) {
+        let arg = if Path::new(&target).exists() {
+            format!("/select,\"{target}\"")
+        } else {
+            format!("\"{target}\"")
+        };
+        let _ = std::process::Command::new("explorer.exe").arg(arg).spawn();
+    }
+    Response::json(200, &json!({}))
+}
+
+/// `GET /api/keep/info` — сводка штампов (Dashboard.cs:252–259).
+fn handle_keep_info(f: &ReadFacade, _req: &Request) -> Response {
+    Response::json(200, &f.keep_info())
+}
+
+/// `POST /api/keep` — штамп «★ Важно»: {path, on} → {ok} / {ok:false,error} (Dashboard.cs:245–251).
+fn handle_keep_set(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let path = body.get("path").and_then(Value::as_str).unwrap_or("");
+    let on = body.get("on").and_then(Value::as_bool).unwrap_or(true);
+    match f.keep_set(path, on) {
+        Ok(ok) => Ok(Response::json(200, &json!({ "ok": ok }))),
+        Err(err) => Ok(Response::json(
+            200,
+            &json!({ "ok": false, "error": err.to_string() }),
+        )),
+    }
+}
+
+/// `POST /api/trash?path=` — «в Корзину» из галереи (Dashboard.cs:260–269);
+/// в Rust — перенос в `_trash-auto` (восстановимо, галерея скрывает).
+fn handle_trash(f: &ReadFacade, req: &Request) -> Response {
+    let path = query_param(req.query(), "path").unwrap_or_default();
+    let trashed = f.gallery_trash(&[path]) > 0;
+    Response::json(200, &json!({ "ok": trashed }))
+}
+
+/// `GET /api/cleanup` — кандидаты уборки (Dashboard.cs:229, Gallery.Cleanup).
+fn handle_cleanup(f: &ReadFacade, _req: &Request) -> Response {
+    Response::json(200, &f.gallery_cleanup())
+}
+
+/// `POST /api/cleanup/apply` — убрать выбранное (Dashboard.cs:238–244) → {trashed}.
+fn handle_cleanup_apply(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let paths: Vec<String> =
+        body.get("paths")
+            .and_then(Value::as_array)
+            .map_or_else(Vec::new, |arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .collect()
+            });
+    let trashed = f.gallery_trash(&paths);
+    Ok(Response::json(200, &json!({ "trashed": trashed })))
+}
+
+/// `GET /api/meta?path=` — промпт/описание файла (Dashboard.cs:222–228).
+fn handle_meta(f: &ReadFacade, req: &Request) -> Response {
+    let path = query_param(req.query(), "path").unwrap_or_default();
+    let allowed = f.allowed_output_file(&path, false).is_some()
+        || f.voice_allows(&path)
+        || f.review_allows(&path);
+    let (text, source) = if allowed {
+        f.gallery_meta(&path).map_or_else(
+            || (Value::Null, Value::Null),
+            |(text, source)| (json!(text), json!(source)),
+        )
+    } else {
+        (Value::Null, Value::Null)
+    };
+    Response::json(200, &json!({ "text": text, "source": source }))
+}
+
+/// Результат dict-операции: отказ — 400 с причиной дословно (см. `review_result`).
+fn dict_result(result: Result<Value, crate::read::ApiError>) -> Result<Response, HttpError> {
+    match result {
+        Ok(value) => Ok(Response::json(200, &value)),
+        Err(crate::read::ApiError::Dict(message)) => {
+            Ok(Response::json(400, &json!({ "error": message })))
+        }
+        Err(err) => Err(HttpError::Internal(err.to_string())),
+    }
+}
+
+/// `GET /api/voices` — библиотека голосов (Voices.List): документы + id из имени файла.
+fn handle_voices_list(f: &ReadFacade, _req: &Request) -> Response {
+    let docs: Vec<Value> = f
+        .voices_list()
+        .iter()
+        .map(|(id, voice)| {
+            let mut doc = serde_json::to_value(voice).unwrap_or(Value::Null);
+            if let Some(obj) = doc.as_object_mut() {
+                obj.insert("id".to_owned(), json!(id));
+            }
+            doc
+        })
+        .collect();
+    Response::json(200, &Value::Array(docs))
+}
+
+/// `POST /api/voices/add` — добавить голос (Dashboard.cs:142–148: дубль отдаёт существующий id).
+fn handle_voice_add(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = Value::Object(req.json_object()?);
+    dict_result(
+        f.voice_add(body)
+            .map(|(id, existed)| json!({ "id": id, "existed": existed })),
     )
+}
+
+/// `POST /api/voices/update?id=` — правка голоса из окна (Voices.Update).
+fn handle_voice_update(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    let body = Value::Object(req.json_object()?);
+    dict_result(f.voice_update(&id, &body).map(|()| json!({})))
+}
+
+/// `POST /api/voices/delete?id=` — убрать голос (Voices.Delete).
+fn handle_voice_delete(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let id = review_id_param(req)?;
+    dict_result(f.voice_delete(&id).map(|()| json!({})))
+}
+
+/// `GET /api/dict` — словарь озвучки (Dict.List): stress + replace отсортированно.
+fn handle_dict_list(f: &ReadFacade, _req: &Request) -> Response {
+    Response::json(200, &f.dict_list())
+}
+
+/// `POST /api/dict/set` — добавить слово (Dashboard.cs:152–157: всегда 200, error в теле).
+fn handle_dict_set(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("stress");
+    let word = body.get("word").and_then(Value::as_str).unwrap_or("");
+    let value = body.get("value").and_then(Value::as_str).unwrap_or("");
+    let error = match f.dict_set(kind, word, value) {
+        Ok(()) => Value::Null,
+        Err(crate::read::ApiError::Dict(message)) => json!(message),
+        Err(err) => return Err(HttpError::Internal(err.to_string())),
+    };
+    Ok(Response::json(200, &json!({ "error": error })))
+}
+
+/// `POST /api/dict/delete?kind=&word=` — удалить слово (Dict.Delete).
+fn handle_dict_delete(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let kind = query_param(req.query(), "kind").unwrap_or_else(|| "stress".to_owned());
+    let word = query_param(req.query(), "word").unwrap_or_default();
+    dict_result(f.dict_delete(&kind, &word).map(|()| json!({})))
+}
+
+/// `POST /api/dict/prepare` — как диктор прочитает текст (Dict.PrepareAsync).
+fn handle_dict_prepare(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+    let format = body.get("format").and_then(Value::as_str).unwrap_or("plus");
+    dict_result(f.dict_prepare(text, format))
 }
 
 /// `/api/file?path=` — показать результат в галерее (Dashboard.cs:374–377): файл из
@@ -186,14 +692,32 @@ fn handle_file(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
 
 /// `/api/thumb?path=` — превью плитки галереи (Dashboard.cs:211–221).
 ///
-/// ASSUMPTION (7.3): генерация миниатюр — C# `Gallery.ThumbAsync` (кэш
-/// `D:\dev-cache\aistudio-thumbs`, Gallery.cs:17); в studio-api нет зависимостей
-/// обработки изображений (D-P7-1: нулевые новые пакеты) и домен Gallery отложен.
-/// Отдаём БАЙТЫ ИСХОДНОГО файла (плитка UI уменьшит сама); `Cache-Control: max-age=86400` —
+/// Миниатюра — `Gallery.ThumbAsync` (`ReadFacade::gallery_thumb`): JPEG 360px
+/// картинкам, WebP — видео, волна — звуку; кэш `D:\dev-cache\aistudio-thumbs`
+/// по пути+mtime; нет файла или ffmpeg не сделал — 404. `Cache-Control: max-age=86400` —
 /// паритет Dashboard.cs:216. Корни песочницы — как у C# thumb (Dashboard.cs:214: runs НЕ
 /// разрешён, в отличие от `/api/file`).
 fn handle_thumb(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
-    serve_result_file(f, req, false, "max-age=86400")
+    // Миниатюра галереи: разрешён (output/голоса/сравнения) → Gallery.ThumbAsync
+    // (кэш в dev-cache), иначе 404 (Dashboard.cs:211–221).
+    let path = query_param(req.query(), "path").unwrap_or_default();
+    let allowed = f.allowed_output_file(&path, false).is_some()
+        || f.voice_allows(&path)
+        || f.review_allows(&path);
+    if !allowed {
+        return Err(HttpError::NotFound(path));
+    }
+    let Some(thumb) = f.gallery_thumb(&path) else {
+        return Err(HttpError::NotFound(path));
+    };
+    let body = std::fs::read(&thumb)
+        .map_err(|e| HttpError::Internal(format!("не удалось прочитать миниатюру: {e}")))?;
+    Ok(Response::bytes(
+        200,
+        content_type_for(&thumb),
+        "max-age=86400",
+        body,
+    ))
 }
 
 /// Общая выдача файла: query `path` → песочница → байты + Content-Type по расширению.
@@ -288,6 +812,9 @@ fn handle_run(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, 
             ))
         }
         Err(ApiError::Queue(err)) => Err(HttpError::Internal(format!("очередь: {err}"))),
+        Err(ApiError::Settings(err)) => Err(HttpError::Internal(format!("настройки: {err}"))),
+        Err(ApiError::Review(err)) => Err(HttpError::Internal(format!("сравнение: {err}"))),
+        Err(ApiError::Dict(err)) => Err(HttpError::Internal(format!("словарь: {err}"))),
     }
 }
 
@@ -657,6 +1184,61 @@ mod tests {
     }
 
     #[test]
+    fn reviews_http_roundtrip_create_pair_decide() {
+        // POST /api/reviews/create → pair → decide → GET /api/reviews (C# Dashboard.cs:165–171).
+        let f = Fixture::new("reviews-http", "");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let create_body =
+            r#"{"title":"Голос","pairs":[{"a":{"path":"a.wav"},"b":{"path":"b.wav"}}]}"#.as_bytes();
+        let (status, _, body) = post(addr, "/api/reviews/create", Some(&orig), create_body);
+        assert_eq!(status, 200, "create: {}", String::from_utf8_lossy(&body));
+        let id = json_body(&body)["id"]
+            .as_str()
+            .expect("id карточки")
+            .to_owned();
+
+        let pair_path = format!("/api/reviews/pair?id={id}&i=0");
+        let (status, _, body) = post(addr, &pair_path, Some(&orig), br#"{"verdict":"a"}"#);
+        assert_eq!(status, 200, "pair: {}", String::from_utf8_lossy(&body));
+
+        // Неверный verdict — 400 с причиной дословно.
+        let (status, _, body) = post(addr, &pair_path, Some(&orig), br#"{"verdict":"zzz"}"#);
+        assert_eq!(
+            status,
+            400,
+            "bad verdict: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert!(
+            String::from_utf8_lossy(&body).contains("zzz"),
+            "причина в ответе: {}",
+            String::from_utf8_lossy(&body)
+        );
+
+        let decide_path = format!("/api/reviews/decide?id={id}");
+        let (status, _, body) = post(
+            addr,
+            &decide_path,
+            Some(&orig),
+            br#"{"decision":"approve-a"}"#,
+        );
+        assert_eq!(status, 200, "decide: {}", String::from_utf8_lossy(&body));
+
+        let (status, _, body) = get(addr, "/api/reviews");
+        assert_eq!(status, 200);
+        let docs = json_body(&body);
+        let doc = docs
+            .as_array()
+            .expect("массив")
+            .iter()
+            .find(|d| d["id"] == json!(id))
+            .expect("карточка в списке");
+        assert_eq!(doc["tally"]["a"], json!(1));
+        assert_eq!(doc["status"], json!("done"));
+    }
+
+    #[test]
     fn get_read_endpoints_return_facade_shapes() {
         // Все 10 GET-эндпоинтов 7.3: статус + форма тела (данные — через фасад, не хардкод).
         let f = Fixture::new("get-shapes", "");
@@ -950,6 +1532,25 @@ mod tests {
     }
 
     #[test]
+    fn refine_endpoints_without_mesh_recipe() {
+        // Dashboard.cs:307-308/353-354: нет mesh-рецепта — info error-объект (200),
+        // refine — 409 {error, how: null, id: null}. Успешные ветки — фасадные тесты.
+        let f = Fixture::new("refine-ep", "");
+        let addr = f.spawn_server();
+        let (status, _, body) = get(addr, "/api/refine/info?path=C%3A%5Cx.glb");
+        assert_eq!(status, 200);
+        let v = json_body(&body);
+        assert_eq!(v["error"], "нет рецепта 3D");
+        let body = serde_json::to_vec(&serde_json::json!({ "path": "x.glb" })).expect("json");
+        let (status, _, body) = post(addr, "/api/refine", Some(&origin(addr, "localhost")), &body);
+        assert_eq!(status, 409);
+        let v = json_body(&body);
+        assert_eq!(v["error"], "нет рецепта 3D");
+        assert_eq!(v["how"], Value::Null);
+        assert_eq!(v["id"], Value::Null);
+    }
+
+    #[test]
     fn bulk_voice_writes_voice_id_and_errors_are_in_body() {
         // QueueOps.cs:26–38 (voice): voiceId в payload; пустой → «по умолчанию»;
         // ошибки (пусто ids / неизвестная операция) — 200 + error в теле (C# статус не меняет).
@@ -957,7 +1558,7 @@ mod tests {
         let addr = f.spawn_server();
         let a = f.facade.enqueue(&valid_payload()).expect("a");
 
-        // voice с voiceId.
+        // voice с неизвестным voiceId → общая ошибка до правок (QueueOps.cs:29–35, SetVoice).
         let body = serde_json::to_vec(&serde_json::json!({
             "op": "voice", "ids": [a.id], "voiceId": "gemma",
         }))
@@ -970,16 +1571,16 @@ mod tests {
         );
         assert_eq!(status, 200);
         let v = json_body(&body);
-        assert_eq!(v["changed"], 1);
-        assert_eq!(v["voice"], "gemma");
+        assert_eq!(v["error"], "Такого голоса нет в библиотеке.");
+        assert_eq!(v["changed"], 0);
         let text = fs::read_to_string(f.settings.queue_file()).expect("читается");
         let q: Value = serde_json::from_str(&text).expect("валидный");
-        assert_eq!(
-            q["items"][0]["payload"]["voiceId"], "gemma",
-            "voiceId в payload (QueueOps.cs:63)"
+        assert!(
+            q["items"][0]["payload"].get("voiceId").is_none(),
+            "voiceId не записан при ошибке валидации: {q}"
         );
 
-        // voice без voiceId → «по умолчанию» (QueueOps.cs:36).
+        // voice без voiceId («по умолчанию») на фото-задаче → skip по SetVoice (QueueOps.cs:60).
         let body =
             serde_json::to_vec(&serde_json::json!({ "op": "voice", "ids": [a.id] })).expect("json");
         let (_, _, body) = post(
@@ -990,7 +1591,8 @@ mod tests {
         );
         let v = json_body(&body);
         assert_eq!(v["voice"], "по умолчанию");
-        assert_eq!(v["changed"], 1);
+        assert_eq!(v["changed"], 0);
+        assert_eq!(v["skipped"][0]["reason"], "у этого вида задач нет голоса");
 
         // unpause не на паузе → skipped «не на паузе» (Queue.cs:347).
         let body = serde_json::to_vec(&serde_json::json!({
@@ -1134,8 +1736,8 @@ mod tests {
         for path in ["/api/run", "/api/queue/bulk", "/api/bye"] {
             assert_eq!(get(addr, path).0, 405, "GET {path}");
         }
-        // GET-only эндпоинты 7.3 на POST → 404.
-        for path in ["/api/recipes", "/api/settings", "/api/health"] {
+        // GET-only эндпоинты на POST → 404 (/api/settings — GET+POST в C#, не здесь).
+        for path in ["/api/recipes", "/api/health"] {
             assert_eq!(
                 post(addr, path, Some(&origin(addr, "localhost")), b"{}").0,
                 404,
@@ -1158,6 +1760,17 @@ mod tests {
             post(addr, "/api/bye", Some(&origin(addr, "localhost")), b"{}").0,
             404,
             "/api/bye — exposed (parity-map:73)"
+        );
+        assert_ne!(
+            post(
+                addr,
+                "/api/settings",
+                Some(&origin(addr, "localhost")),
+                b"{}"
+            )
+            .0,
+            404,
+            "POST /api/settings — exposed (SaveSettings, Dashboard.cs:270)"
         );
     }
 
@@ -1240,28 +1853,42 @@ mod tests {
     }
 
     #[test]
-    fn thumb_endpoint_serves_original_with_cache_header() {
-        // /api/thumb (Dashboard.cs:211–221): ASSUMPTION 7.3 — миниатюры не генерируются
-        // (Gallery.ThumbAsync отложена; нет image-зависимостей, D-P7-1): отдаётся БАЙТЫ
-        // ИСХОДНОГО файла; Cache-Control max-age=86400 — паритет Dashboard.cs:216.
-        // Корни — как у C# thumb (Dashboard.cs:214: runs НЕ разрешён).
+    fn thumb_endpoint_serves_generated_jpeg_with_cache_header() {
+        // /api/thumb (Dashboard.cs:211–221): Gallery.ThumbAsync — JPEG-миниатюра
+        // через ffmpeg (кэш dev-cache), Cache-Control max-age=86400.
+        const PNG_1X1: [u8; 67] = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
         let f = Fixture::new("thumb", "");
         let addr = f.spawn_server();
         let img = f.settings.output_root().join("Images").join("tile.png");
         fs::create_dir_all(img.parent().expect("родитель")).expect("каталог");
-        fs::write(&img, b"png-bytes").expect("запись");
-
+        fs::write(&img, PNG_1X1).expect("запись");
+        if !Path::new(&f.settings.ffmpeg).exists() {
+            // Нет ffmpeg в окружении — миниатюры нет (C# тот же 404).
+            let (status, _, _) = get(
+                addr,
+                &format!("/api/thumb?path={}", url_encode(&img.to_string_lossy())),
+            );
+            assert_eq!(status, 404, "без ffmpeg — 404");
+            return;
+        }
         let (status, headers, body) = get(
             addr,
             &format!("/api/thumb?path={}", url_encode(&img.to_string_lossy())),
         );
         assert_eq!(status, 200);
-        assert_eq!(
-            body, b"png-bytes",
-            "исходный файл — миниатюра отложена (ASSUMPTION)"
+        assert!(
+            body.starts_with(&[0xff, 0xd8]),
+            "миниатюра — JPEG (первые байты {:02x?})",
+            &body[..body.len().min(4)]
         );
         assert_eq!(header(&headers, "cache-control"), Some("max-age=86400"));
-        assert_eq!(header(&headers, "content-type"), Some("image/png"));
+        assert_eq!(header(&headers, "content-type"), Some("image/jpeg"));
 
         // Вне песочницы → 404.
         let outside = tmp_dir("thumb-outside");

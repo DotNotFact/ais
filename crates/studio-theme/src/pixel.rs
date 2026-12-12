@@ -274,7 +274,7 @@ mod tests {
     use super::*;
 
     fn red() -> Color {
-        Color::rgb(0xd4, 0x65, 0x4a) // coral — pixel.json accent.primary
+        Color::rgb(0xd4, 0x65, 0x4a) // произвольный красный — фикстура, не токен
     }
 
     fn mask_3x3_with_rect() -> Mask {

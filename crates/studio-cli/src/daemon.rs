@@ -39,6 +39,42 @@ pub struct Daemon {
     pub facade: Arc<ReadFacade>,
 }
 
+/// Записать Seed `projects.json` на диск, если файла нет или он битый
+/// (паритет `Projects.cs:41–43`). Фасад остаётся read-only (6.0b): запись —
+/// на границе процесса, как загрузка очереди. Сбой записи не фатален: фасад
+/// поднимет Seed в памяти, владелец увидит предупреждение в логе старта.
+fn seed_projects_file(settings: &Settings) {
+    let path = settings.app_dir().join("projects.json");
+    let needs_seed = match std::fs::read_to_string(&path) {
+        Ok(text) => studio_core::projects::parse_registry(&text).is_err(),
+        Err(_) => true,
+    };
+    if !needs_seed {
+        return;
+    }
+    let seed = studio_core::projects::seed(settings);
+    let Ok(text) = serde_json::to_string_pretty(&seed) else {
+        eprintln!("projects.json: Seed не сериализовался — реестр поднимется в памяти");
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    let write_result = (|| -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&tmp, &text)?;
+        std::fs::rename(&tmp, &path)
+    })();
+    match write_result {
+        Ok(()) => {
+            eprintln!("projects.json: отсутствовал или битый — записан Seed (Projects.cs:41–43)");
+        }
+        Err(err) => {
+            eprintln!("projects.json: Seed не записан ({err}) — реестр поднимется в памяти");
+        }
+    }
+}
+
 /// Подготовить демона: настройки → каталоги → очередь с диска → фасад.
 ///
 /// # Errors
@@ -54,6 +90,7 @@ pub(crate) fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
     settings
         .ensure_dirs()
         .context("демон: не удалось создать каталоги logs/runs")?;
+    seed_projects_file(&settings);
     // C#: JobQueue.Load — Program.cs:56; восстановление Job — builder BuildJob (Queue.cs:89).
     let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
     let (recipes, broken) = make::load_recipes_from_disk(&settings);
@@ -64,6 +101,14 @@ pub(crate) fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
         .load(&|payload: &Value| make::restore_job(payload, &settings, &recipes))
         .context("демон: не удалось прочитать queue.json")?;
     let facade = Arc::new(ReadFacade::open(settings.clone(), queue));
+    // Автоуборка при старте (Keep.AutoClean при запуске AI Studio) — в фоне,
+    // итог виден в «Что работает» (keep/info lastClean) и логе autoclean.log.
+    {
+        let facade_bg = Arc::clone(&facade);
+        std::thread::spawn(move || {
+            let _ = facade_bg.keep_autoclean();
+        });
+    }
     Ok(Daemon { settings, facade })
 }
 
@@ -128,6 +173,11 @@ pub fn default_pid_path() -> PathBuf {
 /// после неустранимой ошибки accept.
 pub fn run(settings_path: &Path, pid_path: &Path) -> anyhow::Result<()> {
     let ctx = prepare(settings_path)?;
+    // Health-снимок для /api/health+/api/services (cli — слой с proc; api нет).
+    crate::health::spawn_refresher(Arc::clone(&ctx.facade), ctx.settings.clone());
+    // Цикл воркера (C# QueueWorker): демон исполняет задачи запущенной очереди;
+    // ▶ владельца ставит флаг start (окно/HTTP), без него шаг только для auto.
+    let _worker_loop = studio_api::worker::spawn_loop(Arc::clone(&ctx.facade));
     let mut server = bind(&ctx)?;
     let _lock = PidLock::acquire(pid_path)?;
     println!(
@@ -301,6 +351,20 @@ mod tests {
             snapshot.rows[0].status,
             studio_api::read::QueueStatus::Known(studio_api::read::KnownQueueStatus::Waiting)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn prepare_seeds_projects_file_when_missing() -> anyhow::Result<()> {
+        // Паритет Projects.cs:41–43: нет projects.json — демон пишет Seed на диск.
+        let root = temp_root("seed-projects");
+        let settings_path = root.join("settings.json");
+        let daemon = prepare(&settings_path)?;
+        let path = daemon.settings.app_dir().join("projects.json");
+        let text = std::fs::read_to_string(&path)?;
+        let reg = studio_core::projects::parse_registry(&text)?;
+        assert_eq!(reg.projects.len(), 3, "general/istok/ponial");
+        assert_eq!(reg.projects[0].id, "general");
         Ok(())
     }
 }

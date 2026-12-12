@@ -379,11 +379,16 @@ fn enqueue(
         .to_string();
 
     if flag(args, "--wait") {
-        // C# Program.cs:1425 (--wait).
+        // C# Program.cs:1425 (--wait); Ctrl+C → «CANCELLED» + exit 130 (Program.cs:1432).
+        install_ctrl_c_handler();
+        CTRL_C_CANCELLED.store(false, std::sync::atomic::Ordering::SeqCst);
         out.stdout.push(format!(
             "QUEUED {id} — задача в очереди окна AI Studio (раздел «Очередь»)"
         ));
-        follow(&api, &id, out)?;
+        if follow(&api, &id, out)? {
+            out.stdout.push("CANCELLED".to_string());
+            out.exit = 130;
+        }
     } else {
         // C# Program.cs:1422 (без --wait) — дословно. Группа — та, что встала в очередь.
         out.stdout.push(format!(
@@ -402,12 +407,43 @@ fn api_message(err: &ClientError) -> String {
     }
 }
 
+/// Признак Ctrl+C в --wait (Program.cs:1432): обработчик консоли ставит флаг,
+/// follow-цикл на следующей итерации отменяет задачу через API и возвращает `true`.
+static CTRL_C_CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Обработчик консоли: `CTRL_C_EVENT` (0) → флаг; остальное — системе (возврат 0).
+unsafe extern "system" fn on_ctrl_c(ctrl_type: u32) -> i32 {
+    if ctrl_type == 0 {
+        CTRL_C_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+        1
+    } else {
+        0
+    }
+}
+
+/// Установить обработчик Ctrl+C (один раз на процесс; повторный вызов — no-op по смыслу).
+fn install_ctrl_c_handler() {
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(on_ctrl_c), 1);
+    }
+}
+
 /// Follow-цикл `--wait`: опрос `/api/queue` → сообщения C# (parity-map:60).
-/// Возврат — задача дошла до `done`; отмена/ошибка/исчезновение/закрытие окна → `Err`
+/// Возврат: `Ok(true)` — отменено пользователем (Ctrl+C, задача уже отменена через API,
+/// вызывающая печатает «CANCELLED» и отдаёт exit 130); `Ok(false)` — задача дошла
+/// до `done`; отмена/ошибка/исчезновение/закрытие окна → `Err`
 /// (вызывающая сторона печатает «ERROR …» и отдаёт exit 1 — Program.cs:1435–1437).
-fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<()> {
+fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<bool> {
     let mut last: Option<String> = None;
     loop {
+        if CTRL_C_CANCELLED.load(std::sync::atomic::Ordering::SeqCst) {
+            // C# Program.cs:1432: Ctrl+C — отменить задачу и выйти с кодом 130.
+            let _ = api.post_json(
+                &format!("/api/queue/cancel?id={id}"),
+                &serde_json::json!({}),
+            );
+            return Ok(true);
+        }
         let (status, body) = api
             .get_json("/api/queue")
             .map_err(|err| anyhow::Error::msg(api_message(&err)))?;
@@ -453,7 +489,7 @@ fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<()> {
                         out.stdout.push(format!("FILE {file}"));
                     }
                 }
-                return Ok(());
+                return Ok(false);
             }
             "cancelled" => bail!("задачу убрали из очереди"),
             "error" => {
@@ -528,6 +564,7 @@ fn existing_files(req: &BuildRequest, r: Option<&Recipe>) -> Vec<PathBuf> {
         req.text_file.as_deref(),
         req.extra_file.as_deref(),
         req.image.as_deref(),
+        req.raw_mesh.as_deref(),
     ] {
         if let Some(p) = nonempty(p.unwrap_or("")) {
             cand.push(p.to_string());
@@ -590,6 +627,9 @@ fn build_request_from_payload(b: &Map<String, Value>) -> BuildRequest {
         duration: n("duration"),
         takes: n("takes"),
         detail: s("detail"),
+        size_cm: b.get("sizeCm").and_then(Value::as_f64),
+        raw_mesh: s("rawMesh"),
+        refine: b.get("refine").and_then(Value::as_bool),
         brand: b.get("brand").and_then(Value::as_bool),
         text: s("text"),
         image: s("image"),
@@ -770,26 +810,31 @@ mod tests {
 
     impl Env {
         fn start_daemon(&self) -> TestDaemon {
-            let mut s = Settings::load(&self.settings);
             // Свободный порт подбираем ОС (8191 — контракт живого демона, тесты его не трогают).
-            let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("свободный порт");
-            s.daemon_port = probe.local_addr().expect("addr").port();
-            drop(probe);
-            std::fs::write(
-                &self.settings,
-                serde_json::to_string_pretty(&s).expect("json"),
-            )
-            .expect("settings.json с DaemonPort");
-            let (recipes, _broken) = super::load_recipes_from_disk(&s);
-            let queue = Arc::new(JobQueue::default_with_file(s.queue_file()));
-            queue
-                .load(&|v: &Value| super::restore_job(v, &s, &recipes))
-                .expect("queue.load");
-            let facade = Arc::new(ReadFacade::open(s.clone(), queue));
-            let server =
-                HttpServer::bind(s.daemon_port, endpoints::router(&facade), &s).expect("bind");
-            server.spawn().expect("поток сервера");
-            TestDaemon { facade }
+            // Probe→bind гоняется с параллельными тестами: занятый порт — следующая попытка.
+            for _attempt in 0..10 {
+                let mut s = Settings::load(&self.settings);
+                let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("свободный порт");
+                s.daemon_port = probe.local_addr().expect("addr").port();
+                drop(probe);
+                std::fs::write(
+                    &self.settings,
+                    serde_json::to_string_pretty(&s).expect("json"),
+                )
+                .expect("settings.json с DaemonPort");
+                let (recipes, _broken) = super::load_recipes_from_disk(&s);
+                let queue = Arc::new(JobQueue::default_with_file(s.queue_file()));
+                queue
+                    .load(&|v: &Value| super::restore_job(v, &s, &recipes))
+                    .expect("queue.load");
+                let facade = Arc::new(ReadFacade::open(s.clone(), queue));
+                if let Ok(server) = HttpServer::bind(s.daemon_port, endpoints::router(&facade), &s)
+                {
+                    server.spawn().expect("поток сервера");
+                    return TestDaemon { facade };
+                }
+            }
+            panic!("демон не поднялся за 10 попыток");
         }
     }
 
@@ -816,6 +861,45 @@ mod tests {
         let out = run(&argv(&["нет-такого", "--topic", "Коты"]), &env.settings);
         assert_eq!(out.exit, 2, "неизвестный рецепт — справка");
         assert!(out.stderr.is_empty());
+    }
+
+    #[test]
+    fn wait_ctrl_c_handler_cancels_task() {
+        // Program.cs:1432: Ctrl+C в --wait → отмена задачи через API + exit 130 у вызывающего.
+        let env = Env::new("ctrlc");
+        let _daemon = env.start_daemon();
+        let out = run(
+            &argv(&[
+                "photo",
+                "--topic",
+                "Коты",
+                "--text",
+                "нормальный текст задачи",
+            ]),
+            &env.settings,
+        );
+        assert_eq!(out.exit, 0, "stderr: {:?}", out.stderr);
+        let id = queued_id(&out.stdout[0]).to_owned();
+        let settings = Settings::load(&env.settings);
+        let api = Client::new(&settings);
+        let mut follow_out = MakeOutcome {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit: 0,
+        };
+        CTRL_C_CANCELLED.store(false, std::sync::atomic::Ordering::SeqCst);
+        // Симуляция Ctrl+C: обработчик консоли ставит флаг и возвращает TRUE (не умираем).
+        let handled = unsafe { on_ctrl_c(0) };
+        assert_eq!(handled, 1);
+        let cancelled = follow(&api, &id, &mut follow_out).expect("follow");
+        CTRL_C_CANCELLED.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(cancelled, "follow возвращает признак отмены для exit 130");
+        let items = env.items();
+        assert_eq!(
+            items[0]["status"],
+            Value::String("cancelled".into()),
+            "задача отменена на демоне"
+        );
     }
 
     #[test]

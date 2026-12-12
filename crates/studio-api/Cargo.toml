@@ -13,6 +13,12 @@ license = "MIT OR Apache-2.0"
 # и постановка через BuildJob не требуют движков; studio-proc за границей — недоступен).
 studio-core = { path = "../studio-core" }
 studio-queue = { path = "../studio-queue" }
+# Воркер очереди (worker.rs): VRAM-шлюз и шов движка — граница api → core+queue+media.
+studio-media = { path = "../studio-media" }
+# Шаг воркера асинхронный (VRAM-шлюз ждёт слот); версия и фичи — как у studio-media.
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+# CancellationToken для адаптеров движков (engine.rs sink) — та же версия, что у media.
+tokio-util = "0.7"
 # Снапшот-типы — структуры под прямое потребление UI-виджетами; serde — на будущее сериализации
 # фаза 7 (HTTP). Deserialize намеренно НЕ deriving'им (see read.rs: модуль-документация).
 serde = { version = "1", features = ["derive"] }
@@ -20,6 +26,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Ошибки либы — только thiserror (AGENTS.md корня: anyhow — для бинарей).
 thiserror = "2"
+# Reduced-motion: системный флаг Windows AnimationsEnabled (HKCU, pixel-motion).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [lints]
 workspace = true

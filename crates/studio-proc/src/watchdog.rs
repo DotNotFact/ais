@@ -19,7 +19,7 @@
 //! принимается за один вызов).
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -148,7 +148,12 @@ impl Watchdog {
                 continue;
             }
             // Останов: дерево процессов + ожидание выхода (taskkill асинхронный).
-            let killed = sys::kill_tree(t.pid, kill_wait).is_ok();
+            let killed = sys::kill_tree(
+                t.pid,
+                kill_wait,
+                Duration::from_secs(self.cfg.kill_tree_run_timeout_sec),
+            )
+            .is_ok();
             events.push(WatchdogEvent {
                 pid: t.pid,
                 command: t.command,

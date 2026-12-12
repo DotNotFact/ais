@@ -97,8 +97,8 @@
   (`ReadFacade::allowed_output_file`: `Under` Program.cs:220 дословно + `full_path`
   нормализация ДО проверки префикса): корни результатов (`projects::roots` = OutputRoot +
   outputRoot проектов) + runs (только `/api/file`, Dashboard.cs:376); вне песочницы /
-  нет файла → 404 (Dashboard.cs:376–377). thumb: ASSUMPTION — байты исходного файла
-  (генерация миниатюр Gallery.ThumbAsync отложена, нет image-зависимостей, D-P7-1);
+  нет файла → 404 (Dashboard.cs:376–377). thumb: настоящая миниатюра
+  `Gallery.ThumbAsync` через ffmpeg (кэш `D:\dev-cache\aistudio-thumbs`);
   `Cache-Control: max-age=86400` — паритет Dashboard.cs:216.
 - `/api/health` — МИНИМАЛЬНЫЙ (жив + очередь): полный health движков требует studio-proc
   (api НЕ может звать proc, decisions:85–87) → отложен в 7.4 (демон-владелец).
@@ -116,7 +116,10 @@
   `tools/call` без имени → `-32602`. stdout — ТОЛЬКО сообщения протокола, логи — в stderr.
 - Инструменты D-P7-5: `generate` (payload → `POST /api/run`; `enqueue=true` всегда — только
   очередь, ▶ у владельца), `queue_status` (`/api/queue`, фильтр по `id`), `cancel`
-  (`POST /api/queue/cancel?id=`). Остальные 10 паритет-инструментов — волна 2 (TODO 7.5).
+  (`POST /api/queue/cancel?id=`); голоса/словарь (`voices_*`, `tts_prepare`, `dict_add`);
+  поверх доменов (12.12.2026): `pc_health`/`whats_running` (снимок health), `recent_files`
+  (Gallery), `review_create`/`review_result` (Reviews). Не портирован только `free_pc`
+  (action-путь владельца, TODO 7.5). Все — тонкий мост в демона по HTTP.
 - Мост — тонкий адаптер к ЖИВОМУ демону по HTTP (D-P7-4): не пишет `queue.json` и не строит
   `Job`; `BuildJob` и песочница — на сервере. Демон не поднят → `--no-window` + опрос
   `/api/health` (Mcp.cs:321–328). `Origin` обязателен — [`http::Client`] (D-P7-2).

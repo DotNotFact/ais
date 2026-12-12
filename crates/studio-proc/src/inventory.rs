@@ -127,6 +127,60 @@ pub fn studio_processes(cfg: &ProcConfig) -> Result<Vec<StudioProcess>, ProcErro
     Ok(result)
 }
 
+/// Свободная оперативная память, ГБ (Health.cs:197–206 `FreeRamGb`: WMI
+/// `FreePhysicalMemory` в КБ → `/1024/1024`). Отличие от C#: там при ошибке
+/// возвращается сентинел 99 («всё свободно») — здесь честный `None`.
+#[must_use]
+pub fn free_ram_gb(cfg: &ProcConfig) -> Option<f64> {
+    let script = "$ErrorActionPreference='Stop'; \
+         (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory";
+    let out = tools::run_tool(
+        &cfg.powershell_exe,
+        &tools::ps_args(script)
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        std::time::Duration::from_secs(cfg.ps_timeout_sec),
+    )
+    .ok()?;
+    if out.code != 0 {
+        return None;
+    }
+    let kb: f64 = out.stdout.trim().parse().ok()?;
+    Some(kb / 1024.0 / 1024.0)
+}
+
+/// Свободное место на диске корня `root`, ГБ (Health.cs:64–66: `DriveInfo`
+/// корня `OutputRoot`, `/1e9`). `None` — PowerShell не отдал число.
+#[must_use]
+pub fn disk_free_gb(cfg: &ProcConfig, root: &std::path::Path) -> Option<f64> {
+    let drive = root
+        .components()
+        .next()
+        .map(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .trim_end_matches(['\\', '/', ':'])
+                .to_owned()
+        })
+        .filter(|d| !d.is_empty())?;
+    let script = format!("$ErrorActionPreference='Stop'; (Get-PSDrive '{drive}').Free");
+    let out = tools::run_tool(
+        &cfg.powershell_exe,
+        &tools::ps_args(&script)
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        std::time::Duration::from_secs(cfg.ps_timeout_sec),
+    )
+    .ok()?;
+    if out.code != 0 {
+        return None;
+    }
+    let bytes: f64 = out.stdout.trim().parse().ok()?;
+    Some(bytes / 1e9)
+}
+
 /// Найти `ComfyUI` (Procs.cs:40–51): запрос только по `python.exe` (меню рисуется
 /// мгновенно — без обхода всех процессов), командная строка содержит `ComfyUI\main.py`.
 ///
@@ -167,7 +221,11 @@ pub fn find_comfy(cfg: &ProcConfig) -> Result<Option<ProcInfo>, ProcError> {
 ///
 /// [`ProcError::Kill`] — дерево не остановлено за ожидание (проверить сироту).
 pub fn kill_studio_process(pid: u32, cfg: &ProcConfig) -> Result<(), ProcError> {
-    sys::kill_tree(pid, Duration::from_secs(cfg.kill_tree_wait_sec))
+    sys::kill_tree(
+        pid,
+        Duration::from_secs(cfg.kill_tree_wait_sec),
+        Duration::from_secs(cfg.kill_tree_run_timeout_sec),
+    )
 }
 
 /// Разбор CSV `Win32_Process` (колонки — по имени заголовка, порядок колонок

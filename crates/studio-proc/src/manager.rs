@@ -146,7 +146,11 @@ impl ManagedChild {
     ///
     /// [`ProcError::Kill`] — процесс не завершился за ожидание (проверить сироту).
     pub fn kill_tree(&self, cfg: &ProcConfig) -> Result<(), ProcError> {
-        sys::kill_tree(self.pid, Duration::from_secs(cfg.kill_tree_wait_sec))
+        sys::kill_tree(
+            self.pid,
+            Duration::from_secs(cfg.kill_tree_wait_sec),
+            Duration::from_secs(cfg.kill_tree_run_timeout_sec),
+        )
     }
 }
 
@@ -307,8 +311,12 @@ impl ProcessManager {
         self.children
             .iter()
             .map(|c| {
-                let ok =
-                    sys::kill_tree(c.pid, Duration::from_secs(self.cfg.kill_tree_wait_sec)).is_ok();
+                let ok = sys::kill_tree(
+                    c.pid,
+                    Duration::from_secs(self.cfg.kill_tree_wait_sec),
+                    Duration::from_secs(self.cfg.kill_tree_run_timeout_sec),
+                )
+                .is_ok();
                 KillResult {
                     pid: c.pid,
                     command_line: c.command_line.clone(),

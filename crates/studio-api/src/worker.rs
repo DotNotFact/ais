@@ -1,0 +1,771 @@
+//! Воркер очереди — порт C# `RunItem` (Program.cs:378): заявка → VRAM-шлюз → движок → статус.
+//!
+//! Генерация идёт ТОЛЬКО очередью. Шаг [`Worker::step`] крутит цикл демона ([`spawn_loop`],
+//! C# `QueueWorker` Program.cs:336–345): задача исполняется, только когда очередь запущена
+//! владельцем (▶ в окне) или помечена auto — самозапуска без владельца нет (правило 4).
+//! Шаг берёт [`JobQueue::next_runnable`], ставит `running`, держит
+//! [`VramMutex`] (одна модель в VRAM; порог из `settings.json`) и переводит статус дословно C#:
+//! `mark_done` с файлами (`Queue.cs:196–206`) или `mark_error` (Queue.cs:106).
+//!
+//! Движок — шов [`EngineSink`]: реальные адаптеры (`ComfyClient`, `TtsClient`, `LlmClient`)
+//! живут в studio-media, а порядок выгрузки памяти перед движком даёт
+//! `studio_media::vram_actions` (якоря Program.cs) — их применяет sink.
+//!
+//! Телеметрия прогонов пишется best-effort в `app\runs\*.json` (порт
+//! `Telemetry.Write`, схема — `studio_core::telemetry`); история не роняет шаг.
+//! Film-задача перечитывается на ▶ (`restore`, Program.cs:379).
+//! Стадии переписчика `RunItem` 1–2 выполняет sink (`engine::rewrite_stages`):
+//! clean → бриф → промпт (+ vary), mesh/film движки — следующий срез.
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use studio_core::{BuiltJob, Engine};
+use studio_media::VramMutex;
+use studio_queue::{JobQueue, QueueError};
+
+/// Результат движка: файлы + тексты стадий переписчика для телеметрии
+/// (`Telemetry.Record`: brief/prompt/rewriter/prompts — sink знает их из
+/// стадий `RunItem` 1–2; у фейков — пустые).
+#[derive(Debug, Default, PartialEq)]
+pub struct SinkOutput {
+    /// Созданные файлы результата.
+    pub files: Vec<PathBuf>,
+    /// Бриф переписчика (стадия 1).
+    pub brief: String,
+    /// Промпт модели (стадия 2; у TTS — пусто, строки отдельно).
+    pub prompt: String,
+    /// Кто переписывал: `raw` | `ollama` | `claude` (или пусто у фейков).
+    pub rewriter: String,
+    /// Промпты вариантов (`--vary`); пусто — один `prompt`.
+    pub prompts: Vec<String>,
+    /// Строки озвучки после переписчика (TTS).
+    pub voice_lines: Vec<String>,
+    /// Инструкция голоса из ответа переписчика (TTS без голоса библиотеки).
+    pub instruct: Option<String>,
+}
+
+/// Живой прогресс текущей задачи для окна (C# Live, Dashboard.cs:10-54):
+/// стадия/текст/процент/момент последнего сдвига. Один на процесс демона;
+/// фасад читает его для снапшота очереди.
+#[derive(Debug, Clone)]
+pub struct LiveProgress {
+    /// id идущей задачи (None — никто не идёт: стадия -1, «жду задачу»).
+    pub item_id: Option<String>,
+    /// Индекс стадии: 0 старт, 1 чистка, 2 промпт, 3 генерация, 4 готово.
+    pub stage_index: i64,
+    /// Текст стадии человеческим языком.
+    pub stage_text: String,
+    /// Процент внутри стадии генерации 0..100.
+    pub percent: f64,
+    /// Когда прогресс сдвинулся последний раз (для quietSec).
+    pub updated: std::time::Instant,
+}
+
+impl Default for LiveProgress {
+    fn default() -> Self {
+        Self {
+            item_id: None,
+            stage_index: -1,
+            stage_text: "жду задачу".to_string(),
+            percent: 0.0,
+            updated: std::time::Instant::now(),
+        }
+    }
+}
+
+impl LiveProgress {
+    /// Сброс на старте задачи (C# Live.Reset, Dashboard.cs:49-54).
+    fn reset(&mut self, item_id: &str) {
+        self.item_id = Some(item_id.to_string());
+        self.stage_index = 0;
+        self.stage_text = "старт".to_string();
+        self.percent = 0.0;
+        self.updated = std::time::Instant::now();
+    }
+
+    /// Сдвиг прогресса (C# Live.Stage, Dashboard.cs:44-47).
+    fn set(&mut self, item_id: &str, stage_index: i64, text: &str, percent: f64) {
+        self.item_id = Some(item_id.to_string());
+        self.stage_index = stage_index;
+        self.stage_text = text.to_string();
+        self.percent = percent;
+        self.updated = std::time::Instant::now();
+    }
+
+    /// Финиш задачи (C# Live.Stage(4, «готово», 100), Program.cs:1004).
+    fn finish(&mut self, item_id: &str) {
+        self.set(item_id, 4, "готово", 100.0);
+    }
+}
+
+/// Движок задачи: реальные адаптеры studio-media подключаются за этим швом.
+pub trait EngineSink {
+    /// Выполнить задачу. Шлюз [`VramMutex`] уже взят воркером: в VRAM одна модель.
+    /// `mode` — режим переписчика элемента очереди (`raw|auto|local|web|claude`).
+    /// `progress` — сдвиги Live (индекс стадии, текст, процент; как C# `Live.Stage`).
+    ///
+    /// # Errors
+    ///
+    /// Текст сбоя для карточки очереди (дословно C#, `Queue.cs:106`).
+    fn run<'a>(
+        &'a self,
+        job: &'a BuiltJob,
+        mode: &'a str,
+        progress: &'a (dyn Fn(i64, &str, f64) + Sync),
+    ) -> impl Future<Output = Result<SinkOutput, String>> + 'a;
+}
+
+/// Итог одного шага — значение для окна, а не паника.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Готовых задач нет (очередь пуста или всё ждёт ▶).
+    Idle,
+    /// Задача выполнена; файлы записаны в элемент очереди.
+    Done {
+        /// id элемента очереди.
+        id: String,
+        /// Созданные файлы.
+        files: Vec<PathBuf>,
+    },
+    /// Задача упала; текст ошибки — в карточке очереди.
+    Failed {
+        /// id элемента очереди.
+        id: String,
+        /// Причина для владельца.
+        error: String,
+    },
+}
+
+/// Ошибки воркера: только диск очереди (сбой движка — это [`Step::Failed`], не ошибка шага).
+#[derive(Debug, thiserror::Error)]
+pub enum WorkerError {
+    /// Очередь не прочиталась/не записалась.
+    #[error("{0}")]
+    Queue(#[from] QueueError),
+}
+
+/// Воркер очереди: очередь + VRAM-шлюз + движок.
+pub struct Worker<S: EngineSink> {
+    queue: Arc<JobQueue>,
+    vram: Arc<VramMutex>,
+    sink: S,
+    /// Каталог телеметрии (`app\runs`); None — историю не пишем (тесты/двойники).
+    runs_dir: Option<PathBuf>,
+    /// Фасад для перечитывания film-задачи на ▶ (Program.cs:379: doc.md
+    /// читается заново). None — перечитывания нет (тесты sink'а).
+    facade: Option<Arc<crate::read::ReadFacade>>,
+    /// Общий живой прогресс с фасадом (снапшот читает его для running-строки).
+    live: Arc<std::sync::Mutex<LiveProgress>>,
+}
+
+impl<S: EngineSink> Worker<S> {
+    /// Собрать воркер: очередь и шлюз — общие с сервером (порт 8191), движок — свой.
+    #[must_use]
+    pub fn new(queue: Arc<JobQueue>, vram: Arc<VramMutex>, sink: S) -> Self {
+        Self {
+            queue,
+            vram,
+            sink,
+            runs_dir: None,
+            facade: None,
+            live: Arc::new(std::sync::Mutex::new(LiveProgress::default())),
+        }
+    }
+
+    /// Фасад для перечитывания film-задачи при ▶ (`restore` из payload).
+    #[must_use]
+    pub fn with_facade(mut self, facade: Arc<crate::read::ReadFacade>) -> Self {
+        self.facade = Some(facade);
+        self
+    }
+
+    /// Подключить общий `LiveProgress` фасада (снапшот очереди читает те же значения).
+    #[must_use]
+    pub fn with_live(mut self, live: Arc<std::sync::Mutex<LiveProgress>>) -> Self {
+        self.live = live;
+        self
+    }
+
+    /// Включить запись телеметрии прогонов в каталог (`Telemetry.Write`).
+    #[must_use]
+    pub fn with_runs_dir(mut self, runs_dir: PathBuf) -> Self {
+        self.runs_dir = Some(runs_dir);
+        self
+    }
+
+    /// Выполнить одну готовую задачу (аналог C# `RunItem`).
+    ///
+    /// # Errors
+    ///
+    /// [`WorkerError::Queue`] — очередь не записалась на диск. Сбой движка ошибкой НЕ считается:
+    /// задача получает карточку `error` и владелец видит причину.
+    pub async fn step(&self) -> Result<Step, WorkerError> {
+        // TryClaim под замком очереди (Queue.cs:169–180): отмена/удаление между
+        // NextRunnable и стартом не теряется — проигравшую гонку пропускаем.
+        let (item, job) = loop {
+            let Some(candidate) = self.queue.next_runnable() else {
+                return Ok(Step::Idle);
+            };
+            let Some(job) = candidate.job.clone() else {
+                // C# ставит error-карточку при Load (Queue.cs:106); задача без плана не должна
+                // висеть «ждущей»: иначе ▶ крутится по кругу.
+                let error =
+                    "нет плана задачи (BuiltJob) — восстанови payload и повтори".to_string();
+                self.queue.mark_error(&candidate.id, error.clone())?;
+                return Ok(Step::Failed {
+                    id: candidate.id,
+                    error,
+                });
+            };
+            if self.queue.try_claim(&candidate.id)? {
+                break (candidate, job);
+            }
+        };
+        let mut job = job;
+        // Перечитывание на ▶ только для film (Program.cs:379): doc.md и
+        // исследование читаются заново — правки текста подхватываются
+        // без перезапуска. Ошибку restore не маскируем под успех: C# при
+        // неудаче оставляет старую задачу — здесь то же (fresh только при Ok).
+        if job.recipe.engine == Engine::Film {
+            if let Some(facade) = &self.facade {
+                if let Ok(fresh) = facade.restore(&item.payload) {
+                    job = fresh;
+                }
+            }
+        }
+        // Live.Reset на старте задачи (Dashboard.cs:49-54).
+        {
+            let mut live = self
+                .live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            live.reset(&item.id);
+        }
+        let guard = self.vram.lock().await;
+        let started = std::time::Instant::now();
+        let live = Arc::clone(&self.live);
+        let progress_item_id = item.id.clone();
+        let progress = move |stage_index: i64, text: &str, percent: f64| {
+            let mut live = live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            live.set(&progress_item_id, stage_index, text, percent);
+        };
+        let outcome = self.sink.run(&job, &item.mode, &progress).await;
+        let seconds = started.elapsed().as_secs();
+        // C# `finally { Live.Gate.Release(); }` (Program.cs:724): слот свободен после движка,
+        // даже когда задача упала.
+        drop(guard);
+        match outcome {
+            Ok(output) => {
+                // Live.Stage(4, «готово», 100) перед done (Program.cs:1004).
+                {
+                    let mut live = self
+                        .live
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    live.finish(&item.id);
+                }
+                let files: Vec<String> = output
+                    .files
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                self.queue.mark_done_files(&item.id, files.clone())?;
+                self.write_telemetry(&item, &job, seconds, &files, None, &output);
+                Ok(Step::Done {
+                    id: item.id,
+                    files: output.files,
+                })
+            }
+            Err(error) => {
+                self.queue.mark_error(&item.id, error.clone())?;
+                self.write_telemetry(
+                    &item,
+                    &job,
+                    seconds,
+                    &[],
+                    Some(&error),
+                    &SinkOutput::default(),
+                );
+                Ok(Step::Failed { id: item.id, error })
+            }
+        }
+    }
+
+    /// Запись истории прогона (C# `Telemetry.Write`): best-effort — сбой диска
+    /// историю не должен ронять генерацию (`catch {}` Telemetry.cs:56).
+    /// Поля, которых у воркера нет (brief/prompt переписчика, пик VRAM),
+    /// остаются пустыми до реального sink — не выдумываются.
+    fn write_telemetry(
+        &self,
+        item: &studio_queue::QueueItem,
+        job: &BuiltJob,
+        seconds: u64,
+        files: &[String],
+        error: Option<&str>,
+        output: &SinkOutput,
+    ) {
+        let Some(runs_dir) = &self.runs_dir else {
+            return;
+        };
+        let input = studio_core::telemetry::TelemetryInput {
+            recipe: job.recipe.key.clone(),
+            topic: job.topic.clone(),
+            idea: job.idea.clone(),
+            brief: output.brief.clone(),
+            prompt: output.prompt.clone(),
+            rewriter: output.rewriter.clone(),
+            prompts: output.prompts.clone(),
+            voice_lines: output.voice_lines.clone(),
+            files: files.to_vec(),
+            seconds,
+            error: error.map(str::to_owned),
+            seed: job.seed,
+            mode: item.mode.clone(),
+            count: i64::from(job.count),
+            vary: i64::from(job.vary),
+            aspect: job.aspect.clone(),
+            duration: i64::from(job.duration),
+            detail: job.detail.clone(),
+            plugin: job
+                .recipe
+                .plugin_dir
+                .as_ref()
+                .map(|_| format!("{}@{}", job.recipe.key, job.recipe.version)),
+            prompt_override: job
+                .prompt_override
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            ..studio_core::telemetry::TelemetryInput::default()
+        };
+        let stamp = telemetry_stamp();
+        let rec = studio_core::telemetry::record(&input, &crate::read::now_iso());
+        let path = runs_dir.join(format!(
+            "{stamp}_{}.json",
+            studio_core::telemetry::slug(&job.topic)
+        ));
+        if std::fs::create_dir_all(runs_dir).is_ok() {
+            if let Ok(text) = serde_json::to_string(&rec) {
+                let _ = std::fs::write(&path, text);
+            }
+        }
+    }
+}
+
+/// Штамп имени файла телеметрии: `yyyyMMdd-HHmmss-fff` (Telemetry.cs:54 —
+/// миллисекунды: два прогона одной темы в секунду не затрут друг друга).
+/// Часы — UTC из `now_iso` (отклонение от локального времени C# только в имени
+/// файла; поле `time` записи — тот же `now_iso`).
+fn telemetry_stamp() -> String {
+    let iso = crate::read::now_iso();
+    let digits: String = iso.chars().filter(char::is_ascii_digit).collect();
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_millis());
+    format!("{digits}-{millis:03}")
+}
+
+/// Цикл демона: шаг воркера каждые 400 мс, пока задача не закончится (C# `QueueWorker`,
+/// Program.cs:336–345). Шаг сам берёт только runnable (--запущенная очередь/auto),
+/// поэтому цикл безопасно крутится всегда: пустая очередь — дешёвый Idle.
+#[must_use]
+pub fn spawn_loop(facade: Arc<crate::read::ReadFacade>) -> std::thread::JoinHandle<()> {
+    let settings = facade.settings();
+    spawn_loop_with(facade, crate::engine::MediaEngineSink::new(settings))
+}
+
+/// Цикл с явным движком (тесты/альтернативные sink). Поток живёт с процессом;
+/// остановка демона — завершение процесса (PID-лок/STOP.bat), как у health-refresher.
+fn spawn_loop_with<S>(facade: Arc<crate::read::ReadFacade>, sink: S) -> std::thread::JoinHandle<()>
+where
+    S: EngineSink + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let settings = facade.settings();
+        let worker = Worker::new(
+            facade.queue_arc(),
+            Arc::new(studio_media::VramMutex::new(settings.vram_mutex_gb)),
+            sink,
+        )
+        .with_facade(Arc::clone(&facade))
+        .with_runs_dir(settings.runs_dir())
+        .with_live(facade.live_progress_arc());
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => runtime,
+            Err(err) => {
+                eprintln!("воркер очереди: рантайм не поднялся: {err}");
+                return;
+            }
+        };
+        runtime.block_on(async move {
+            loop {
+                match worker.step().await {
+                    Ok(Step::Idle) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                    }
+                    Ok(Step::Done { .. } | Step::Failed { .. }) => {}
+                    Err(err) => {
+                        eprintln!("воркер очереди: шаг не выполнен: {err}");
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                }
+            }
+        });
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Двойник движка: настоящий `EngineSink`, без сети (тесты зовут код воркера, не копию логики).
+    struct FakeSink {
+        calls: AtomicUsize,
+        fail: bool,
+        files: Vec<PathBuf>,
+    }
+
+    impl EngineSink for FakeSink {
+        fn run<'a>(
+            &'a self,
+            _job: &'a BuiltJob,
+            _mode: &'a str,
+            progress: &'a (dyn Fn(i64, &str, f64) + Sync),
+        ) -> impl Future<Output = Result<SinkOutput, String>> + 'a {
+            progress(3, "генерация", 50.0);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let out = if self.fail {
+                Err("CUDA out of memory".to_string())
+            } else {
+                Ok(SinkOutput {
+                    files: self.files.clone(),
+                    ..SinkOutput::default()
+                })
+            };
+            std::future::ready(out)
+        }
+    }
+
+    fn tmp_queue(tag: &str) -> Arc<JobQueue> {
+        let dir =
+            std::env::temp_dir().join(format!("studio-api-worker-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("временный каталог");
+        let q = JobQueue::default_with_file(dir.join("queue.json"));
+        q.reset_for_test();
+        Arc::new(q)
+    }
+
+    fn job() -> BuiltJob {
+        BuiltJob {
+            recipe: studio_core::Recipe::default(),
+            topic: "тест".to_string(),
+            aspect: "16:9".to_string(),
+            count: 1,
+            duration: 5,
+            takes: 4,
+            detail: String::new(),
+            size_cm: 0.0,
+            raw_mesh: None,
+            refine: false,
+            brand: false,
+            idea: "котик".to_string(),
+            image: None,
+            seed: None,
+            voice_instruct: None,
+            voice_args: Vec::new(),
+            voice_name: None,
+            stress: None,
+            project_id: None,
+            style: None,
+            output_root: None,
+            prompt_override: None,
+            vary: 1,
+            name: "gen".to_string(),
+            extra: String::new(),
+            project: None,
+            min_scenes: 0,
+            max_scenes: 0,
+        }
+    }
+
+    fn add(queue: &JobQueue, with_job: bool) -> String {
+        queue
+            .add(
+                if with_job { Some(job()) } else { None },
+                "raw".to_string(),
+                json!({}),
+                "тест".to_string(),
+                true,
+                "2026-12-10T00:00:00".to_string(),
+            )
+            .expect("постановка")
+            .id
+    }
+
+    #[test]
+    fn spawn_loop_runs_auto_item_to_done() {
+        // Цикл демона (spawn_loop_with + FakeSink): auto-задача выполняется без ▶,
+        // очередь доходит до done с файлами (C# QueueWorker, Program.cs:336-345).
+        let queue = tmp_queue("loop");
+        // Каталог tmp_queue: та же формула имени (queue_file() у JobQueue нет — путь из Settings).
+        let dir =
+            std::env::temp_dir().join(format!("studio-api-worker-{}-loop", std::process::id()));
+        std::fs::write(
+            dir.join("settings.json"),
+            format!(
+                "{{ \"AiRoot\": \"{}\" }}",
+                dir.to_string_lossy().replace('\\', "/")
+            ),
+        )
+        .expect("settings.json");
+        let settings = studio_core::Settings::load(&dir.join("settings.json"));
+        let facade = Arc::new(crate::read::ReadFacade::open(settings, Arc::clone(&queue)));
+        let id = add(&queue, true);
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: false,
+            files: vec![PathBuf::from("out.png")],
+        };
+        let _handle = spawn_loop_with(Arc::clone(&facade), sink);
+        let mut status = String::new();
+        for _ in 0..50 {
+            if let Some(item) = queue.find(&id) {
+                status = item.status.clone();
+                if status == "done" {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(status, "done", "цикл не довёл auto-задачу до done за 5 с");
+        let item = queue.find(&id).expect("элемент");
+        assert!(
+            item.files.iter().any(|f| f.ends_with("out.png")),
+            "файлы результата в элементе: {:?}",
+            item.files
+        );
+    }
+
+    #[tokio::test]
+    async fn idle_when_queue_empty() {
+        let queue = tmp_queue("idle");
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: false,
+            files: Vec::new(),
+        };
+        let worker = Worker::new(Arc::clone(&queue), Arc::new(VramMutex::new(14.4)), sink);
+        assert_eq!(worker.step().await.expect("шаг"), Step::Idle);
+    }
+
+    #[tokio::test]
+    async fn done_records_files_in_queue_item() {
+        let queue = tmp_queue("done");
+        let id = add(&queue, true);
+        let file = PathBuf::from(r"D:\AI\output\Images\тест\clip.png");
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: false,
+            files: vec![file.clone()],
+        };
+        let worker = Worker::new(Arc::clone(&queue), Arc::new(VramMutex::new(14.4)), sink);
+        let step = worker.step().await.expect("шаг");
+        assert_eq!(
+            step,
+            Step::Done {
+                id: id.clone(),
+                files: vec![file.clone()]
+            }
+        );
+        let it = queue.find(&id).expect("элемент найден");
+        assert_eq!(it.status, "done", "статус done (Queue.cs:196–206)");
+        assert_eq!(it.files, vec![file.to_string_lossy().into_owned()]);
+        assert!(it.finished.is_some(), "время завершения записано");
+        assert_eq!(worker.step().await.expect("шаг 2"), Step::Idle);
+    }
+
+    #[tokio::test]
+    async fn engine_failure_becomes_error_card() {
+        let queue = tmp_queue("fail");
+        let id = add(&queue, true);
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: true,
+            files: Vec::new(),
+        };
+        let worker = Worker::new(Arc::clone(&queue), Arc::new(VramMutex::new(14.4)), sink);
+        let step = worker.step().await.expect("шаг");
+        assert_eq!(
+            step,
+            Step::Failed {
+                id: id.clone(),
+                error: "CUDA out of memory".to_string()
+            }
+        );
+        let it = queue.find(&id).expect("элемент найден");
+        assert_eq!(it.status, "error");
+        assert_eq!(it.error.as_deref(), Some("CUDA out of memory"));
+    }
+
+    #[tokio::test]
+    async fn telemetry_written_for_done_and_failed_steps() {
+        // C# Telemetry.Write: прогон — файл runs/*.json; сбой — с kind.
+        let queue = tmp_queue("telemetry");
+        let id = add(&queue, true);
+        let dir = std::env::temp_dir().join(format!("studio-api-runs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: false,
+            files: vec![PathBuf::from("clip.png")],
+        };
+        let worker = Worker::new(Arc::clone(&queue), Arc::new(VramMutex::new(14.4)), sink)
+            .with_runs_dir(dir.clone());
+        let _ = worker.step().await.expect("шаг");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .expect("runs создан")
+            .flatten()
+            .collect();
+        assert_eq!(entries.len(), 1, "один файл прогона");
+        let rec: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(entries[0].path()).expect("запись"))
+                .expect("валидный json");
+        assert_eq!(rec["ok"], json!(true));
+        assert_eq!(rec["topic"], json!("тест"));
+        assert!(rec.get("kind").is_none());
+        let _ = id;
+    }
+
+    #[tokio::test]
+    async fn telemetry_failure_carries_kind() {
+        let queue = tmp_queue("telemetry-fail");
+        let _id = add(&queue, true);
+        let dir = std::env::temp_dir().join(format!("studio-api-runs-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: true,
+            files: Vec::new(),
+        };
+        let worker = Worker::new(Arc::clone(&queue), Arc::new(VramMutex::new(14.4)), sink)
+            .with_runs_dir(dir.clone());
+        let _ = worker.step().await.expect("шаг");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .expect("runs создан")
+            .flatten()
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let rec: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(entries[0].path()).expect("запись"))
+                .expect("валидный json");
+        assert_eq!(rec["ok"], json!(false));
+        assert_eq!(rec["kind"], json!("oom"), "CUDA out of memory → oom (Kind)");
+    }
+
+    /// Sink-двойник, запоминающий идею задачи (для проверки перечитывания).
+    struct CaptureSink {
+        ideas: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl EngineSink for CaptureSink {
+        fn run<'a>(
+            &'a self,
+            job: &'a BuiltJob,
+            _mode: &'a str,
+            _progress: &'a (dyn Fn(i64, &str, f64) + Sync),
+        ) -> impl Future<Output = Result<SinkOutput, String>> + 'a {
+            self.ideas
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(job.idea.clone());
+            std::future::ready(Ok(SinkOutput::default()))
+        }
+    }
+
+    #[tokio::test]
+    async fn film_step_rereads_document_at_start() {
+        // Program.cs:379: doc.md читается заново на ▶ — правки после постановки
+        // подхватываются без перезапуска.
+        let dir = std::env::temp_dir().join(format!(
+            "studio-api-film-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(dir.join("app")).expect("каталог app");
+        let ai_root = dir.to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            dir.join("settings.json"),
+            format!("{{ \"AiRoot\": \"{ai_root}\" }}"),
+        )
+        .expect("settings.json");
+        std::fs::write(
+            dir.join("app").join("recipes.json"),
+            r#"[{ "key": "lesson", "engine": "film", "kind": "Text", "title": "Урок" }]"#,
+        )
+        .expect("recipes.json");
+        let doc = dir.join("doc.md");
+        std::fs::write(&doc, "первая версия текста урока достаточно длинная").expect("doc v1");
+        let settings = studio_core::Settings::load(&dir.join("settings.json"));
+        let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+        let facade = Arc::new(crate::read::ReadFacade::open(
+            settings.clone(),
+            Arc::clone(&queue),
+        ));
+        let mut payload = serde_json::Map::new();
+        payload.insert("recipe".to_owned(), serde_json::json!("lesson"));
+        payload.insert("topic".to_owned(), serde_json::json!("Урок"));
+        payload.insert("name".to_owned(), serde_json::json!("Раздел/Урок"));
+        payload.insert(
+            "textFile".to_owned(),
+            serde_json::json!(doc.to_string_lossy()),
+        );
+        facade.enqueue(&payload).expect("постановка урока");
+        // Правка после постановки — шаг ▶ обязан увидеть новую версию.
+        std::fs::write(&doc, "вторая версия текста урока тоже достаточно длинная").expect("doc v2");
+        let ideas = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = CaptureSink {
+            ideas: Arc::clone(&ideas),
+        };
+        let worker = Worker::new(queue, Arc::new(VramMutex::new(14.4)), sink).with_facade(facade);
+        let step = worker.step().await.expect("шаг");
+        assert!(matches!(step, Step::Done { .. }), "шаг выполнен: {step:?}");
+        let seen = ideas
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(seen.len(), 1);
+        assert!(
+            seen[0].contains("вторая версия"),
+            "перечитана свежая версия doc.md: {}",
+            seen[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn item_without_plan_is_not_left_waiting() {
+        let queue = tmp_queue("noplan");
+        let id = add(&queue, false);
+        let sink = FakeSink {
+            calls: AtomicUsize::new(0),
+            fail: false,
+            files: Vec::new(),
+        };
+        let worker = Worker::new(Arc::clone(&queue), Arc::new(VramMutex::new(14.4)), sink);
+        let step = worker.step().await.expect("шаг");
+        assert!(
+            matches!(step, Step::Failed { .. }),
+            "без плана — карточка ошибки, получено {step:?}"
+        );
+        let it = queue.find(&id).expect("элемент найден");
+        assert_eq!(it.status, "error", "не висит «ждущей»");
+    }
+}

@@ -32,8 +32,9 @@
 //! 2. Строгая типизация serde против `ToString()`-снисходительности C#: поле неверного типа →
 //!    весь файл → Seed (fail-closed); C# держал бы реестр со строкой или упал на `GetValue<bool>`
 //!    (`Brand`, Projects.cs:90).
-//! 3. `find`/`roots` — ASCII-фолдинг (`eq_ignore_ascii_case`) вместо C# `OrdinalIgnoreCase`
-//!    (урок 3.2: fail-closed для не-ASCII; корни на этой машине ASCII).
+//! 3. `find` — Unicode-lowercase с обеих сторон (как `topicMatch` в `resolve`) вместо
+//!    C# `OrdinalIgnoreCase`: экзотика folding (турецкая I и т.п.) не равна, направление
+//!    безопасное (id — ASCII-слаги). `roots` — по-прежнему ASCII-фолдинг.
 //! 4. `topicMatch` в реестре — строгий `Vec<String>`: C# на строке вместо массива упал бы
 //!    (`AsArray`), здесь — Seed (fail-closed).
 //! 5. Неизвестные JSON-поля теряются при пересохранении (C# `JsonObject` хранит их).
@@ -261,16 +262,17 @@ pub fn state(reg: &ProjectRegistry) -> State {
 }
 
 /// C# `Find` (Projects.cs:68–73): пустое/пробельное → `None`; первое совпадение по `id` или
-/// `name`. Регистр: C# `OrdinalIgnoreCase` — здесь ASCII-фолдинг (отклонение 3; fail-closed
-/// для не-ASCII — урок 3.2).
+/// `name`. Регистр: Unicode-lowercase с обеих сторон (как `topicMatch` в [`resolve`]);
+/// C# `OrdinalIgnoreCase` ближе, но не равен в экзотике (отклонение 3).
 #[must_use]
 pub fn find<'a>(reg: &'a ProjectRegistry, id_or_name: &str) -> Option<&'a Project> {
     if id_or_name.trim().is_empty() {
         return None;
     }
+    let needle = id_or_name.to_lowercase();
     reg.projects
         .iter()
-        .find(|p| p.id.eq_ignore_ascii_case(id_or_name) || p.name.eq_ignore_ascii_case(id_or_name))
+        .find(|p| p.id.to_lowercase() == needle || p.name.to_lowercase() == needle)
 }
 
 /// Проект задачи (C# `Resolve`, Projects.cs:76–84): явный id/имя → по подстроке темы
@@ -945,15 +947,20 @@ mod tests {
         assert!(find(&reg, "").is_none());
         assert!(find(&reg, "   ").is_none());
         assert!(find(&reg, "нет такого").is_none());
-        // Отклонение 3 (ASCII-фолдинг): кириллица не складывается — fail-closed, БЕЗ паники
-        // (C# OrdinalIgnoreCase нашёл бы «ПРОЕКТ» → «Общий»… имя «Общий»: запрос «ОБЩИЙ»).
+        // Follow-up TODO 3.5 (ревью 904dc190 MINOR-3) закрыт:find — Unicode-lowercase,
+        // как resolve/topicMatch; C# OrdinalIgnoreCase нашёл бы «ОБЩИЙ» → «Общий».
         let mut cyr = reg.clone();
         cyr.projects.push(Project {
             id: "cyr".to_string(),
             name: "Проект".to_string(),
             ..Project::default()
         });
-        assert!(find(&cyr, "ПРОЕКТ").is_none(), "ASCII-фолдинг fail-closed");
+        assert_eq!(
+            find(&cyr, "ПРОЕКТ").map(|p| p.id.as_str()),
+            Some("cyr"),
+            "кириллица складывается регистронезависимо"
+        );
+        assert_eq!(find(&reg, "ОБЩИЙ").map(|p| p.id.as_str()), Some("general"));
         assert_eq!(find(&cyr, "cyr").map(|p| p.id.as_str()), Some("cyr"));
     }
 
@@ -1345,6 +1352,8 @@ mod tests {
         assert!(validate(&s, &spaces, true).is_ok());
     }
 
+    // Тест-сценарий на весь C# Add целиком — длина оправдана (как run_steps_inner).
+    #[allow(clippy::too_many_lines)]
     #[test]
     fn add_slug_trim_collision_and_fields() {
         // C# Add (Projects.cs:137–152).
@@ -1405,17 +1414,20 @@ mod tests {
         )
         .expect("валидный");
         assert_eq!(id5, "project-2");
-        // Коллизия slug (в реестре УЖЕ есть «мой-проект»): «Мой-Проект» → «мой-проект-2».
-        let (_, id6) = add(
-            &s,
-            &reg2,
-            &ProjectBody {
-                name: Some("Мой-Проект".to_string()),
-                ..ProjectBody::default()
-            },
-        )
-        .expect("валидный");
-        assert_eq!(id6, "мой-проект-2");
+        // Дубль по имени в другом регистре (Unicode-find, TODO 3.5): дубль, не «…-2».
+        assert_eq!(
+            add(
+                &s,
+                &reg2,
+                &ProjectBody {
+                    name: Some("Мой-Проект".to_string()),
+                    ..ProjectBody::default()
+                }
+            )
+            .unwrap_err()
+            .to_string(),
+            "Проект «Мой-Проект» уже есть."
+        );
         // Дубль по имени (Find: id или имя) — дословно (Projects.cs:142).
         assert_eq!(
             add(

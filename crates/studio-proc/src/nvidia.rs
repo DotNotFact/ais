@@ -18,7 +18,8 @@ use crate::config::ProcConfig;
 use crate::error::ProcError;
 use crate::tools::run_tool;
 
-/// Сводка GPU: занято/всего МБ + утилизация, % (Procs.cs `Gpu()`).
+/// Сводка GPU: занято/всего МБ + утилизация, %, температура и троттлинг
+/// (Procs.cs `Gpu()`, Health.cs:208–223 — температура для индикатора «Температура»).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GpuSnapshot {
     /// Занято видеопамяти, МБ.
@@ -27,6 +28,10 @@ pub struct GpuSnapshot {
     pub total_mb: u64,
     /// Утилизация GPU, %.
     pub util_pct: u64,
+    /// Температура GPU, °C (0 — нет данных: старая строка/mocking).
+    pub temp_c: u32,
+    /// Троттлинг активен (Health.cs:219–220: reasons & ~0x5 != 0).
+    pub throttling: bool,
     /// Данные получены (иначе — `nvidia-smi` нет/ошибка/таймаут; числа — нули).
     pub available: bool,
 }
@@ -61,14 +66,14 @@ pub fn vram_by_pid(cfg: &ProcConfig) -> Result<Vec<(u32, u64)>, ProcError> {
     Ok(parse_smi_csv(&out.stdout))
 }
 
-/// Сводка GPU (Procs.cs:93–104): при любой ошибке — нули + `available=false`.
+/// Сводка GPU (Procs.cs:93–104, Health.cs:214): при любой ошибке — нули + `available=false`.
 #[must_use]
 pub fn gpu_summary(cfg: &ProcConfig) -> GpuSnapshot {
     let timeout = Duration::from_secs(cfg.nvidia_timeout_sec);
     let Ok(out) = run_tool(
         &cfg.nvidia_smi_exe,
         &[
-            "--query-gpu=memory.used,memory.total,utilization.gpu",
+            "--query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu,clocks_throttle_reasons.active",
             "--format=csv,noheader,nounits",
         ],
         timeout,
@@ -78,22 +83,38 @@ pub fn gpu_summary(cfg: &ProcConfig) -> GpuSnapshot {
     if out.code != 0 {
         return GpuSnapshot::default();
     }
-    // Procs.cs:100–101: первая строка, три числа через запятую.
+    // Health.cs:216–217: первая строка, числа через запятую; битая — нули.
     let line = out.stdout.lines().next().unwrap_or_default();
+    parse_gpu_line(line).unwrap_or_default()
+}
+
+/// Разбор строки `memory.used,memory.total,utilization.gpu,temperature.gpu,clocks_throttle_reasons.active`
+/// (Health.cs:214–220). Троттлинг: `(reasons & ~0x5) != 0` (0x1 простой и 0x4 настройка — не беда).
+/// Старый 3-полевой формат — температура 0, без троттлинга (совместимость тестов).
+#[must_use]
+pub fn parse_gpu_line(line: &str) -> Option<GpuSnapshot> {
     let parts: Vec<&str> = line.split(',').map(str::trim).collect();
-    if parts.len() != 3 {
-        return GpuSnapshot::default();
+    if parts.len() != 3 && parts.len() != 5 {
+        return None;
     }
-    let (Ok(used), Ok(total), Ok(util)) = (parts[0].parse(), parts[1].parse(), parts[2].parse())
-    else {
-        return GpuSnapshot::default();
+    let used: u64 = parts[0].parse().ok()?;
+    let total: u64 = parts[1].parse().ok()?;
+    let util: u64 = parts[2].parse().ok()?;
+    let (temp_c, throttling) = if parts.len() == 5 {
+        let temp: u32 = parts[3].parse().ok()?;
+        let reasons = i64::from_str_radix(parts[4].trim_start_matches("0x"), 16).ok()?;
+        (temp, (reasons & !0x5) != 0)
+    } else {
+        (0, false)
     };
-    GpuSnapshot {
+    Some(GpuSnapshot {
         used_mb: used,
         total_mb: total,
         util_pct: util,
+        temp_c,
+        throttling,
         available: true,
-    }
+    })
 }
 
 /// Разбор вывода `--query-compute-apps=pid,used_memory --format=csv,noheader,nounits`
@@ -143,6 +164,27 @@ mod tests {
         // Нет GPU-процессов → nvidia-smi печатает пустоту → пустой список (не ошибка).
         assert_eq!(parse_smi_csv(""), Vec::<(u32, u64)>::new());
         assert_eq!(parse_smi_csv("\n\n"), Vec::<(u32, u64)>::new());
+    }
+
+    #[test]
+    fn parse_gpu_line_full_and_throttle_semantics() {
+        // Health.cs:214–220: reasons 0x5 (простой+настройка) — не троттлинг;
+        // любой другой бит (перегрев/питание) — троттлинг.
+        let snap =
+            parse_gpu_line("1024, 16384, 55, 71, 0x0000000000000005").expect("строка валидна");
+        assert_eq!(snap.used_mb, 1024);
+        assert_eq!(snap.total_mb, 16384);
+        assert_eq!(snap.temp_c, 71);
+        assert!(!snap.throttling, "0x5 — не троттлинг");
+        let hot =
+            parse_gpu_line("1024, 16384, 55, 88, 0x0000000000000002").expect("строка валидна");
+        assert_eq!(hot.temp_c, 88);
+        assert!(hot.throttling, "бит 0x2 — троттлинг");
+        // Старый 3-полевой формат — совместим, температура 0.
+        let old = parse_gpu_line("1, 2, 3").expect("3 поля");
+        assert_eq!(old.temp_c, 0);
+        assert!(parse_gpu_line("мусор").is_none());
+        assert!(parse_gpu_line("1, 2").is_none());
     }
 
     #[test]

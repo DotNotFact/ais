@@ -193,18 +193,19 @@ pub fn wait_for_exit(pid: u32, timeout: Duration, poll: Duration) -> bool {
 ///
 /// Свой процесс (PID текущего процесса) — отказ: студия не трогает саму себя.
 /// Процесс, уже мёртвый к моменту проверки, — успех (гонка не ошибка).
+/// `run_timeout` — таймаут самого `taskkill.exe` (конфиг: `KillTreeRunTimeoutSec`)..
 ///
 /// # Errors
 ///
 /// [`ProcError` Kill] — процесс не завершился за `wait` (проверить сироту вручную)
 /// или `taskkill` не стартовал.
-pub fn kill_tree(pid: u32, wait: Duration) -> Result<(), ProcError> {
+pub fn kill_tree(pid: u32, wait: Duration, run_timeout: Duration) -> Result<(), ProcError> {
     if pid == std::process::id() {
         return Err(Kill::refused(pid, "это собственный процесс — отказ"));
     }
     let exe = "taskkill.exe";
     let args = ["/F", "/T", "/PID", &pid.to_string()];
-    let out = crate::tools::run_tool(exe, &args, Duration::from_secs(30))?;
+    let out = crate::tools::run_tool(exe, &args, run_timeout)?;
     if wait_for_exit(pid, wait, Duration::from_millis(50)) {
         return Ok(());
     }

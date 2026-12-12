@@ -64,6 +64,9 @@ pub struct ProcKeys {
     /// Ждать завершения дерева после `taskkill /F /T`, с (Procs.cs:108: `WaitForExit(5000)`;
     /// `taskkill` асинхронный — windows-proc SKILL).
     pub kill_tree_wait_sec: u64,
+    /// Таймаут самого вызова `taskkill.exe`, с — внутренний backstop запуска kill
+    /// (был хардкод 30 с в `sys::kill_tree`; TODO 132 — числа только из конфига).
+    pub kill_tree_run_timeout_sec: u64,
     /// Ждать выхода процесса при останове по PID-файлу до (с), потом ретрай проверки
     /// (windows-proc SKILL: «ждать выхода до 3 с»).
     pub pid_verify_wait_sec: u64,
@@ -86,6 +89,7 @@ impl Default for ProcKeys {
             nvidia_smi_exe: "nvidia-smi".to_string(),
             nvidia_timeout_sec: 3,
             kill_tree_wait_sec: 5,
+            kill_tree_run_timeout_sec: 30,
             pid_verify_wait_sec: 3,
         }
     }
@@ -130,6 +134,8 @@ pub struct ProcConfig {
     pub nvidia_timeout_sec: u64,
     /// Ждать завершения дерева после `taskkill`, с (Procs.cs:108).
     pub kill_tree_wait_sec: u64,
+    /// Таймаут самого вызова `taskkill.exe`, с (backstop; ключ `KillTreeRunTimeoutSec`)..
+    pub kill_tree_run_timeout_sec: u64,
     /// Ждать выхода при останове по PID-файлу, с (windows-proc).
     pub pid_verify_wait_sec: u64,
     /// Почему Proc*-значения взяты по умолчанию, а не с диска (битый раздел).
@@ -181,6 +187,7 @@ impl ProcConfig {
             nvidia_smi_exe: keys.nvidia_smi_exe.clone(),
             nvidia_timeout_sec: keys.nvidia_timeout_sec,
             kill_tree_wait_sec: keys.kill_tree_wait_sec,
+            kill_tree_run_timeout_sec: keys.kill_tree_run_timeout_sec,
             pid_verify_wait_sec: keys.pid_verify_wait_sec,
             load_warning: None,
         }
@@ -317,6 +324,10 @@ mod tests {
         assert_eq!(cfg.nvidia_smi_exe, "nvidia-smi");
         assert_eq!(cfg.nvidia_timeout_sec, 3, "Procs.cs:87");
         assert_eq!(cfg.kill_tree_wait_sec, 5, "Procs.cs:108");
+        assert_eq!(
+            cfg.kill_tree_run_timeout_sec, 30,
+            "backstop taskkill (бывший хардкод)"
+        );
         assert_eq!(cfg.pid_verify_wait_sec, 3);
         assert!(cfg.load_warning().is_none());
         // Порты детекта: 8188/11434/8190 (parity-map:143) — из конфига, не из кода.
@@ -339,6 +350,7 @@ mod tests {
                 "PsTimeoutSec": 11,
                 "NvidiaTimeoutSec": 2,
                 "KillTreeWaitSec": 4,
+                "KillTreeRunTimeoutSec": 44,
                 "PidVerifyWaitSec": 6,
                 "JobProcessMemoryLimitMb": 2048,
                 "JobMemoryLimitMb": 4096,
@@ -360,6 +372,10 @@ mod tests {
         assert_eq!(cfg.ps_timeout_sec, 11);
         assert_eq!(cfg.nvidia_timeout_sec, 2);
         assert_eq!(cfg.kill_tree_wait_sec, 4);
+        assert_eq!(
+            cfg.kill_tree_run_timeout_sec, 44,
+            "прочитано из конфига, не дефолт 30"
+        );
         assert_eq!(cfg.pid_verify_wait_sec, 6);
         assert_eq!(cfg.job_limits.process_memory_limit_mb, 2048);
         assert_eq!(cfg.job_limits.job_memory_limit_mb, 4096);

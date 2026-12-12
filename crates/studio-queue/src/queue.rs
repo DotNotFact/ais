@@ -40,6 +40,17 @@ pub type RestoreResult = Result<studio_core::BuiltJob, String>;
 /// Функция восстановления Job из payload при Load (Queue.cs:73/89 builder).
 pub type RestoreFn<'a> = &'a dyn Fn(&Value) -> RestoreResult;
 
+/// Направление сдвига карточки (Queue.cs:267 `Move(id, dir)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveDir {
+    /// На одну позицию вверх среди movable.
+    Up,
+    /// На одну позицию вниз среди movable.
+    Down,
+    /// Следующей после идущей (первая movable-позиция списка).
+    Next,
+}
+
 /// Состояние «▶ запущено» (Queue.cs:69 `Running`): после старта программы очередь стоит.
 #[derive(Debug, Default)]
 struct Running {
@@ -88,6 +99,16 @@ impl JobQueue {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .running
             .flag
+    }
+
+    /// Группы, запущенные кнопкой ▶ по группам (`RunningGroups`, Queue.cs:69) — для `runnable` в снимке.
+    #[must_use]
+    pub fn running_groups(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .running_groups
+            .clone()
     }
 
     /// Элементы очереди (снимок; Queue.cs:162–164 `Snapshot`).
@@ -272,6 +293,23 @@ impl JobQueue {
         })?;
         // Замок остаётся до конца записи (MINOR-1).
 
+        // Каталог файла: Load создаёт его (Queue.cs:78), но постановка без Load
+        // (фасад в тестах/свежий владелец) тоже обязана писаться — создаём здесь,
+        // иначе fs::write(.tmp) падает NotFound на отсутствующем каталоге.
+        if let Some(parent) = self.file.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                return Err(QueueError::Io {
+                    path: parent.to_string_lossy().to_string(),
+                    source: e,
+                });
+            }
+        }
+        // Каталог обязан существовать к записи, а не только после load():
+        // save без предшествующего load (или после удаления каталога владельцем
+        // ФС) иначе падает NotFound на .tmp — observed в тесте apply-voice.
+        if let Some(parent) = self.file.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
         let tmp = PathBuf::from(format!("{}.tmp", self.file.to_string_lossy()));
         // 1. Пишем временный файл ЦЕЛИКОМ (Queue.cs:120–121 WriteAllText(tmp)).
         if let Err(e) = fs::write(&tmp, &text) {
@@ -390,6 +428,27 @@ impl JobQueue {
         self.save()
     }
 
+    /// Отметить элемент завершённым и записать файлы результата (Queue.cs:196–206 `SetStatus`
+    /// done + Files; воркер очереди — `studio-api::worker`).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn mark_done_files(&self, id: &str, files: Vec<String>) -> Result<(), QueueError> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = now_iso();
+        if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+            it.status = STATUS_DONE.to_string();
+            it.finished = Some(now);
+            it.files = files;
+        }
+        drop(inner);
+        self.save()
+    }
+
     /// Отметить элемент ошибкой (Queue.cs:106 — при Load; также рантайм-ошибка задачи).
     ///
     /// # Errors
@@ -465,6 +524,272 @@ impl JobQueue {
             self.save()?;
         }
         Ok(reason)
+    }
+
+    /// Запущена ли задача сейчас (Queue.cs:157 `Runnable` по одному элементу).
+    fn runnable(it: &QueueItem, inner: &Inner) -> bool {
+        it.status == STATUS_WAITING
+            && (it.auto
+                || inner.running.flag
+                || inner.running_groups.iter().any(|g| g == &it.group))
+    }
+
+    /// Есть ли что делать сейчас (Queue.cs:183 `HasRunnable`).
+    #[must_use]
+    pub fn has_runnable(&self) -> bool {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.items.iter().any(|it| Self::runnable(it, &inner))
+    }
+
+    /// Ждут в очереди, включая пакетные до ▶ (Queue.cs:186 `Waiting`).
+    #[must_use]
+    pub fn waiting_count(&self) -> usize {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner
+            .items
+            .iter()
+            .filter(|it| it.status == STATUS_WAITING)
+            .count()
+    }
+
+    /// Стоят на паузе (Queue.cs:189 `Paused`).
+    #[must_use]
+    pub fn paused_count(&self) -> usize {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner
+            .items
+            .iter()
+            .filter(|it| it.status == STATUS_PAUSED)
+            .count()
+    }
+
+    /// ▶ группа или всё (Queue.cs:209–217 `Start`): пустая группа — весь флаг
+    /// `Running`; иначе группа в runningGroups. Паузы группы → waiting.
+    /// Это операция ВЛАДЕЛЬЦА окна: HTTP-маршрута у неё нет (правило 4).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn start(&self, group: Option<&str>) -> Result<(), QueueError> {
+        let group = group.filter(|g| !g.is_empty());
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match group {
+                None => inner.running.flag = true,
+                Some(name) => {
+                    if !inner.running_groups.iter().any(|g| g == name) {
+                        inner.running_groups.push(name.to_string());
+                    }
+                }
+            }
+            for it in inner
+                .items
+                .iter_mut()
+                .filter(|it| group.is_none_or(|g| it.group == g) && it.status == STATUS_PAUSED)
+            {
+                it.status = STATUS_WAITING.to_string();
+            }
+        }
+        self.save()
+    }
+
+    /// ⏸ группа/всё (Queue.cs:220–233 `Pause`): флаг/группы сняты, задачам
+    /// группы `Auto=false`. Мягкая пауза идущей (`PauseAfterStep`) не портирована:
+    /// полей шага у `QueueItem` нет — идущая доделывает шаг воркера как есть.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn pause(&self, group: Option<&str>) -> Result<(), QueueError> {
+        let group = group.filter(|g| !g.is_empty());
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match group {
+                None => {
+                    inner.running.flag = false;
+                    inner.running_groups.clear();
+                }
+                Some(name) => inner.running_groups.retain(|g| g != name),
+            }
+            for it in inner
+                .items
+                .iter_mut()
+                .filter(|it| group.is_none_or(|g| it.group == g))
+            {
+                it.auto = false;
+            }
+        }
+        self.save()
+    }
+
+    /// ▶ у карточки (Queue.cs:259–265 `ResumeItem`): paused|waiting → waiting
+    /// + Auto=true (стартует без ▶ группы). Отличие от `set_hold(false)`:
+    ///   тот Auto не ставит — задача ждёт ▶ группы.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn resume_item(&self, id: &str) -> Result<(), QueueError> {
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                if it.status == STATUS_PAUSED || it.status == STATUS_WAITING {
+                    it.status = STATUS_WAITING.to_string();
+                    it.auto = true;
+                }
+            }
+        }
+        self.save()
+    }
+
+    /// Забрать задачу под замком (Queue.cs:169–180 `TryClaim`): под тем же
+    /// замком проверить, что она ещё runnable, и сразу running. Без этого
+    /// «Отменить»/«Удалить»/⏸ между `NextRunnable` и стартом терялись.
+    /// `false` — задача уже не может идти (гонка проиграна).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn try_claim(&self, id: &str) -> Result<bool, QueueError> {
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let runnable = inner
+                .items
+                .iter()
+                .find(|it| it.id == id)
+                .is_some_and(|it| Self::runnable(it, &inner));
+            if !runnable {
+                return Ok(false);
+            }
+            let Some(it) = inner.items.iter_mut().find(|it| it.id == id) else {
+                return Ok(false);
+            };
+            it.status = STATUS_RUNNING.to_string();
+            if it.started.is_none() {
+                it.started = Some(now_iso());
+            }
+            it.finished = None;
+            it.error = None;
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    /// Сдвинуть карточку (Queue.cs:267–292 `Move`): только waiting/paused.
+    /// `next` — следующей после идущей (первая movable-позиция), up/down —
+    /// обмен с ближайшей movable в ту сторону (не через done/running).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn move_item(&self, id: &str, dir: MoveDir) -> Result<(), QueueError> {
+        fn movable(it: &QueueItem) -> bool {
+            it.status == STATUS_WAITING || it.status == STATUS_PAUSED
+        }
+        let mut changed = false;
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(i) = inner.items.iter().position(|it| it.id == id) else {
+                return Ok(());
+            };
+            if !movable(&inner.items[i]) {
+                return Ok(());
+            }
+            match dir {
+                MoveDir::Next => {
+                    let it = inner.items.remove(i);
+                    let first = inner.items.iter().position(movable);
+                    let at = first.unwrap_or(inner.items.len());
+                    inner.items.insert(at, it);
+                    changed = true;
+                }
+                MoveDir::Up | MoveDir::Down => {
+                    let step: i32 = if dir == MoveDir::Up { -1 } else { 1 };
+                    let mut j = i32::try_from(i).unwrap_or(i32::MAX) + step;
+                    while j >= 0
+                        && usize::try_from(j).is_ok_and(|j| j < inner.items.len())
+                        && !movable(&inner.items[usize::try_from(j).unwrap_or(0)])
+                    {
+                        j += step;
+                    }
+                    if j >= 0 {
+                        if let Ok(j) = usize::try_from(j) {
+                            if j < inner.items.len() {
+                                inner.items.swap(i, j);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Убрать карточку (Queue.cs:309–313 `Remove`): любую, кроме идущей.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn remove(&self, id: &str) -> Result<(), QueueError> {
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner
+                .items
+                .retain(|it| !(it.id == id && it.status != STATUS_RUNNING));
+        }
+        self.save()
+    }
+
+    /// Очистить завершённые карточки (Queue.cs:315–319 `ClearFinished`).
+    ///
+    /// # Errors
+    ///
+    /// [`QueueError::Io`] — ошибка записи на диск.
+    pub fn clear_finished(&self) -> Result<(), QueueError> {
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.items.retain(|it| {
+                !matches!(
+                    it.status.as_str(),
+                    STATUS_DONE | STATUS_ERROR | STATUS_CANCELLED
+                )
+            });
+        }
+        self.save()
     }
 
     /// Bulk-правка не начатых задач (Queue.cs:327–341 `Edit`): Distinct по id, только
@@ -614,11 +939,17 @@ mod tests {
             duration: 5,
             takes: 4,
             detail: String::new(),
+            size_cm: 0.0,
+            raw_mesh: None,
+            refine: false,
             brand: false,
             idea: String::new(),
             image: None,
             seed: None,
             voice_instruct: None,
+            voice_args: Vec::new(),
+            voice_name: None,
+            stress: None,
             project_id: None,
             style: None,
             output_root: None,
@@ -656,6 +987,112 @@ mod tests {
         };
         q.reset_for_test();
         q
+    }
+
+    /// Добавить ждущую задачу в группу (auto — как в C# Add).
+    fn add_waiting(q: &JobQueue, group: &str, auto: bool) -> String {
+        q.add(
+            None,
+            "local".into(),
+            serde_json::json!({"recipe":"photo"}),
+            group.into(),
+            auto,
+            now_iso(),
+        )
+        .expect("add")
+        .id
+    }
+
+    #[test]
+    fn start_group_unpauses_and_pause_all_clears_auto() {
+        // Queue.cs Start/Pause: ▶ группы снимает паузы группы и делает runnable;
+        // ⏸ всё снимает Auto у всех (ждут ▶ снова).
+        let q = tmp_queue("start-pause");
+        let a = add_waiting(&q, "G1", false);
+        // b — Auto=true: ассерт «⏸ всё снимает Auto» ниже не вакуумен (NIT #88).
+        let b = add_waiting(&q, "G2", true);
+        q.set_hold(&a, true).expect("hold a");
+        q.set_hold(&b, true).expect("hold b");
+        assert!(!q.has_runnable(), "обе на паузе — runnable нет");
+        q.start(Some("G1")).expect("start G1");
+        let next = q.next_runnable().expect("G1 runnable");
+        assert_eq!(next.id, a, "только группа G1 пошла");
+        q.pause(None).expect("pause all");
+        assert!(!q.running(), "флаг Running снят");
+        assert!(
+            q.snapshot().iter().all(|it| !it.auto),
+            "⏸ всё: Auto снят у всех"
+        );
+        // NIT #88: отдельный ассерт на элементе, который был Auto=true (ops.rs bulk-пауза).
+        assert!(!q.find(&b).expect("b").auto, "b: Auto снят паузой всех");
+    }
+
+    #[test]
+    fn try_claim_rejects_what_next_runnable_would_lose() {
+        // Гонка Queue.cs:169–180: между NextRunnable и стартом задачу отменили.
+        let q = tmp_queue("claim");
+        let id = add_waiting(&q, "G", true);
+        q.cancel(&id).expect("cancel");
+        assert!(!q.try_claim(&id).expect("claim"), "cancelled не claims");
+        let id2 = add_waiting(&q, "G", true);
+        assert!(q.try_claim(&id2).expect("claim"), "waiting+auto claims");
+        let it = q.find(&id2).expect("элемент");
+        assert_eq!(it.status, STATUS_RUNNING);
+        assert!(
+            !q.try_claim(&id2).expect("claim"),
+            "второй claim — уже running"
+        );
+    }
+
+    #[test]
+    fn move_remove_clear_finished_semantics() {
+        let q = tmp_queue("move");
+        let a = add_waiting(&q, "G", false);
+        let b = add_waiting(&q, "G", false);
+        let c = add_waiting(&q, "G", false);
+        q.move_item(&c, MoveDir::Up).expect("move up");
+        let order: Vec<String> = q.snapshot().iter().map(|it| it.id.clone()).collect();
+        assert_eq!(
+            order,
+            vec![a.clone(), c.clone(), b.clone()],
+            "C вверх через B"
+        );
+        q.move_item(&a, MoveDir::Next).expect("move next");
+        let order: Vec<String> = q.snapshot().iter().map(|it| it.id.clone()).collect();
+        assert_eq!(
+            order,
+            vec![a.clone(), c.clone(), b.clone()],
+            "A на первую movable-позицию (индекс 0, Queue.cs:279–280)"
+        );
+        // Remove: идущую не убирает.
+        q.mark_running(&c).expect("running");
+        q.remove(&c).expect("remove running");
+        assert!(q.find(&c).is_some(), "running карточка не удаляется");
+        q.remove(&b).expect("remove b");
+        assert!(q.find(&b).is_none());
+        q.mark_done(&a).expect("done");
+        q.clear_finished().expect("clear");
+        let left: Vec<String> = q.snapshot().iter().map(|it| it.id.clone()).collect();
+        assert_eq!(left, vec![c.clone()], "осталась только идущая");
+        assert_eq!(q.waiting_count(), 0);
+        assert_eq!(q.paused_count(), 0);
+    }
+
+    #[test]
+    fn resume_item_sets_auto_unlike_set_hold() {
+        // Queue.cs ResumeItem vs SetHold(false): только ResumeItem ставит Auto.
+        let q = tmp_queue("resume");
+        let id = add_waiting(&q, "G", false);
+        q.set_hold(&id, true).expect("hold");
+        q.set_hold(&id, false).expect("unhold");
+        let it = q.find(&id).expect("элемент");
+        assert_eq!(it.status, STATUS_WAITING);
+        assert!(!it.auto, "SetHold(false) Auto НЕ ставит — ждёт ▶ группы");
+        q.set_hold(&id, true).expect("hold again");
+        q.resume_item(&id).expect("resume");
+        let it = q.find(&id).expect("элемент");
+        assert!(it.auto, "ResumeItem ставит Auto=true");
+        assert!(q.has_runnable());
     }
 
     #[test]

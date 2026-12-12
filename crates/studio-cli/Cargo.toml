@@ -25,9 +25,15 @@ studio-api = { path = "../studio-api" }
 # Задача 6.1a «запуск окна»: `ui` — окно оболочки в этом же процессе (`studio_ui::run`, D-P6-5).
 # Тот же запуск даёт бинарник `aistudio-rs-ui` из studio-ui; код окна один.
 studio-ui = { path = "../studio-ui" }
+# Команды `ps`/`free` (паритет C# ShowProcs/FreeAll): инвентаризация и роли процессов;
+# cli → proc допустим (граф: cli → все), api proc не видит (decisions 08.12).
+studio-proc = { path = "../studio-proc" }
+studio-media = { path = "../studio-media" }
 # queue.json — тот же serde_json, что у studio-queue; preserve_order — порядок ключей
 # payload как у C# JsonObject (System.Text.Json.Nodes хранит порядок вставки).
 serde_json = { version = "1", features = ["preserve_order"] }
+# Ctrl+C в --wait (exit 130): обработчик консоли Windows (SetConsoleCtrlHandler).
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 [lints]
 workspace = true

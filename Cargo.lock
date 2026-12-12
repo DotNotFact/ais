@@ -6765,8 +6765,12 @@ dependencies = [
  "serde",
  "serde_json",
  "studio-core",
+ "studio-media",
  "studio-queue",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6777,8 +6781,11 @@ dependencies = [
  "serde_json",
  "studio-api",
  "studio-core",
+ "studio-media",
+ "studio-proc",
  "studio-queue",
  "studio-ui",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6790,6 +6797,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
@@ -7189,6 +7197,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

@@ -57,7 +57,29 @@ pub enum SettingsError {
     /// загрузите настройки через [`Settings::load`].
     #[error("путь к settings.json не задан — загрузите настройки через Settings::load(path)")]
     NoFilePath,
+
+    /// Поле, редактируемое из UI (задача 6.4b), не прошло валидацию: значение
+    /// НЕ записано ни в память, ни на диск. Сообщение — «что случилось + что сделать».
+    #[error("настройка «{field}» недопустима: {value} — {hint}")]
+    Invalid {
+        /// Имя поля по-русски (как в окне настроек).
+        field: String,
+        /// Отклонённое значение (строкой — как ввёл владелец).
+        value: String,
+        /// Что допустимо вместо этого.
+        hint: String,
+    },
 }
+
+/// Допустимый диапазон «Вариантов по умолчанию» для правки из окна (6.4b):
+/// константа валидации ядра (прецедент — `projects::project_name_max_len`).
+/// Значения из файла вне диапазона НЕ отклоняются загрузкой (паритет C#) —
+/// диапазон проверяется только при записи из UI ([`Settings::validate_editable`]).
+pub const DEFAULT_COUNT_RANGE: (i32, i32) = (1, 100);
+
+/// Допустимые режимы переписчика (Settings.cs:18–19: local|web|raw + дефолт auto).
+/// Порядок — как в подсказке владельцу.
+pub const REWRITE_MODES: [&str; 4] = ["auto", "local", "web", "raw"];
 
 /// Настройки из `settings.json` (Settings.cs) — единый источник чисел студии (AGENTS.md:30).
 ///
@@ -449,6 +471,34 @@ impl Settings {
         s
     }
 
+    /// Валидация полей, редактируемых из окна настроек (задача 6.4b):
+    /// `default_count` — в [`DEFAULT_COUNT_RANGE`]; `rewrite_mode` — один из
+    /// [`REWRITE_MODES`] (Settings.cs:18–19 + дефолт `auto`). Остальные поля
+    /// не проверяются: они приходят из файла как есть (паритет C#), а не из UI.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Invalid`] — поле вне допустимого множества/диапазона.
+    pub fn validate_editable(&self) -> Result<(), SettingsError> {
+        if !(DEFAULT_COUNT_RANGE.0..=DEFAULT_COUNT_RANGE.1).contains(&self.default_count) {
+            return Err(SettingsError::Invalid {
+                field: "Вариантов по умолчанию".to_owned(),
+                value: self.default_count.to_string(),
+                hint: format!(
+                    "введи целое число от {} до {}",
+                    DEFAULT_COUNT_RANGE.0, DEFAULT_COUNT_RANGE.1
+                ),
+            });
+        }
+        if !REWRITE_MODES.contains(&self.rewrite_mode.as_str()) {
+            return Err(SettingsError::Invalid {
+                field: "Режим переписчика".to_owned(),
+                value: self.rewrite_mode.clone(),
+                hint: format!("допустимы: {}", REWRITE_MODES.join(", ")),
+            });
+        }
+        Ok(())
+    }
     /// Записать настройки на диск (C# `Settings.Save()`, Settings.cs:71–82).
     ///
     /// Атомарно: `.tmp` ЦЕЛИКОМ (имя уникально на процесс — Settings.cs:73–74: «окно и CLI не
@@ -1109,6 +1159,56 @@ mod tests {
         // Rust возвращает ошибка и не трогает диск.
         let err = Settings::default().save().expect_err("нет пути — ошибка");
         assert!(matches!(err, SettingsError::NoFilePath), "получено: {err}");
+    }
+
+    #[test]
+    fn validate_editable_accepts_defaults_and_range_edges() {
+        // Дефолты C# и края диапазона — допустимы.
+        assert!(Settings::default().validate_editable().is_ok());
+        for (count, mode) in [(1, "auto"), (100, "raw"), (4, "local"), (4, "web")] {
+            let s = Settings {
+                default_count: count,
+                rewrite_mode: mode.to_owned(),
+                ..Settings::default()
+            };
+            assert!(
+                s.validate_editable().is_ok(),
+                "count={count} mode={mode}: {:?}",
+                s.validate_editable()
+            );
+        }
+    }
+
+    #[test]
+    fn validate_editable_rejects_out_of_range_and_unknown_mode() {
+        // Негативы 6.4b: UI-запись таких значений обязана отклоняться ДО диска.
+        for count in [0, -1, 101] {
+            let s = Settings {
+                default_count: count,
+                ..Settings::default()
+            };
+            let err = s.validate_editable().expect_err("вне диапазона — ошибка");
+            assert!(
+                matches!(err, SettingsError::Invalid { .. }),
+                "count={count}: {err}"
+            );
+            assert!(
+                err.to_string().contains("Вариантов по умолчанию"),
+                "подпись поля в сообщении: {err}"
+            );
+        }
+        let s = Settings {
+            rewrite_mode: "bogus".to_owned(),
+            ..Settings::default()
+        };
+        let err = s
+            .validate_editable()
+            .expect_err("неизвестный режим — ошибка");
+        assert!(
+            matches!(err, SettingsError::Invalid { .. }),
+            "получено: {err}"
+        );
+        assert!(err.to_string().contains("auto"), "подсказка режимов: {err}");
     }
 
     #[test]

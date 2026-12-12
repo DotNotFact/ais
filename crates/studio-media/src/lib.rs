@@ -27,6 +27,7 @@
 //! Таймауты/интервалы/ретраи в C# settings.json отсутствуют — в [`config::MediaConfig`]
 //! со значениями дословно C# (якоря в комментариях полей).
 
+pub mod claude;
 pub mod comfy;
 pub mod config;
 pub mod http;
@@ -36,6 +37,7 @@ pub mod tts;
 pub mod vram;
 pub mod ws;
 
+pub use claude::ClaudeCli;
 pub use comfy::{ComfyClient, ComfyError, ComfyProgress};
 pub use config::{LLM_KEEP_ALIVE_KEEP, LLM_KEEP_ALIVE_UNLOAD, MediaConfig};
 pub use http::{HttpClient, HttpError, SimpleResponse, StreamResponse};

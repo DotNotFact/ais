@@ -30,13 +30,22 @@
 //! `projects.json` на диске — вызывающая сторона (CLI/api; [`projects::load_registry`]).
 
 pub mod build_job;
+pub mod dict;
+pub mod graph;
+pub mod keep;
+pub mod lab;
+pub mod lesson;
 pub mod license;
 pub mod load;
 pub mod plugins;
 pub mod projects;
 pub mod recipe;
+pub mod refine;
+pub mod reviews;
 pub mod sandbox;
 pub mod settings;
+pub mod telemetry;
+pub mod voices;
 pub mod workflow_patch;
 
 pub use build_job::{

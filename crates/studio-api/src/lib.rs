@@ -56,10 +56,18 @@
 
 pub mod acp;
 pub mod endpoints;
+pub mod engine;
+pub mod film;
 pub mod guard;
+pub mod health;
 pub mod http;
 pub mod mcp;
 pub mod read;
+pub mod wishlist;
+pub mod worker;
+
+pub use wishlist::{WishError, WishItem, Wishlist};
+pub use worker::{EngineSink, SinkOutput, Step, Worker, WorkerError};
 
 pub use read::{
     ApiError, BulkOutcome, BulkSkipped, ComponentInfo, KnownQueueStatus, LevelInfo, ProjectView,
@@ -70,4 +78,4 @@ pub use read::{
 // Типы очереди, которые фасад возвращает наружу (enqueue → [`ReadFacade::enqueue`]) и
 // которые принимает bulk (операции владельца, задача 6.2): UI называет их через api
 // (граница ui → core+theme+api; studio-queue ui не видит).
-pub use studio_queue::{BulkOp, QueueItem};
+pub use studio_queue::{BulkOp, MoveDir, QueueItem};

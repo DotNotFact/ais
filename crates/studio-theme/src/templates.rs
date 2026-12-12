@@ -13,7 +13,7 @@
 
 use crate::color::Color;
 use crate::tokens::{
-    ACCENT, DitherUse, OUTLINE_PX, Palette, RADIUS_MAX_PX, SHADOW_INNER_TOP, Status, Theme,
+    DitherUse, OUTLINE_PX, Palette, RADIUS_MAX_PX, SHADOW_INNER_TOP, Status, Theme,
 };
 
 // ---------------------------------------------------------------------------
@@ -355,8 +355,8 @@ impl Template {
                 block.dither = Some(DitherUse::Skeleton);
                 block.status = Some(Status::Pending.color(theme));
             }
-            // Навигация: активный = акцент (ПРОМПТ:188).
-            Self::Navigation(_) => block.accent = Some(ACCENT.primary),
+            // Навигация: активный = акцент темы (ПРОМПТ:188; v6 per-theme).
+            Self::Navigation(_) => block.accent = Some(palette.accent),
             // Card, Button, DialogList, EmptyState, RecipeCard, Tooltip:
             // доп. правил спецификация не задаёт — только базовые токены
             // (у тултипа задержка 240 мс живёт в самом шаблоне, ПРОМПТ:188).
@@ -406,7 +406,7 @@ pub struct ResolvedBlock {
     pub inner_top_shadow: bool,
     /// Внешняя тень — только всплывающие слои (тост; `RUST-STUDIO-ПРОМПТ.md:180`).
     pub shadow: bool,
-    /// Акцент (navigation active, progress fill) — `ACCENT.primary`.
+    /// Акцент (navigation active, progress fill) — акцент темы (`palette.accent`).
     pub accent: Option<Color>,
     /// Цвет статуса (queue item, error card, destructive confirm, skeleton).
     pub status: Option<Color>,
@@ -497,7 +497,7 @@ mod tests {
                 assert_eq!(block.border_px, 1);
                 if let Some(accent) = block.accent {
                     assert!(legal.contains(&accent), "accent {accent:?}");
-                    assert_eq!(accent, ACCENT.primary);
+                    assert_eq!(accent, Palette::for_theme(theme).accent);
                 }
                 if let Some(status) = block.status {
                     assert!(legal.contains(&status), "status {status:?}");

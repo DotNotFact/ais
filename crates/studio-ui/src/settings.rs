@@ -1,12 +1,13 @@
-//! Вкладка «Настройки» (задача 6.4): числа и пути из [`SettingsView`] — только чтение.
+//! Вкладка «Настройки» (задача 6.4 + правка 6.4b): числа и пути из [`SettingsView`].
 //!
 //! Правила (план восстановления `D:\AI\docs\TODO_PATH.md`, 6.4;
 //! `crates/studio-ui/AGENTS.md`):
 //! - все числа и пути — ТОЛЬКО из конфига ([`SettingsView`] — модель фасада); UI их не
 //!   вычисляет и не дублирует (числа — только из config, studio-rs/AGENTS.md);
-//! - только чтение: фасад — read-фасад (задача 6.0b), метода записи настроек нет; правка
-//!   настроек — отдельная задача (6.4b) с валидацией, атомарным сохранением и негативными
-//!   тестами (`TODO_PATH` 6.4: «любая изменяющая настройка проходит валидацию…»);
+//! - правка (6.4b): только `default_count` и `rewrite_mode` — через фасад
+//!   (`update_default_count`/`update_rewrite_mode`): валидация ядра → атомарная
+//!   запись → замена в памяти; отказ дословно в статус-строку. Остальные поля
+//!   read-only (пути производны, порт занят демоном);
 //! - `load_warning` показывается дословно: владелец видит причину, почему настройки взяты
 //!   по умолчанию, а не с диска (честность — не молчаливый фолбэк, Settings.cs:85).
 
@@ -18,6 +19,9 @@ use studio_api::SettingsView;
 pub struct SettingRow {
     /// Стабильный id элемента (`settings-row-<key>`) — headless-тесты и хоткеи.
     pub key: &'static str,
+    /// Группа экрана (v6: секции-карточки) — только заголовок-разделитель,
+    /// значения остаются read-only до задачи 6.4b.
+    pub group: &'static str,
     /// Подпись по-русски (как в C#-студии); это текст UI, не число из конфига.
     pub label: &'static str,
     /// Значение из модели (конфиг); UI его не вычисляет и не форматирует сверх `ToString`.
@@ -33,51 +37,61 @@ pub fn rows(view: &SettingsView) -> Vec<SettingRow> {
     vec![
         SettingRow {
             key: "ai-root",
+            group: "Пути",
             label: "Корень AI",
             value: view.ai_root.clone(),
         },
         SettingRow {
             key: "app-dir",
+            group: "Пути",
             label: "Папка app",
             value: view.app_dir.clone(),
         },
         SettingRow {
             key: "output-root",
+            group: "Пути",
             label: "Корень результатов",
             value: view.output_root.clone(),
         },
         SettingRow {
             key: "queue-file",
+            group: "Пути",
             label: "Файл очереди",
             value: view.queue_file.clone(),
         },
         SettingRow {
             key: "comfy-url",
+            group: "Движки и демон",
             label: "ComfyUI",
             value: view.comfy_url.clone(),
         },
         SettingRow {
             key: "ollama-url",
+            group: "Движки и демон",
             label: "Ollama",
             value: view.ollama_url.clone(),
         },
         SettingRow {
             key: "daemon-port",
+            group: "Движки и демон",
             label: "Порт демона",
             value: view.daemon_port.to_string(),
         },
         SettingRow {
             key: "llm-model",
+            group: "Модели",
             label: "Модель LLM",
             value: view.llm_model.clone(),
         },
         SettingRow {
             key: "rewrite-mode",
+            group: "Модели",
             label: "Режим переписчика",
             value: view.rewrite_mode.clone(),
         },
         SettingRow {
             key: "default-count",
+            group: "Модели",
             label: "Вариантов по умолчанию",
             value: view.default_count.to_string(),
         },

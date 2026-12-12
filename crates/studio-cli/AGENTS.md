@@ -1,6 +1,6 @@
 # studio-cli — правила крейта (scoped, hb п.11)
 
-- Бинарь `aistudio-rs`: `make | ps | selftest | mcp | acp | ui` — паритет UX сообщений с C#
+- Бинарь `aistudio-rs`: `make | ps | selftest | mcp | acp | ui | lab` — паритет UX сообщений с C#
   («QUEUED id», «ERROR …»); код возврата — паритет.
 - `mcp` (задача 7.5) — MCP-сервер на stdio: протокол в `studio_api::mcp`, здесь только
   `stdin.lock()`/`stdout.lock()`; stdout — только JSONL протокола, логи — в stderr
