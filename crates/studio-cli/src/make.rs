@@ -531,7 +531,7 @@ pub(crate) fn restore_job(v: &Value, s: &Settings, recipes: &[Recipe]) -> Restor
 }
 
 /// [`BuildContext`] на реальном диске (песочница живая: `AiRoot` + факты файлов).
-fn build_ctx<'a>(
+const fn build_ctx<'a>(
     recipes: &'a [Recipe],
     sandbox: &'a Sandbox<'a, DiskFacts>,
     existing: &'a [PathBuf],
@@ -664,7 +664,7 @@ fn flag(args: &[String], key: &str) -> bool {
 }
 
 /// C# `is { Length: > 0 }`: Some для непустой строки.
-fn nonempty(s: &str) -> Option<&str> {
+const fn nonempty(s: &str) -> Option<&str> {
     if s.is_empty() { None } else { Some(s) }
 }
 

@@ -886,7 +886,7 @@ impl ReadFacade {
     /// Системный флаг анимаций Windows (HKCU `AnimationsEnabled`, pixel-motion):
     /// false = reduced-motion (лоадер квантуется на границы стадий). Читается при старте.
     #[must_use]
-    pub fn animations_enabled(&self) -> bool {
+    pub const fn animations_enabled(&self) -> bool {
         self.animations_enabled
     }
 
@@ -5174,7 +5174,7 @@ fn build_request_from_payload(b: &Map<String, Value>) -> BuildRequest {
 }
 
 /// C#: `is { Length: > 0 }`: Some для непустой строки (образец — make.rs:559–561).
-fn nonempty(s: &str) -> Option<&str> {
+const fn nonempty(s: &str) -> Option<&str> {
     if s.is_empty() { None } else { Some(s) }
 }
 
@@ -7015,6 +7015,64 @@ mod tests {
         let tts_after = queue.find(&tts_item.id).expect("tts после сброса");
         assert_eq!(tts_after.payload["voiceId"], serde_json::json!(""));
         assert_eq!(tts_after.job.as_ref().expect("job").voice_name, None);
+    }
+
+    #[test]
+    fn cancel_returns_queue_error_when_tmp_unwritable() {
+        // cancel(): .tmp — каталог → Err(ApiError::Queue(Io)) наружу, статус в снимке
+        // фасада прежний (память не расходится с диском — откат в JobQueue::cancel).
+        let (_f, queue, facade) = full_setup("cancel-save-fails");
+        let item = facade.enqueue(&valid_payload()).expect("постановка");
+        let tmp = format!("{}.tmp", queue.file().to_string_lossy());
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let err = facade
+            .cancel(&item.id)
+            .expect_err("save должен упасть на каталог .tmp");
+        assert!(
+            matches!(&err, ApiError::Queue(QueueError::Io { .. })),
+            "{err:?}"
+        );
+        let snap = facade.queue_snapshot();
+        let row = snap
+            .rows
+            .iter()
+            .find(|r| r.id == item.id)
+            .expect("строка в снимке");
+        assert_eq!(
+            row.status,
+            QueueStatus::Known(KnownQueueStatus::Waiting),
+            "статус в снимке фасада прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+    }
+
+    #[test]
+    fn bulk_pause_returns_queue_error_when_tmp_unwritable() {
+        // bulk(Pause) по waiting-элементу: .tmp — каталог → Err(ApiError::Queue(Io))
+        // (edit зовёт save только при changed), статус в снимке фасада прежний.
+        let (_f, queue, facade) = full_setup("bulk-pause-save-fails");
+        let item = facade.enqueue(&valid_payload()).expect("постановка");
+        let tmp = format!("{}.tmp", queue.file().to_string_lossy());
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let err = facade
+            .bulk(BulkOp::Pause, std::slice::from_ref(&item.id), "")
+            .expect_err("save должен упасть на каталог .tmp");
+        assert!(
+            matches!(&err, ApiError::Queue(QueueError::Io { .. })),
+            "{err:?}"
+        );
+        let snap = facade.queue_snapshot();
+        let row = snap
+            .rows
+            .iter()
+            .find(|r| r.id == item.id)
+            .expect("строка в снимке");
+        assert_eq!(
+            row.status,
+            QueueStatus::Known(KnownQueueStatus::Waiting),
+            "статус в снимке фасада прежний (не paused)"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
     }
 
     #[test]

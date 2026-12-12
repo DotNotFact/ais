@@ -31,7 +31,7 @@ pub struct ClaudeCli {
 impl ClaudeCli {
     /// Клиент по настройкам студии (модель/усилие/exe — из конфига).
     #[must_use]
-    pub fn new(settings: Settings) -> Self {
+    pub const fn new(settings: Settings) -> Self {
         Self {
             settings,
             state: Mutex::new(ReadyState {

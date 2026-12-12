@@ -68,7 +68,7 @@ pub struct ChatOptions<'a> {
 impl ChatOptions<'_> {
     /// Дефолты C#: json=false, unload=false, без картинки и схемы, `num_ctx` из конфига.
     #[must_use]
-    pub fn new(cfg: &MediaConfig) -> Self {
+    pub const fn new(cfg: &MediaConfig) -> Self {
         Self {
             json: false,
             unload: false,

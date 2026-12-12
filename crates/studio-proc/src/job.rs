@@ -227,7 +227,7 @@ impl Job {
 
     /// Дескриптор задания (для отладки/расширений; владение остаётся у [`Job`]).
     #[must_use]
-    pub fn handle(&self) -> HANDLE {
+    pub const fn handle(&self) -> HANDLE {
         self.handle
     }
 

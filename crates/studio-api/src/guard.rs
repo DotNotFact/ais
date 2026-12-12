@@ -72,7 +72,7 @@ impl Policy {
 
     /// Строка для журнала/диагностики.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ask => "ask",
             Self::Never => "never",
@@ -156,7 +156,7 @@ impl Guard {
 
     /// Политика разрешений.
     #[must_use]
-    pub fn policy(&self) -> Policy {
+    pub const fn policy(&self) -> Policy {
         self.policy
     }
 

@@ -19,8 +19,30 @@ use std::time::Duration;
 use serde_json::Value;
 use studio_core::Settings;
 
-/// Сколько ждать ответа, если конфиг задал неположительный `ApiTimeoutSec`.
-const FALLBACK_TIMEOUT_SEC: u64 = 5;
+use crate::http::request::Limits;
+
+/// Запас на гонку с серверным бюджетом обработчика (см. [`bridge_timeout`]).
+const HANDLER_RACE_MARGIN: Duration = Duration::from_secs(2);
+
+/// Таймаут моста: `max(api_timeout_sec, api_handler_timeout_sec) + 2 с`, обе величины —
+/// после нормализации [`Limits::from_settings`] (≤ 0 → дефолты `Settings::default`:
+/// 5 с / 30 с; раньше клиент брал только `api_timeout_sec` и ≤ 0 ужимал в `max(1)`).
+///
+/// Зачем `max` с handler-бюджетом: бюджет обработчика на сервере — `api_handler_timeout_sec`
+/// (30 с по умолчанию; превышение → 503, `http/router.rs` `run_handler`), а лёгкий
+/// `api_timeout_sec` (5 с) — лишь сокетный/parse-таймаут сервера. Тяжёлый `BuildJob`
+/// дольше 5 с клиент раньше обрекал на собственный таймаут, хотя сервер доходил до
+/// `enqueue`: задача оказывалась в очереди при ошибке у агента, повтор — дубль.
+/// Эталон C# — `Mcp.cs:15`: `HttpClient.Timeout = 30 с` (та же величина, что handler-бюджет).
+/// Запас 2 с — на гонку ровно на границе handler-бюджета: серверный 503 end-to-end (поток →
+/// канал → запись ответа → чтение клиентом) обязан успеть дойти до моста, пока мост ещё ждёт.
+fn bridge_timeout(settings: &Settings) -> Duration {
+    let limits = Limits::from_settings(settings);
+    limits
+        .io_timeout
+        .max(limits.handler_timeout)
+        .saturating_add(HANDLER_RACE_MARGIN)
+}
 
 /// Сколько раз и с каким шагом ждать поднятия демона (Mcp.cs:321–328: 30 × 500 мс).
 const AUTOSTART_POLLS: u32 = 30;
@@ -57,31 +79,29 @@ pub struct Client {
 }
 
 impl Client {
-    /// Клиент по настройкам студии: порт и таймаут — из конфига (AGENTS.md: числа
-    /// не хардкодятся; `ApiTimeoutSec` — то же число, что у сервера на весь запрос).
+    /// Клиент по настройкам студии: порт — из конфига (AGENTS.md: числа не хардкодятся);
+    /// таймаут — [`bridge_timeout`] (покрывает серверный handler-бюджет + запас на 503).
     #[must_use]
     pub fn new(settings: &Settings) -> Self {
-        let secs = u64::try_from(settings.api_timeout_sec).unwrap_or(FALLBACK_TIMEOUT_SEC);
         Self {
             addr: SocketAddr::from((Ipv4Addr::LOCALHOST, settings.daemon_port)),
-            timeout: Duration::from_secs(secs.max(1)),
+            timeout: bridge_timeout(settings),
         }
     }
 
-    /// Клиент на явный адрес — тесты (живой демон на ephemeral-порту); таймаут — из
-    /// настроек, чтобы тест не зависал на битом конфиге.
+    /// Клиент на явный адрес — тесты (живой демон на ephemeral-порту); таймаут — тот же
+    /// [`bridge_timeout`], чтобы тест не зависал на битом конфиге.
     #[must_use]
     pub fn at(addr: SocketAddr, settings: &Settings) -> Self {
-        let secs = u64::try_from(settings.api_timeout_sec).unwrap_or(FALLBACK_TIMEOUT_SEC);
         Self {
             addr,
-            timeout: Duration::from_secs(secs.max(1)),
+            timeout: bridge_timeout(settings),
         }
     }
 
     /// Адрес, на который смотрит клиент (лог/диагностика).
     #[must_use]
-    pub fn addr(&self) -> SocketAddr {
+    pub const fn addr(&self) -> SocketAddr {
         self.addr
     }
 
@@ -280,6 +300,30 @@ mod tests {
     fn url_encode_escapes_non_id_chars() {
         assert_eq!(url_encode("8cd10000"), "8cd10000", "id как есть");
         assert_eq!(url_encode("a b&c"), "a%20b%26c");
+    }
+
+    /// Таймаут моста = `max(api, handler)` после нормализации `Limits` (≤ 0 → дефолты
+    /// 5/30) + 2 с запаса на гонку с серверным 503 (см. `bridge_timeout`).
+    #[test]
+    fn timeout_covers_handler_budget_plus_margin() {
+        let cases: [(i32, i32, u64); 5] = [
+            (5, 30, 32),  // дефолты: handler-бюджет 30 с + запас 2 с
+            (60, 30, 62), // api > handler: берётся api + запас
+            (5, 0, 32),   // handler ≤ 0 → дефолт 30 → 32 (не max(1))
+            (5, 5, 7),    // равные бюджеты + запас
+            (0, 0, 32),   // оба ≤ 0 → дефолты 5/30 → 32 (асимметрия «0 → 1» устранена)
+        ];
+        for (api, handler, expected) in cases {
+            let mut settings = Settings::default();
+            settings.api_timeout_sec = api;
+            settings.api_handler_timeout_sec = handler;
+            let client = Client::new(&settings);
+            assert_eq!(
+                client.timeout,
+                Duration::from_secs(expected),
+                "api_timeout_sec={api}, api_handler_timeout_sec={handler}"
+            );
+        }
     }
 
     #[test]

@@ -127,7 +127,7 @@ pub struct Request {
 impl Request {
     /// Метод запроса.
     #[must_use]
-    pub fn method(&self) -> &Method {
+    pub const fn method(&self) -> &Method {
         &self.method
     }
 

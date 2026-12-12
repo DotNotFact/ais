@@ -3,8 +3,8 @@
 //!
 //! Сервер: поток на соединение, пишет каждый запрос в лог, отвечает по решателю
 //! (JSON/текст/WS-кадры). Считает одновременные соединения (`max_concurrent`) — для
-//! проверки серилизации VRAM-мьютекса. WS-рукопожатие — через `studio_media::ws::ws_accept_key`
-//! (тот же код, что у клиента, — RFC 6455 сверяется юнит-тестом в ws.rs).
+//! проверки серилизации VRAM-мьютекса. WS-рукопожатие — через независимую реализацию в этом же файле (см. `oracle_ws_accept_key`)
+//! (известный баг «харнесс WS цикличность»: общий с клиентом код не ловил бы сломанный accept).
 // Общие хелперы модуля нужны не всем тест-бинарям — dead_code здесь не ошибка.
 #![allow(dead_code)]
 
@@ -60,7 +60,7 @@ impl Reply {
     }
 
     /// WS-upgrade: 101 + кадры; `hold` — не закрывать соединение после кадров.
-    pub fn ws(frames: Vec<Vec<u8>>, hold: bool) -> Self {
+    pub const fn ws(frames: Vec<Vec<u8>>, hold: bool) -> Self {
         Self {
             status: 101,
             body: Vec::new(),
@@ -156,6 +156,163 @@ impl Drop for TestServer {
     }
 }
 
+/// Независимый «оракул» `Sec-WebSocket-Accept` для тест-сервера (known-bugs,
+/// «харнесс WS цикличность»): раньше харнесс считал accept той же публичной
+/// `studio_media::ws::ws_accept_key`, что и клиент под тестом, — сломанный
+/// accept-key интеграционными тестами не ловился (сервер и клиент ошибались
+/// одинаково и соглашались). Поэтому здесь своя реализация SHA-1 (RFC 3174)
+/// и base64 (RFC 4648) с другой структурой кода, чем в `src/ws.rs`, и GUID,
+/// записанный независимо. Самопроверка векторами RFC — в [`oracle_self_check`]:
+/// опечатка в этой реализации упадёт громко, а не продублирует продовую.
+const ORACLE_WS_GUID: &str = concat!("258EAFA5-E914-", "47DA-95CA-", "C5AB0DC85B11");
+
+fn oracle_ws_accept_key(key: &str) -> String {
+    oracle_self_check();
+    oracle_accept_unchecked(key)
+}
+
+fn oracle_accept_unchecked(key: &str) -> String {
+    let mut material = key.as_bytes().to_vec();
+    material.extend_from_slice(ORACLE_WS_GUID.as_bytes());
+    oracle_base64_encode(&oracle_sha1(&material))
+}
+
+/// Самопроверка оракула по внешним векторам (один раз на процесс): RFC 6455 §1.3
+/// и SHA-1("abc") из RFC 3174.
+fn oracle_self_check() {
+    static CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    CHECKED.get_or_init(|| {
+        assert_eq!(
+            oracle_hex(&oracle_sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d",
+            "оракул SHA-1 не сошёлся с вектором RFC 3174"
+        );
+        assert_eq!(
+            oracle_accept_unchecked("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+            "оракул accept-key не сошёлся с примером RFC 6455 §1.3"
+        );
+    });
+}
+
+fn oracle_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// SHA-1 по RFC 3174, независимая структура: паддинг арифметикой итоговой
+/// длины, расписание сообщения — кольцевой буфер на 16 слов (не массив на 80,
+/// как в `src/ws.rs`), рабочие переменные — по индексам состояния.
+fn oracle_sha1(data: &[u8]) -> [u8; 20] {
+    let mut state: [u32; 5] = [
+        0x6745_2301,
+        0xEFCD_AB89,
+        0x98BA_DCFE,
+        0x1032_5476,
+        0xC3D2_E1F0,
+    ];
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let padded_len = ((data.len() + 8) / 64 + 1) * 64;
+    let mut padded = vec![0u8; padded_len];
+    padded[..data.len()].copy_from_slice(data);
+    padded[data.len()] = 0x80;
+    padded[padded_len - 8..].copy_from_slice(&bit_len.to_be_bytes());
+
+    for block in padded.chunks_exact(64) {
+        // Кольцевой буфер: слот i отдаёт W[i] и далее W[i+16], W[i+32], …
+        let mut ring = [0u32; 16];
+        for (slot, word) in ring.iter_mut().enumerate() {
+            *word = u32::from_be_bytes([
+                block[slot * 4],
+                block[slot * 4 + 1],
+                block[slot * 4 + 2],
+                block[slot * 4 + 3],
+            ]);
+        }
+        let (mut v0, mut v1, mut v2, mut v3, mut v4) =
+            (state[0], state[1], state[2], state[3], state[4]);
+        for step in 0..80usize {
+            let word = if step < 16 {
+                ring[step]
+            } else {
+                let expanded = (ring[(step - 3) & 15]
+                    ^ ring[(step - 8) & 15]
+                    ^ ring[(step - 14) & 15]
+                    ^ ring[step & 15])
+                    .rotate_left(1);
+                ring[step & 15] = expanded;
+                expanded
+            };
+            let (round_fn, konst) = if step < 20 {
+                ((v1 & v2) | (!v1 & v3), 0x5A82_7999u32)
+            } else if step < 40 {
+                (v1 ^ v2 ^ v3, 0x6ED9_EBA1)
+            } else if step < 60 {
+                ((v1 & v2) | (v1 & v3) | (v2 & v3), 0x8F1B_BCDC)
+            } else {
+                (v1 ^ v2 ^ v3, 0xCA62_C1D6)
+            };
+            let next = v0
+                .rotate_left(5)
+                .wrapping_add(round_fn)
+                .wrapping_add(v4)
+                .wrapping_add(konst)
+                .wrapping_add(word);
+            v4 = v3;
+            v3 = v2;
+            v2 = v1.rotate_left(30);
+            v1 = v0;
+            v0 = next;
+        }
+        state[0] = state[0].wrapping_add(v0);
+        state[1] = state[1].wrapping_add(v1);
+        state[2] = state[2].wrapping_add(v2);
+        state[3] = state[3].wrapping_add(v3);
+        state[4] = state[4].wrapping_add(v4);
+    }
+
+    let mut digest = [0u8; 20];
+    for (i, word) in state.iter().enumerate() {
+        digest[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    digest
+}
+
+/// base64 по RFC 4648 (§4, стандартный алфавит), независимая структура:
+/// потоковый битовый аккумулятор (секстеты выдаются по мере накопления битов),
+/// а не нарезка по тройкам байтов, как в `src/ws.rs`.
+fn oracle_base64_encode(data: &[u8]) -> String {
+    const DICTIONARY: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    let mut acc: u32 = 0;
+    let mut pending: u32 = 0; // битов в аккумуляторе, ещё не выданных секстетом
+    for &byte in data {
+        acc = (acc << 8) | u32::from(byte);
+        pending += 8;
+        while pending >= 6 {
+            pending -= 6;
+            let idx = ((acc >> pending) & 0x3F) as usize;
+            out.push(char::from(DICTIONARY[idx]));
+        }
+        acc &= (1u32 << pending) - 1;
+    }
+    if pending > 0 {
+        let idx = ((acc << (6 - pending)) & 0x3F) as usize;
+        out.push(char::from(DICTIONARY[idx]));
+        // Остаток 2 бита — был 1 байт (нужны два паддинга), 4 бита — 2 байта (один)
+        out.push('=');
+        if pending == 2 {
+            out.push('=');
+        }
+    }
+    out
+}
+
 fn handle_conn(
     mut stream: TcpStream,
     requests: &Mutex<Vec<RecordedRequest>>,
@@ -214,7 +371,7 @@ fn handle_conn(
             .find(|(n, _)| n == "sec-websocket-key")
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
-        let accept = studio_media::ws::ws_accept_key(&key);
+        let accept = oracle_ws_accept_key(&key);
         let resp = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
         );

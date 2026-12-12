@@ -25,7 +25,7 @@ fn node_text(value: Option<&Value>) -> String {
 }
 
 /// Движок как в recipes.json (C# строка; enum serde lowercase).
-fn engine_label(engine: Engine) -> &'static str {
+const fn engine_label(engine: Engine) -> &'static str {
     match engine {
         Engine::Comfy => "comfy",
         Engine::Tts => "tts",
@@ -36,7 +36,7 @@ fn engine_label(engine: Engine) -> &'static str {
 }
 
 /// Kind как подпапка output (C# строка kind, 3d — строчными).
-fn kind_label(kind: Kind) -> &'static str {
+const fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Images => "Images",
         Kind::Videos => "Videos",

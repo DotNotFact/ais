@@ -81,7 +81,7 @@ pub struct Watchdog {
 impl Watchdog {
     /// Создать watchdog с конфиг-числами (дефолты и переопределения — `settings.json`).
     #[must_use]
-    pub fn new(cfg: ProcConfig) -> Self {
+    pub const fn new(cfg: ProcConfig) -> Self {
         Self {
             cfg,
             tracked: Vec::new(),

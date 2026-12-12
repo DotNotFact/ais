@@ -90,7 +90,7 @@ impl HttpError {
     ///
     /// [`HttpError::PortInUse`] — bind-time ошибка: на проводе не появляется (status не вызывается).
     #[must_use]
-    pub fn status(&self) -> u16 {
+    pub const fn status(&self) -> u16 {
         match self {
             Self::BadRequest(_) | Self::BadJsonBody(_) => 400,
             Self::HeadersTooLarge(_) => 431,

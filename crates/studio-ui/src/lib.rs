@@ -279,29 +279,29 @@ impl Shell {
 
     /// Текущий раздел.
     #[must_use]
-    pub fn tab(&self) -> Tab {
+    pub const fn tab(&self) -> Tab {
         self.tab
     }
 
     /// Текущая тема.
     #[must_use]
-    pub fn theme(&self) -> Theme {
+    pub const fn theme(&self) -> Theme {
         self.theme
     }
 
     /// Палитра текущей темы (единственный источник цветов UI).
     #[must_use]
-    pub fn palette(&self) -> Palette {
+    pub const fn palette(&self) -> Palette {
         Palette::for_theme(self.theme)
     }
 
     /// Выбрать раздел (то же, что клик по навигации).
-    pub fn select(&mut self, tab: Tab) {
+    pub const fn select(&mut self, tab: Tab) {
         self.tab = tab;
     }
 
     /// Переключить тему.
-    pub fn toggle_theme(&mut self) {
+    pub const fn toggle_theme(&mut self) {
         self.theme = match self.theme {
             Theme::Dark => Theme::Light,
             Theme::Light => Theme::Dark,
@@ -309,7 +309,7 @@ impl Shell {
     }
 
     /// Установить тему явно (Home/End у переключателя).
-    pub fn set_theme(&mut self, theme: Theme) {
+    pub const fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
     }
 
@@ -504,7 +504,7 @@ fn initial_selections(facade: &ReadFacade) -> (String, String) {
 }
 
 /// Статус строки очереди в языке темы (лампа: один цвет — один смысл).
-fn row_status(status: &QueueStatus) -> Status {
+const fn row_status(status: &QueueStatus) -> Status {
     match status {
         QueueStatus::Known(KnownQueueStatus::Running) => Status::Generating,
         QueueStatus::Known(KnownQueueStatus::Done) => Status::Ok,

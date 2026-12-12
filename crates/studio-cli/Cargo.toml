@@ -32,6 +32,10 @@ studio-media = { path = "../studio-media" }
 # queue.json — тот же serde_json, что у studio-queue; preserve_order — порядок ключей
 # payload как у C# JsonObject (System.Text.Json.Nodes хранит порядок вставки).
 serde_json = { version = "1", features = ["preserve_order"] }
+# FilmTest секции 0 (selftest): run_steps асинхронен — локальный Runtime::block_on
+# вокруг вызовов; CancellationToken в сигнатуре FilmStepDef — tokio_util (как у studio-api).
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio-util = "0.7"
 # Ctrl+C в --wait (exit 130): обработчик консоли Windows (SetConsoleCtrlHandler).
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 

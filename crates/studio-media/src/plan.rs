@@ -50,7 +50,7 @@ pub const JUDGE: &[VramAction] = &[VramAction::FreeComfy];
 /// - `film` → [`UnloadLlm`] (Program.cs:741; GPU-шаги урока берут `Live.Gate` поштучно —
 ///   Film.cs:18, Program.cs:390–392).
 #[must_use]
-pub fn vram_actions(engine: Engine) -> &'static [VramAction] {
+pub const fn vram_actions(engine: Engine) -> &'static [VramAction] {
     match engine {
         Engine::None => &[],
         Engine::Comfy | Engine::Mesh | Engine::Film => &[VramAction::UnloadLlm],
@@ -68,7 +68,7 @@ pub struct EnginePlan {
 /// План для [`BuiltJob`] (по `recipe.engine`). Исполнение (HTTP/процессы) — воркер очереди;
 /// см. документацию модуля.
 #[must_use]
-pub fn plan(job: &BuiltJob) -> EnginePlan {
+pub const fn plan(job: &BuiltJob) -> EnginePlan {
     let engine = job.recipe.engine;
     EnginePlan {
         engine,

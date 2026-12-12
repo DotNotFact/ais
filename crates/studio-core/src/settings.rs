@@ -631,7 +631,7 @@ fn stamp_utc(now: SystemTime) -> String {
 /// календарную арифметику дат). В либе не используется — обратная проверка [`civil_from_days`]
 /// в тестах roundtrip.
 #[cfg(test)]
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;
     let yoe = year - era * 400;
@@ -642,7 +642,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Обратный ход `days_from_civil`: (год, месяц, день).
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+const fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
     let doe = days - era * 146_097;

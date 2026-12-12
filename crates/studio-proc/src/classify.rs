@@ -44,7 +44,7 @@ pub enum Role {
 impl Role {
     /// Имя роли — дословно из Procs.cs:56–69 (порядок — parity-map:143).
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub const fn as_str(&self) -> &'static str {
         match self {
             Role::ComfyUi => "ComfyUI",
             Role::VoiceOver => "Озвучка",
@@ -66,7 +66,7 @@ impl Role {
 /// Для `Ollama` уточнение зависит от процесса (значок трее / раннер / сервер) —
 /// [`classify`] возвращает его вместе с ролью; этот метод — дефолтная формулировка.
 #[must_use]
-pub fn describe(role: Role) -> &'static str {
+pub const fn describe(role: Role) -> &'static str {
     match role {
         Role::ComfyUi => "сервер генерации картинок/видео/3D",
         Role::VoiceOver => "Qwen3-TTS говорит, Whisper проверяет дубли",

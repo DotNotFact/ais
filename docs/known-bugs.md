@@ -26,7 +26,7 @@
 | CLI make пишет queue.json напрямую | **закрыт** — реализован (7.4: make → `POST /api/run` живому демону, гонка Load+Add снята) | — | — |
 | studio-media прогресс чужой prompt_id | принять как совместимость/отклонение (решение 08.12: влияние = шум прогресса, не данных) | studio-media | не требуется (принято навсегда: решение 08.12 — отклонение зафиксировано) |
 | studio-media executing node=null | принять как совместимость/отклонение (решение 08.12: ложного прогресса нет) | studio-media | не требуется (принято навсегда: решение 08.12 — отклонение зафиксировано) |
-| харнесс WS цикличность | исправить до cutover (независимая реализация accept-key handshake; текущий щит — юнит-RFC-векторы; WS — живые движки, отложены до cutover правило 2) | studio-media | cutover / первое живое WS-подключение |
+| харнесс WS цикличность | **закрыт 12.12.2026** — независимый оракул accept-key в tests/common/mod.rs (волна 4) | studio-media | — |
 | Settings::load стирает неизвестные ключи | **ждёт решения владельца** (вилка: явный паритет C# vs lossless round-trip); текущее поведение = точный паритет C# (безопасно, пока Proc*-ключи не в settings.json); регрессия с Proc-ключами — follow-up при любом исходе | studio-core + владелец | cutover (защита данных) |
 
 Инварианты (не долги, поддерживаются): MCP/ACP/HTTP — одна очередь и одна песочница
@@ -82,7 +82,7 @@ whitelist аргументов + Origin/policy/watchdog + E2E.
   через Report() (Comfy.cs:282+295) — принятое отклонение от C# | `crates/studio-media/src/comfy.rs:686–690/753–755`
   (машина прогресса) | ложного прогресса нет; решение — decisions.md 08.12 | ревью 0b9328e1 MINOR-2;
   классификация вехи C: принять как совместимость/отклонение (решение 08.12)
-- [Open] харнесс WS цикличность: тест-сервер считает Sec-WebSocket-Accept той же публичной функцией,
+- [Closed] ~~харнесс WS цикличность: тест-сервер считает Sec-WebSocket-Accept той же публичной функцией~~ — **исход 12.12.2026 (волна 4):** независимый оракул `oracle_*` в `tests/common/mod.rs` (свой SHA-1/base64, самопроверка векторами RFC 6455 §1.3 и RFC 3174); продовый `ws_accept_key` теперь краснеет на интеграционных WS-тестах при поломке. Исходная запись: тест-сервер считал Sec-WebSocket-Accept той же публичной функцией,
   что и клиент под тестом (tests/common/mod.rs:217 и src/ws.rs:126–133) — интеграционные WS-тесты не
   могут поймать сломанный accept-key/SHA-1; единственный щит — юнит-RFC-векторы
   (sha1_rfc3174_vectors, ws_accept_matches_rfc6455_example — поймали опечатку h2 0x98BA_CDFE против
@@ -117,23 +117,34 @@ C#-эталону прежде чем чинить (урок сессии: ча�
   Ollama-опроса — при реализации health-check, уже в TODO studio-proc deferred).
 - **Остаточные находки — ниже (триаж с владельцем/триггером).**
 
-- [Open] Мосты (MCP/CLI → демон) берут таймаут из `ApiTimeoutSec` (дефолт 5с), а бюджет
-  обработчика демона — `ApiHandlerTimeoutSec` (дефолт 30с): клиент сдаётся раньше серверного
+- [Closed] ~~Мосты (MCP/CLI → демон) берут таймаут из `ApiTimeoutSec` (дефолт 5с), а бюджет
+  обработчика демона — `ApiHandlerTimeoutSec` (дефолт 30с)~~ — **исход 12.12.2026 (волна 4):**
+  таймаут клиента = `max(io, handler) + 2 с` после нормализации `Limits::from_settings`
+  (паритет C# Mcp.cs:15; асимметрия «0 → 1с» устранена; тест `timeout_covers_handler_budget_plus_margin`).
+  Серверные сокетные 5 с не тронуты. Исходная запись: клиент сдавался раньше серверного
   бюджета → при тяжёлом BuildJob (>5с) таймаут клиента, но задача всё равно ставится → риск
-  дубля при повторе (watchdog спасёт лишь после лимита одинаковых вызовов). C# Mcp.cs:15 — 30с.
-  | `crates/studio-api/src/http/client.rs:64`, `crates/studio-core/src/settings.rs:274-275` |
-  выровнять таймаут клиента с бюджетом обработчика (config/trade-off — UX-ожидание клиента) |
-  классификация баг-ханта: ждёт решения владельца/тимлида (паритет C# — 30с); владелец studio-api;
-  триггер — первый тяжёлый BuildJob (>5с) или решение о таймаутах мостов
-- [Open] Пути ошибок не покрыты тестами: `JobQueue::save` (сбой записи .tmp / rename main→.bak),
-  `ReadFacade::bulk`/`cancel` (ветка `ApiError::Queue`) — тесты только success-пути. Моки banned
-  (AGENTS.md корня), инъекция сбоя диска без моков нетривиальна. | `crates/studio-queue/src/queue.rs`
-  save, `crates/studio-api/src/read.rs` bulk/cancel | тесты путей ошибок требуют инъекции сбоя
-  (сбойный sink / readonly-раздел) | классификация баг-ханта: пробел покрытия (MINOR); владелец
-  studio-queue/studio-api; триггер — фаза 8 (selftest) или реальный сбой
-- [Open] `sandbox::under` (studio-core): корень-диск («D:\») как root песочницы никогда не
-  совпадает (C# TrimEnd-семантика, Program.cs:220) — ТЕОРЕТИЧЕСКИЙ edge: roots песочницы =
-  OutputRoot + outputRoot проектов (подкаталоги), корень-диск недостижим на практике. |
-  `crates/studio-core/src/sandbox.rs` under() | при недостижимости не чинить; если корень-диск
-  станет root — вернуться (TrimEnd-префикс) | классификация баг-ханта: теоретический edge (MINOR);
-  владелец studio-core; триггер — появление корня-диска как sandbox-root
+  дубля при повторе (watchdog спасёт лишь после лимита одинаковых вызовов).
+  | `crates/studio-api/src/http/client.rs`, `crates/studio-core/src/settings.rs` | закрыто — см. исход выше |
+  классификация баг-ханта: закрыт реализацией 12.12.2026 (решение тимлида: паритет C# 30 с)
+  | `crates/studio-api/src/http/client.rs:39-44` |
+  остаточный кейс (принят): демон принимает TCP и молчит — `ensure_daemon` ждёт дольше (health-поллинг); мёртвый демон — отказ мгновенный
+- [Closed] ~~Пути ошибок не покрыты тестами: `JobQueue::save` (сбой записи .tmp / rename main→.bak),
+  `ReadFacade::bulk`/`cancel` (ветка `ApiError::Queue`)~~ — **исход 12.12.2026 (волны 3–4):**
+  инъекция сбоя без моков — каталог `.tmp` на месте файла и непустой каталог `.bak`
+  (тесты `cancel_`/`edit_rolls_back_when_save_fails`, `add_rolls_back_when_save_fails`,
+  `cancel_returns_queue_error_when_tmp_unwritable`, `bulk_pause_returns_queue_error_when_tmp_unwritable`);
+  заодно закрыт откат мутаций cancel/edit/add при Err(save) под одним замком (`save_locked`).
+  | `crates/studio-queue/src/queue.rs`, `crates/studio-api/src/read.rs` | закрыто — см. исход выше |
+  классификация баг-ханта: закрыт; владелец studio-queue/studio-api
+- [Open] Прочие мутаторы очереди без отката при Err(save): `set_hold`, `mark_running/done/error`,
+  `start/pause/resume_item/try_claim/move_item/remove/clear_finished` мутируют память и зовут
+  `save()?` — при сбое записи Err наружу, но память расходится с диском (тот же класс, что
+  починен для add/cancel/edit). Найдено ревью волны 4 (MINOR, вне scope). |
+  `crates/studio-queue/src/queue.rs` | лечение: тот же приём (снапшот + `save_locked` под замком)
+  | классификация: пробел согласованности (MINOR); владелец studio-queue; триггер — следующий срез очереди или реальный сбой save
+- [Closed] ~~`sandbox::under` (studio-core): корень-диск («D:\») как root песочницы никогда не
+  совпадает (C# TrimEnd-семантика, Program.cs:220)~~ — **исход 12.12.2026 (волна 4):** TrimEnd
+  корня + граница-разделитель по C#-канону PathCheck.cs:12; корень диска и UNC-шара покрыты
+  тестами (`under_disk_root`, `under_unc_share_root`), граница «D:\AI vs D:\AI2» — стражем;
+  корень из одних разделителей — fail-closed guard. |
+  `crates/studio-core/src/sandbox.rs` under() | закрыто — см. исход выше | классификация баг-ханта: закрыт

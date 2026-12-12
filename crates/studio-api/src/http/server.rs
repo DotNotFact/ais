@@ -75,7 +75,7 @@ impl HttpServer {
 
     /// Забиненный адрес (`127.0.0.1:<порт>`) — для логов демона и тестов.
     #[must_use]
-    pub fn local_addr(&self) -> SocketAddr {
+    pub const fn local_addr(&self) -> SocketAddr {
         self.addr
     }
 

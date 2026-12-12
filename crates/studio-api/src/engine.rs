@@ -46,7 +46,7 @@ impl MediaEngineSink {
 
     /// Синк с явной конфигурацией адаптеров.
     #[must_use]
-    pub fn with_config(settings: Settings, cfg: MediaConfig) -> Self {
+    pub const fn with_config(settings: Settings, cfg: MediaConfig) -> Self {
         Self { settings, cfg }
     }
 
@@ -821,7 +821,7 @@ fn patch_variant(
 }
 
 /// Папка `output\<Kind>` по рецепту (C# Kind — строка папки; 3d — строчными).
-fn kind_folder(kind: studio_core::Kind) -> &'static str {
+const fn kind_folder(kind: studio_core::Kind) -> &'static str {
     match kind {
         studio_core::Kind::Images => "Images",
         studio_core::Kind::Videos => "Videos",

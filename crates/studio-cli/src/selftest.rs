@@ -94,6 +94,12 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
     if let Some(warning) = settings.load_warning() {
         eprintln!("Настройки: {warning}");
     }
+    // C# Settings.cs:120-121 (в Load): каталоги logs/runs — CLI-стартап обязан (TODO 3.4);
+    // отчёт selftest пишется в logs, без каталога прогон врал бы сам себе.
+    if let Err(err) = settings.ensure_dirs() {
+        eprintln!("ERROR {err}");
+        return 1;
+    }
     let mut rows: Vec<Row> = Vec::new();
     let push = |rows: &mut Vec<Row>, row: Row| {
         let mark = if row.skipped {
@@ -399,18 +405,287 @@ fn lab_test(_settings: &Settings) -> Result<String, String> {
     )
 }
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// Состояние фикстуры `FilmTest`. Дубль `film.rs` `tests::Fixture` (studio-api:355):
+/// cfg(test)-фикстура api видна только внутри api, а прод `run_steps` — настоящий.
+struct FilmFixture {
+    dir: PathBuf,
+    gate: studio_media::VramMutex,
+    slow: AtomicBool,
+    pause: AtomicBool,
+    r1: AtomicUsize,
+    r2: AtomicUsize,
+    r3: AtomicUsize,
+}
+
+/// Один шаг `FilmTest` (`FilmStep`, SelfTest.cs:525–530): a/b держат гейт, c — нет.
+struct FilmFakeStep {
+    kind: u8,
+    dir: PathBuf,
+    state: Arc<FilmFixture>,
+}
+
+impl FilmFakeStep {
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+    fn outputs(&self) -> Vec<PathBuf> {
+        match self.kind {
+            0 => vec![self.file("a")],
+            1 => vec![self.file("b")],
+            _ => vec![self.file("c")],
+        }
+    }
+    fn inputs(&self) -> Vec<PathBuf> {
+        match self.kind {
+            1 => vec![self.file("a")],
+            2 => vec![self.file("b")],
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl studio_api::film::FilmStepDef for FilmFakeStep {
+    fn name(&self) -> &str {
+        match self.kind {
+            0 => "a",
+            1 => "b",
+            _ => "c",
+        }
+    }
+    fn label(&self) -> &str {
+        match self.kind {
+            0 => "шаг 1",
+            1 => "шаг 2",
+            _ => "шаг 3",
+        }
+    }
+    fn gpu(&self) -> bool {
+        self.kind != 2
+    }
+    fn weight(&self) -> f64 {
+        1.0
+    }
+    fn done(&self) -> bool {
+        studio_api::film::fresh(&self.outputs(), &self.inputs())
+    }
+    // RPITIT-трейт связывает все заимствования одним 'a; async fn этого не выражает (E0521).
+    #[allow(clippy::manual_async_fn)]
+    fn run<'a>(
+        &'a self,
+        report: &'a studio_api::film::ProgressFn<'a>,
+        cancel: &'a tokio_util::sync::CancellationToken,
+    ) -> impl std::future::Future<Output = Result<(), String>> + 'a {
+        async move {
+            match self.kind {
+                0 => {
+                    let count = self.state.r1.fetch_add(1, Ordering::Relaxed) + 1;
+                    std::fs::write(self.file("a"), "1").map_err(|e| e.to_string())?;
+                    if count == 1 {
+                        self.state.pause.store(true, Ordering::Relaxed);
+                    }
+                    Ok(())
+                }
+                1 => {
+                    self.state.r2.fetch_add(1, Ordering::Relaxed);
+                    report("1/2", 0.5);
+                    if self.state.slow.load(Ordering::Relaxed) {
+                        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                    }
+                    let _ = cancel;
+                    std::fs::write(self.file("b"), "2").map_err(|e| e.to_string())?;
+                    Ok(())
+                }
+                _ => {
+                    self.state.r3.fetch_add(1, Ordering::Relaxed);
+                    std::fs::write(self.file("c"), "3").map_err(|e| e.to_string())?;
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+/// Порт C# `FilmTest` (SelfTest.cs:516–552): движок ролика на фиктивных шагах —
+/// мягкая пауза после шага 1, «стоп сейчас» посреди шага 2, продолжение без
+/// пересчёта готового, готовое не пересчитывается, изменённый вход → пересчёт.
+/// Секция 0 синхронна, `run_steps` асинхронен: локальный `Runtime::block_on`.
+fn film_test(settings: &Settings) -> Result<String, String> {
+    let state = Arc::new(FilmFixture {
+        dir: temp_dir("film"),
+        gate: studio_media::VramMutex::new(settings.vram_mutex_gb),
+        slow: AtomicBool::new(false),
+        pause: AtomicBool::new(false),
+        r1: AtomicUsize::new(0),
+        r2: AtomicUsize::new(0),
+        r3: AtomicUsize::new(0),
+    });
+    let runtime =
+        tokio::runtime::Runtime::new().map_err(|e| format!("рантайм FilmTest не поднялся: {e}"))?;
+    runtime.block_on(film_scenario(state))
+}
+
+/// Асинхронная часть `FilmTest`: пять прогонов `run_steps` по C# SelfTest.cs:533–550.
+#[allow(clippy::too_many_lines)] // Линейный сценарий пяти прогонов — порядок и есть проверка (C# FilmTest целиком).
+async fn film_scenario(state: Arc<FilmFixture>) -> Result<String, String> {
+    use studio_api::film::{FilmRunError, run_steps};
+    use studio_queue::StepState;
+    use tokio_util::sync::CancellationToken;
+    let defs: Vec<FilmFakeStep> = (0_u8..3)
+        .map(|kind| FilmFakeStep {
+            kind,
+            dir: state.dir.clone(),
+            state: Arc::clone(&state),
+        })
+        .collect();
+    let mut steps_state: Vec<StepState> = Vec::new();
+    let save = |_steps: &[StepState]| {};
+    let pause_after = || state.pause.load(Ordering::Relaxed);
+
+    // 1) Мягкая пауза после шага 1 (SelfTest.cs:533).
+    let first = run_steps(
+        &mut steps_state,
+        &defs,
+        &save,
+        Some(&state.gate),
+        &CancellationToken::new(),
+        &pause_after,
+        None,
+    )
+    .await;
+    check(
+        first == Err(FilmRunError::Paused)
+            && state.r1.load(Ordering::Relaxed) == 1
+            && state.r2.load(Ordering::Relaxed) == 0
+            && steps_state
+                .first()
+                .is_some_and(|step| step.status == "done"),
+        "мягкая пауза не встала после шага 1",
+    )?;
+
+    // 2) «Стоп сейчас» посреди медленного шага 2 (SelfTest.cs:536–541).
+    state.pause.store(false, Ordering::Relaxed);
+    state.slow.store(true, Ordering::Relaxed);
+    let cancel = CancellationToken::new();
+    let canceller = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        canceller.cancel();
+    });
+    let stopped = run_steps(
+        &mut steps_state,
+        &defs,
+        &save,
+        Some(&state.gate),
+        &cancel,
+        &pause_after,
+        None,
+    )
+    .await;
+    check(
+        stopped == Err(FilmRunError::Cancelled)
+            && steps_state
+                .get(1)
+                .is_some_and(|step| step.status == "paused")
+            && !state.dir.join("b").exists()
+            && state.gate.try_lock().is_ok(),
+        "«стоп сейчас» не оборвал шаг или не отпустил видеокарту",
+    )?;
+
+    // 3) Продолжение без пересчёта готового (SelfTest.cs:543–544).
+    state.slow.store(false, Ordering::Relaxed);
+    let ran = run_steps(
+        &mut steps_state,
+        &defs,
+        &save,
+        Some(&state.gate),
+        &CancellationToken::new(),
+        &pause_after,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let (r1, r2, r3) = (
+        state.r1.load(Ordering::Relaxed),
+        state.r2.load(Ordering::Relaxed),
+        state.r3.load(Ordering::Relaxed),
+    );
+    check(
+        ran == 2 && r1 == 1 && r2 == 2 && r3 == 1,
+        &format!("продолжение пересчитало готовое: шаг 1 — {r1} раз(а), выполнено {ran}"),
+    )?;
+
+    // 4) Готовая задача не пересчитывается (SelfTest.cs:545–546).
+    let ran = run_steps(
+        &mut steps_state,
+        &defs,
+        &save,
+        Some(&state.gate),
+        &CancellationToken::new(),
+        &pause_after,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    check(
+        ran == 0 && state.r1.load(Ordering::Relaxed) == 1 && state.r3.load(Ordering::Relaxed) == 1,
+        "готовая задача пересчиталась",
+    )?;
+
+    // 5) Вход шага 2 новее выхода — шаги 2 и 3 пересчитываются (SelfTest.cs:547–550).
+    let input_a = std::fs::OpenOptions::new()
+        .write(true)
+        .open(state.dir.join("a"))
+        .map_err(|e| e.to_string())?;
+    input_a
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .map_err(|e| e.to_string())?;
+    std::fs::remove_file(state.dir.join("c")).map_err(|e| e.to_string())?;
+    let ran = run_steps(
+        &mut steps_state,
+        &defs,
+        &save,
+        Some(&state.gate),
+        &CancellationToken::new(),
+        &pause_after,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    check(
+        ran == 2 && state.r1.load(Ordering::Relaxed) == 1,
+        "изменённый вход не пересчитал следующий шаг",
+    )?;
+    Ok("пауза после шага, «стоп сейчас» посреди шага (видеокарта отпущена), продолжение без пересчёта, изменённый вход → пересчёт".to_owned())
+}
+
 fn section0_checks() -> Vec<(&'static str, SectionCheck)> {
     vec![
         ("очередь: диск, группы, пауза", queue_test),
         ("очередь: массовая смена голоса и пауза", bulk_test),
         ("проекты: реестр, проект по теме", projects_test),
+        (
+            "ролик: пропуск готовых шагов, пауза, стоп сейчас",
+            film_test,
+        ),
         ("урок: конспект (Lesson.CondenseDoc)", lesson_condense_test),
         (
             "урок: сценарий, демо и props (Lesson.Parse)",
             lesson_parse_test,
         ),
         ("сравнение: пары голосов и наборы картинок", review_test),
+        ("3D: уровни детализации попадают в граф Pixal3D", mesh_test),
+        (
+            "«★ Важно»: автоуборка трогает только просроченное без штампа",
+            keep_test,
+        ),
+        (
+            "3D «Доработать»: находит промпт, концепт, сырой меш и советы по отчёту",
+            refine_test,
+        ),
         ("телеметрия: типы сбоев по тексту", telemetry_test),
+        ("песочница: кандидаты, cases и откат бэкапа", lab_test),
         (
             "аудит C1: рецепт без key пропускается, остальные грузятся",
             audit_c1_test,
@@ -424,9 +699,13 @@ fn section0_checks() -> Vec<(&'static str, SectionCheck)> {
             "аудит C6: Reviews.Prune очищает удалённые файлы из открытых ревью",
             audit_c6_test,
         ),
+        (
+            "N6: промпт проекта важнее общего app\\prompts",
+            n6_target_test,
+        ),
+        ("N6: promote привязан к SHA-256 кандидата", n6_promote_test),
+        ("N6: история запусков — mode и один kind", n6_telemetry_test),
         ("N3: у записи без файлов есть причина", n3_test),
-        ("песочница: кандидаты, cases и откат бэкапа", lab_test),
-        ("3D: уровни детализации попадают в граф Pixal3D", mesh_test),
     ]
 }
 
@@ -855,23 +1134,40 @@ fn projects_test(settings: &Settings) -> Result<String, String> {
 
 #[allow(clippy::too_many_lines)] // Сценарий C# LessonTest одним тестом (SelfTest.cs:554-587).
 fn lesson_parse_test(_settings: &Settings) -> Result<String, String> {
-    // Lesson.Parse/DemoLines/Props (SelfTest.cs:554-587): ссылки, транслит, кадры — без модели.
-    let files = vec![studio_core::lesson::SourceFile {
-        rel: "Program.cs".to_string(),
-        lines: [
-            "var counter = 0;",
-            "RunParallel(() => counter++);",
-            "",
-            "var gate = new Lock();",
-            "lock (gate)",
-            "{",
-            "    counter++;",
-            "}",
-        ]
-        .iter()
-        .map(|line| (*line).to_string())
-        .collect(),
-    }];
+    // Lesson.ProjectFiles (SelfTest.cs:557–562): настоящий обход temp-проекта —
+    // Program.cs с табами, файлы в bin/ и obj/ исключены, таб → пробелы.
+    let dir = temp_dir("lesson-src");
+    std::fs::write(
+        dir.join("Program.cs"),
+        "var counter = 0;\nRunParallel(() => counter++);\n\nvar gate = new Lock();\nlock (gate)\n{\n\tcounter++;\n}\n",
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir.join("obj")).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("obj").join("Gen.cs"), "// не берётся").map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir.join("bin")).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("bin").join("Skip.cs"), "// не берётся").map_err(|e| e.to_string())?;
+    std::fs::write(
+        dir.join("settings.json"),
+        format!(
+            "{{ \"AiRoot\": \"{}\" }}",
+            dir.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let facade = studio_api::read::open_app(&dir.join("settings.json"));
+    let files = facade.lesson_project_files(Some(&dir));
+    check(
+        files.len() == 1
+            && files.first().is_some_and(|file| {
+                file.rel == "Program.cs"
+                    && file
+                        .lines
+                        .get(6)
+                        .is_some_and(|line| line == "    counter++;")
+            }),
+        "файлы проекта: bin/obj не исключены или табуляция не заменена",
+    )?;
+    // Lesson.Parse/DemoLines/Props (SelfTest.cs:563-587): ссылки, транслит, кадры — без модели.
     let answer = serde_json::json!({
         "title": "Тест",
         "scenes": [
@@ -966,7 +1262,7 @@ fn lesson_parse_test(_settings: &Settings) -> Result<String, String> {
             && props["chapters"].as_array().is_some_and(|ch| ch.len() == 1),
         "props шаблона: кадры или главы посчитаны неверно",
     )?;
-    Ok("код дословно, неверный файл → заголовок, латиница → транслит, вывод демо размечен, props 300 кадров".to_owned())
+    Ok("файлы проекта без bin/obj, код дословно, неверный файл → заголовок, латиница → транслит, вывод демо размечен, props 300 кадров".to_owned())
 }
 
 fn lesson_condense_test(_settings: &Settings) -> Result<String, String> {
@@ -1474,6 +1770,714 @@ fn mesh_test(settings: &Settings) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join(", ")
     ))
+}
+
+/// UNIX-секунды сейчас (для `since`/`cleaned`/`returned` в keep.json фикстуры).
+fn unix_secs_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// Старение файлов фикстуры Keep (адаптация C# `File.SetCreationTime`, SelfTest.cs:256).
+///
+/// Обоснование: std не ставит creation-time назад, а Rust `born = max(mtime, ctime)`
+/// (read.rs:1993) — одним mtime возраст не подделать. Повторяем технику
+/// api-теста `keep_stamp_plan_and_autoclean`: pwsh ставит `CreationTime` и
+/// `LastWriteTime` на N дней назад; плюс `since` в keep.json (как в C# и api-тесте).
+/// Все ассерты исхода при этом — настоящие проверки прода на фасаде.
+fn age_files(items: &[(PathBuf, i64)]) -> Result<(), String> {
+    // Прямые операторы по файлам (как api-тест): вложенные @() PowerShell сплющивает.
+    let statements: Vec<String> = items
+        .iter()
+        .map(|(path, days)| {
+            format!(
+                "$item = Get-Item -LiteralPath '{}'; \
+                 $item.CreationTime = (Get-Date).AddDays(-{days}); \
+                 $item.LastWriteTime = (Get-Date).AddDays(-{days})",
+                path.display().to_string().replace('\'', "''"),
+            )
+        })
+        .collect();
+    let script = format!("$ErrorActionPreference='Stop'; {}", statements.join("; "));
+    let out = std::process::Command::new("pwsh")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .map_err(|e| format!("pwsh не запустился для старения файлов: {e}"))?;
+    check(
+        out.status.success(),
+        &format!(
+            "старение файлов фикстуры не удалось: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+    )
+}
+
+/// Один файл фикстуры Keep (C# `F`, SelfTest.cs:251–258): создан и поставлен
+/// в очередь на старение (`age_files`).
+fn keep_fixture_file(
+    output: &Path,
+    ages: &mut Vec<(PathBuf, i64)>,
+    rel: &str,
+    age_days: i64,
+) -> Result<PathBuf, String> {
+    let file = output.join(rel);
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&file, [1_u8, 2, 3]).map_err(|e| e.to_string())?;
+    ages.push((file.clone(), age_days));
+    Ok(file)
+}
+
+/// Порт C# `KeepTest` (SelfTest.cs:245–305): автоуборка на фасаде во временной
+/// папке — старое без штампа в `_trash-auto`, штамп/спутники/папка/inputs/голос/
+/// очередь целы, возврат — новая неделя, битый реестр — стоп.
+#[allow(clippy::too_many_lines)] // Линейный сценарий C# KeepTest целиком: порядок шагов и есть проверка.
+fn keep_test(_settings: &Settings) -> Result<String, String> {
+    let dir = temp_dir("keep");
+    let settings_path = dir.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        format!(
+            "{{ \"AiRoot\": \"{}\", \"AutoCleanDays\": 7 }}",
+            dir.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let settings = Settings::load(&settings_path);
+    let app_dir = settings.app_dir();
+    let output = settings.output_root();
+    std::fs::create_dir_all(&app_dir).map_err(|e| e.to_string())?;
+    let keep_path = app_dir.join("keep.json");
+    std::fs::write(
+        &keep_path,
+        serde_json::json!({ "since": studio_core::keep::format_iso(unix_secs_now() - 30 * 86_400) })
+            .to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut ages: Vec<(PathBuf, i64)> = Vec::new();
+    let old = keep_fixture_file(&output, &mut ages, "Images/T/old.png", 10)?;
+    keep_fixture_file(&output, &mut ages, "Images/T/_old.json", 10)?;
+    let fresh = keep_fixture_file(&output, &mut ages, "Images/T/new.png", 1)?;
+    let star = keep_fixture_file(&output, &mut ages, "Images/T/star.png", 10)?;
+    let preview = keep_fixture_file(&output, &mut ages, "Images/T/star_preview.png", 10)?;
+    let raw = keep_fixture_file(&output, &mut ages, "Images/T/star.raw.glb", 10)?;
+    let input = keep_fixture_file(&output, &mut ages, "Images/T/inputs/src.png", 10)?;
+    let rec = keep_fixture_file(&output, &mut ages, "Audio/My/inputs/rec.wav", 10)?;
+    let take = keep_fixture_file(&output, &mut ages, "Audio/My/run1/x.wav", 10)?;
+    let queued = keep_fixture_file(&output, &mut ages, "Images/Q/inq.png", 10)?;
+    let house = keep_fixture_file(&output, &mut ages, "3d/H/a.glb", 10)?;
+    let lone = keep_fixture_file(&output, &mut ages, "Images/E/sub/e.png", 10)?;
+
+    let facade = studio_api::read::open_app(&settings_path);
+    // Вход задачи в очереди защищает реестр (очередь читает план с диска при уборке).
+    let queue_file = settings.queue_file();
+    if let Some(parent) = queue_file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(
+        &queue_file,
+        serde_json::json!({ "items": [{ "image": queued.to_string_lossy() }] }).to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let stamped = facade
+        .keep_set(&star.to_string_lossy(), true)
+        .map_err(|e| e.to_string())?;
+    let stamped_dir = facade
+        .keep_set(&output.join("3d/H").to_string_lossy(), true)
+        .map_err(|e| e.to_string())?;
+    check(stamped && stamped_dir, "штамп не ставится")?;
+    let outside = dir.join("elsewhere.png");
+    std::fs::write(&outside, [1_u8]).map_err(|e| e.to_string())?;
+    let outside_stamped = facade
+        .keep_set(&outside.to_string_lossy(), true)
+        .map_err(|e| e.to_string())?;
+    check(!outside_stamped, "штамп ставится вне output")?;
+
+    age_files(&ages)?;
+    let result = facade.keep_autoclean();
+    check(
+        result.get("error").is_none(),
+        &format!("уборка упала: {}", result["error"]),
+    )?;
+    check(
+        !old.exists() && !take.exists() && !lone.exists(),
+        "просроченное без штампа осталось на месте",
+    )?;
+    check(
+        !output.join("Images/T/_old.json").exists(),
+        "отчёт «_имя.json» не ушёл вместе с файлом",
+    )?;
+    let bin = result
+        .get("dir")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| format!("в итоге уборки нет dir: {result}"))?
+        .to_owned();
+    let bin_dir = PathBuf::from(&bin);
+    check(
+        bin_dir.join("Images/T/old.png").exists() && bin_dir.join("Images/T/_old.json").exists(),
+        "в _trash-auto нет перенесённого — файл пропал",
+    )?;
+    for (file, why) in [
+        (&fresh, "свежий"),
+        (&star, "со штампом"),
+        (&preview, "спутник _preview"),
+        (&raw, "спутник .raw"),
+        (&input, "inputs живой темы"),
+        (&rec, "запись голоса"),
+        (&queued, "вход задачи в очереди"),
+        (&house, "в папке со штампом"),
+    ] {
+        check(
+            file.exists(),
+            &format!(
+                "удалён {why}: {}",
+                file.file_name()
+                    .map_or_else(|| "?".to_owned(), |n| n.to_string_lossy().into_owned())
+            ),
+        )?;
+    }
+    check(
+        !output.join("Images/E/sub").exists() && output.join("Images/E").exists(),
+        "пустые папки: удалена тема или осталась пустая папка запуска",
+    )?;
+    let moved = |value: &serde_json::Value| value.get("moved").and_then(serde_json::Value::as_i64);
+    check(
+        moved(&result) == Some(3),
+        &format!("перенесено {} вместо 3", result["moved"]),
+    )?;
+
+    // Вернули файл на место через 10 дней после уборки — у него новая неделя.
+    std::fs::rename(bin_dir.join("Images/T/old.png"), &old).map_err(|e| e.to_string())?;
+    let norm_key = |path: &Path| path.to_string_lossy().replace('\\', "/").to_lowercase();
+    let mut store: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&keep_path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    if !store["cleaned"].is_object() {
+        store["cleaned"] = serde_json::json!({});
+    }
+    if let Some(cleaned) = store["cleaned"].as_object_mut() {
+        // Обновляем существующий ключ prod-формы (разделители у плана свои —
+        // дубль ключа в cleaned prod не снимет: C# здесь пересекается по строке).
+        let key = cleaned
+            .keys()
+            .find(|k| k.replace('\\', "/").to_lowercase() == norm_key(&old))
+            .cloned()
+            .unwrap_or_else(|| old.to_string_lossy().into_owned());
+        cleaned.insert(
+            key,
+            serde_json::json!(studio_core::keep::format_iso(unix_secs_now() - 10 * 86_400)),
+        );
+    }
+    std::fs::write(&keep_path, store.to_string()).map_err(|e| e.to_string())?;
+    let again = facade.keep_autoclean();
+    check(
+        moved(&again) == Some(0) && old.exists(),
+        "возвращённый позже недели файл снова убран",
+    )?;
+    let store: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&keep_path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let has_key = |section: &str, path: &Path| {
+        store
+            .get(section)
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|obj| {
+                obj.keys()
+                    .any(|k| k.replace('\\', "/").to_lowercase() == norm_key(path))
+            })
+    };
+    check(
+        has_key("returned", &old) && !has_key("cleaned", &old),
+        "возврат не записан — на следующей неделе файл вернётся снова и снова",
+    )?;
+    let mut store = store;
+    if let Some(returned) = store
+        .get_mut("returned")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        if let Some(key) = returned
+            .keys()
+            .find(|k| k.replace('\\', "/").to_lowercase() == norm_key(&old))
+            .cloned()
+        {
+            returned.insert(
+                key,
+                serde_json::json!(studio_core::keep::format_iso(unix_secs_now() - 8 * 86_400)),
+            );
+        }
+    }
+    std::fs::write(&keep_path, store.to_string()).map_err(|e| e.to_string())?;
+    let third = facade.keep_autoclean();
+    check(
+        moved(&third) == Some(1) && !old.exists(),
+        "возвращённый файл без штампа живёт вечно",
+    )?;
+    // Для следующей проверки — обратно свежим запуском (первый old*.png из мусорки).
+    let mut back: Vec<PathBuf> = std::fs::read_dir(bin_dir.join("Images/T"))
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            name.starts_with("old")
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        })
+        .collect();
+    back.sort();
+    let back = back
+        .first()
+        .ok_or_else(|| "в _trash-auto нет вернувшегося old*.png".to_string())?
+        .clone();
+    std::fs::rename(&back, &old).map_err(|e| e.to_string())?;
+
+    // Битый реестр — ничего не трогаем.
+    let old2 = keep_fixture_file(&output, &mut ages, "Images/T/old2.png", 10)?;
+    age_files(&[(old2.clone(), 10)])?;
+    let voices = app_dir.join("voices");
+    std::fs::create_dir_all(&voices).map_err(|e| e.to_string())?;
+    std::fs::write(voices.join("broken.json"), "{ не json").map_err(|e| e.to_string())?;
+    let bad = facade.keep_autoclean();
+    check(
+        bad.get("error").is_some_and(|e| !e.is_null()) && old2.exists(),
+        "битый реестр, а уборка прошла",
+    )?;
+    Ok(
+        "старое без штампа — в _trash-auto, штамп/спутники/папка/inputs/голос/очередь целы, возврат — новая неделя, битый реестр — стоп"
+            .to_owned(),
+    )
+}
+
+/// Порт C# `RefineTest` (SelfTest.cs:207–238): «Доработать» во временной папке
+/// по готовому GLB — промпт без вердикта, концепт, сырой меш, уровень, советы.
+#[allow(clippy::too_many_lines)] // Линейный сценарий C# RefineTest целиком.
+fn refine_test(settings: &Settings) -> Result<String, String> {
+    let (recipes, _) = crate::make::load_recipes_from_disk(settings);
+    let Some(recipe) = recipes
+        .iter()
+        .find(|r| r.engine == studio_core::Engine::Mesh && r.levels.len() >= 2)
+    else {
+        return Ok("ПРОПУЩЕНО: рецепта 3D с уровнями нет".to_owned());
+    };
+    let (low, level) = recipe
+        .levels
+        .iter()
+        .next()
+        .ok_or_else(|| "ПРОПУЩЕНО: рецепта 3D с уровнями нет".to_string())?;
+    let dir = temp_dir("refine");
+    let settings_path = dir.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        format!(
+            "{{ \"AiRoot\": \"{}\" }}",
+            dir.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    // Фасад читает рецепты из temp app\recipes.json — кладём настоящий файл с диска,
+    // иначе у temp-фасада нет рецепта 3D и refine_info честно вернёт отказ.
+    let temp_app = dir.join("app");
+    std::fs::create_dir_all(&temp_app).map_err(|e| e.to_string())?;
+    let real_recipes = settings.app_dir().join("recipes.json");
+    std::fs::copy(&real_recipes, temp_app.join("recipes.json"))
+        .map_err(|e| format!("копия рецептов не удалась: {e}"))?;
+    let temp_settings = Settings::load(&settings_path);
+    let kind_folder = match recipe.kind {
+        studio_core::Kind::Images => "Images",
+        studio_core::Kind::Videos => "Videos",
+        studio_core::Kind::Audio => "Audio",
+        studio_core::Kind::ThreeD => "3d",
+        studio_core::Kind::Text => "Text",
+    };
+    let theme_dir = temp_settings.output_root().join(kind_folder).join("Cake");
+    let stem = "Pixal3D_three_tier_cake_1102_0127_2";
+    let glb = theme_dir.join(format!("{stem}.glb"));
+    let inputs = theme_dir.join("inputs");
+    std::fs::create_dir_all(&inputs).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(temp_settings.runs_dir()).map_err(|e| e.to_string())?;
+    std::fs::write(&glb, [1_u8]).map_err(|e| e.to_string())?;
+    std::fs::write(inputs.join(format!("{stem}_concept.png")), [1_u8])
+        .map_err(|e| e.to_string())?;
+    std::fs::write(inputs.join(format!("{stem}_raw.glb")), [1_u8]).map_err(|e| e.to_string())?;
+    std::fs::write(
+        theme_dir.join(format!("_{stem}.json")),
+        serde_json::json!({
+            "budget": { "max_tris": level.faces },
+            "tris": level.faces,
+            "dims_m": { "width": 1.0, "depth": 0.8, "height": 0.6 },
+            "warnings": ["много отдельных кусков (80) — проверь превью: не рассыпался ли предмет"],
+        })
+        .to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        temp_settings.runs_dir().join("run.json"),
+        serde_json::json!({
+            "files": [glb.to_string_lossy()],
+            "prompt": "A three-tier cake.\n\n3D: ok",
+        })
+        .to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let facade = studio_api::read::open_app(&settings_path);
+    let info = facade.refine_info(&glb.to_string_lossy());
+    check(
+        info.get("error").is_none(),
+        &format!("отказ на свой GLB: {}", info["error"]),
+    )?;
+    check(
+        info["name"] == "three tier cake" && info["topic"] == "Cake",
+        &format!("имя или тема не те: {} / {}", info["name"], info["topic"]),
+    )?;
+    check(
+        info["prompt"] == "A three-tier cake.",
+        "промпт прошлого раза не найден или с вердиктом Blender",
+    )?;
+    check(
+        !info["concept"].is_null()
+            && !info["raw"].is_null()
+            && info["level"] == low.as_str()
+            && info["sizeCm"].as_f64() == Some(100.0),
+        "концепт, сырой меш, уровень или размер не найдены",
+    )?;
+    let advice: Vec<&str> = info["advice"].as_array().map_or_else(Vec::new, |items| {
+        items.iter().filter_map(serde_json::Value::as_str).collect()
+    });
+    let advice_set: std::collections::HashSet<&str> = advice.iter().copied().collect();
+    check(
+        advice_set
+            == ["size", "detail", "solid", "light", "color"]
+                .into_iter()
+                .collect(),
+        &format!("советы не те: {}", advice.join(",")),
+    )?;
+    check(
+        info["fromImage"] == false,
+        "концепт FLUX принят за свою картинку",
+    )?;
+    let foreign = facade.refine_info(&dir.join("x.glb").to_string_lossy());
+    let empty = facade.refine_info("");
+    check(
+        foreign.get("error").is_some_and(|e| !e.is_null())
+            && empty.get("error").is_some_and(|e| !e.is_null()),
+        "GLB вне output или пустой путь не отклонён",
+    )?;
+    let text = studio_core::refine::compose(
+        "торт",
+        Some("A cake."),
+        "ягоды крупнее",
+        &["alone".to_owned(), "nope".to_owned()],
+    );
+    check(
+        text.contains("Было: A cake.")
+            && text.contains("Исправить: ягоды крупнее; только сам предмет"),
+        "текст для переписчика собран не так",
+    )?;
+    Ok(format!(
+        "«{}», уровень {low}, советы: {}",
+        info["name"].as_str().unwrap_or(""),
+        advice.join(", ")
+    ))
+}
+
+/// Порт C# `N6Regression.LabTargetPrefersProjectPrompt` (N6Regression.cs:39–86).
+/// Фасад держит снимок реестра с открытия — projects.json перезаписываем и
+/// переоткрываем фасад на шаг (как перезапуск окна в C#).
+#[allow(clippy::too_many_lines)] // Линейный сценарий C# целиком: пять шагов приоритета цели.
+fn n6_target_test(_settings: &Settings) -> Result<String, String> {
+    let dir = temp_dir("n6-target");
+    let settings_path = dir.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        format!(
+            "{{ \"AiRoot\": \"{}\" }}",
+            dir.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let settings = Settings::load(&settings_path);
+    let app_dir = settings.app_dir();
+    let common = app_dir.join("prompts");
+    std::fs::create_dir_all(&common).map_err(|e| e.to_string())?;
+    let common_file = common.join("image.md");
+    std::fs::write(&common_file, "общий").map_err(|e| e.to_string())?;
+    let project_dir = |id: &str| -> Result<PathBuf, String> {
+        let proj = dir.join(id);
+        std::fs::create_dir_all(&proj).map_err(|e| e.to_string())?;
+        std::fs::write(proj.join("image.md"), format!("проект {id}")).map_err(|e| e.to_string())?;
+        Ok(proj)
+    };
+    let p1 = project_dir("p1")?;
+    let p2 = project_dir("p2")?;
+    let p3 = dir.join("p3");
+    std::fs::create_dir_all(&p3).map_err(|e| e.to_string())?;
+
+    let write_projects = |active: &str, items: &[(&str, &Path)]| -> Result<(), String> {
+        let projects: Vec<serde_json::Value> = items
+            .iter()
+            .map(|(id, proj)| {
+                serde_json::json!({
+                    "id": id,
+                    "name": id,
+                    "promptsDir": proj.to_string_lossy().replace('\\', "/"),
+                })
+            })
+            .collect();
+        std::fs::write(
+            app_dir.join("projects.json"),
+            serde_json::json!({ "active": active, "projects": projects }).to_string(),
+        )
+        .map_err(|e| e.to_string())
+    };
+    let norm = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let target_is = |found: Option<PathBuf>, expected: &Path| -> bool {
+        found.is_some_and(|path| norm(&path) == norm(expected))
+    };
+
+    // 1. Активный проект со своей копией — она и есть цель.
+    write_projects("p1", &[("p1", &p1), ("p2", &p2), ("p3", &p3)])?;
+    let facade = studio_api::read::open_app(&settings_path);
+    check(
+        target_is(
+            facade.lab_target_path("image.md", None),
+            &p1.join("image.md"),
+        ),
+        "активный проект должен победить общий app\\prompts",
+    )?;
+    // 2. Явно указанный проект важнее активного.
+    check(
+        target_is(
+            facade.lab_target_path("image.md", Some("p2")),
+            &p2.join("image.md"),
+        ),
+        "явный projectId должен победить активный проект",
+    )?;
+    // 3. Активный проект без копии — общий файл.
+    write_projects("p3", &[("p1", &p1), ("p3", &p3)])?;
+    let facade = studio_api::read::open_app(&settings_path);
+    check(
+        target_is(facade.lab_target_path("image.md", None), &common_file),
+        "без копии у проекта цель — общий app\\prompts",
+    )?;
+    // 4. Общего файла нет, копии у двух проектов — неоднозначно.
+    std::fs::remove_file(&common_file).map_err(|e| e.to_string())?;
+    write_projects("p3", &[("p1", &p1), ("p2", &p2), ("p3", &p3)])?;
+    let facade = studio_api::read::open_app(&settings_path);
+    check(
+        facade.lab_target_path("image.md", None).is_none(),
+        "два владельца промпта должны давать «цель неоднозначна»",
+    )?;
+    // 5. Остался один владелец — его файл.
+    write_projects("p3", &[("p1", &p1), ("p3", &p3)])?;
+    let facade = studio_api::read::open_app(&settings_path);
+    check(
+        target_is(
+            facade.lab_target_path("image.md", None),
+            &p1.join("image.md"),
+        ),
+        "единственный владелец должен находиться",
+    )?;
+    Ok(
+        "активный проект > общий app\\prompts; явный проект > активный; два владельца — null"
+            .to_owned(),
+    )
+}
+
+/// Порт C# `N6Regression.LabPromoteBindsToCandidateHash` (N6Regression.cs:90–154)
+/// через фасад (сценарий продублирован из api-теста `lab_promote_binds_to_candidate_hash`:
+/// selftest — отдельный контур, как `FilmTest`).
+#[allow(clippy::too_many_lines)] // Дословный порт сценария N6: promote, журнал, два отказа.
+fn n6_promote_test(_settings: &Settings) -> Result<String, String> {
+    use studio_api::read::{LabPromoteOutcome, LabRefusal};
+    let dir = temp_dir("n6-promote");
+    let settings_path = dir.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        format!(
+            "{{ \"AiRoot\": \"{}\" }}",
+            dir.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let settings = Settings::load(&settings_path);
+    let app_dir = settings.app_dir();
+    let prompts = app_dir.join("prompts");
+    std::fs::create_dir_all(&prompts).map_err(|e| e.to_string())?;
+    let target = prompts.join("clean.md");
+    std::fs::write(&target, "старый").map_err(|e| e.to_string())?;
+    let proj_dir = dir.join("p1");
+    std::fs::create_dir_all(&proj_dir).map_err(|e| e.to_string())?;
+    let project_target = proj_dir.join("clean.md");
+    std::fs::write(&project_target, "проектный").map_err(|e| e.to_string())?;
+    let write_projects = |items: &[(&str, &Path)]| -> Result<(), String> {
+        let projects: Vec<serde_json::Value> = items
+            .iter()
+            .map(|(id, proj)| {
+                serde_json::json!({
+                    "id": id,
+                    "name": id,
+                    "promptsDir": proj.to_string_lossy().replace('\\', "/"),
+                })
+            })
+            .collect();
+        std::fs::write(
+            app_dir.join("projects.json"),
+            serde_json::json!({ "active": "general", "projects": projects }).to_string(),
+        )
+        .map_err(|e| e.to_string())
+    };
+    write_projects(&[("p1", &proj_dir)])?;
+    let cand_dir = app_dir.join("labs").join("prompts");
+    std::fs::create_dir_all(&cand_dir).map_err(|e| e.to_string())?;
+    let cand = cand_dir.join("clean.v2.md");
+    std::fs::write(&cand, "новый").map_err(|e| e.to_string())?;
+    let sha_of = |path: &Path| -> Result<String, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        Ok(studio_core::lab::sha256_hex(&bytes))
+    };
+    let make_card = |facade: &studio_api::read::ReadFacade, project: &str| -> Result<(), String> {
+        facade
+            .review_create(serde_json::json!({
+                "title": format!("N6 promote {project}"),
+                "pairs": [{
+                    "a": {"label": "A", "path": "a.png"},
+                    "b": {"label": "B", "path": "b.png"},
+                    "verdict": "b",
+                }],
+                "lab": {
+                    "candidate": "clean.v2",
+                    "project": project,
+                    "sha256": sha_of(&cand)?,
+                },
+            }))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    let facade = studio_api::read::open_app(&settings_path);
+    make_card(&facade, "p1")?;
+    let project_before = sha_of(&project_target)?;
+    let outcome = facade.lab_promote("clean.v2")?;
+    check(
+        matches!(outcome, LabPromoteOutcome::Promoted { .. }),
+        &format!("promote при вердикте «B» и неизменном кандидате: {outcome:?}"),
+    )?;
+    check(
+        std::fs::read_to_string(&project_target).map_err(|e| e.to_string())? == "новый",
+        "копия проекта не получила текст кандидата",
+    )?;
+    check(
+        std::fs::read_to_string(&target).map_err(|e| e.to_string())? == "старый",
+        "общий app\\prompts не должен меняться, пока цель — копия проекта",
+    )?;
+    let log_path = app_dir.join("labs").join("history").join("promote.log");
+    let log_text = std::fs::read_to_string(&log_path).map_err(|e| e.to_string())?;
+    let rec: serde_json::Value = serde_json::from_str(log_text.lines().last().unwrap_or(""))
+        .map_err(|e| format!("promote.log не json: {e}"))?;
+    let norm = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    check(
+        rec["candidateSha256"] == sha_of(&cand)?,
+        "promote.log без SHA-256 кандидата",
+    )?;
+    check(
+        rec["candidateBytes"].as_u64() == std::fs::metadata(&cand).map(|m| m.len()).ok(),
+        "promote.log без размера кандидата",
+    )?;
+    check(
+        rec["to"]
+            .as_str()
+            .is_some_and(|to| to.replace('\\', "/") == norm(&project_target)),
+        &format!("promote.log указывает «{}» вместо копии проекта", rec["to"]),
+    )?;
+    check(
+        rec["targetSha256Before"] == project_before.as_str(),
+        "promote.log без SHA-256 прежней цели",
+    )?;
+
+    // Кандидат изменился после вердикта — закреплять нельзя.
+    std::fs::write(&cand, "подменён").map_err(|e| e.to_string())?;
+    let outcome = facade.lab_promote("clean.v2")?;
+    check(
+        matches!(
+            outcome,
+            LabPromoteOutcome::Refused {
+                reason: LabRefusal::Changed { .. },
+                ..
+            }
+        ),
+        &format!("изменённый кандидат должен быть отвергнут: {outcome:?}"),
+    )?;
+    check(
+        std::fs::read_to_string(&project_target).map_err(|e| e.to_string())? == "новый",
+        "изменённый кандидат всё же перезаписал цель",
+    )?;
+
+    // Карточки кандидата из двух разных проектов — цель неоднозначна.
+    std::fs::write(&cand, "новый").map_err(|e| e.to_string())?;
+    let p2_dir = dir.join("p2");
+    std::fs::create_dir_all(&p2_dir).map_err(|e| e.to_string())?;
+    let p2_target = p2_dir.join("clean.md");
+    std::fs::write(&p2_target, "второй проект").map_err(|e| e.to_string())?;
+    write_projects(&[("p1", &proj_dir), ("p2", &p2_dir)])?;
+    // Реестр фасада — снимок с открытия: переоткрываем, как перезапуск окна.
+    let facade = studio_api::read::open_app(&settings_path);
+    make_card(&facade, "p2")?;
+    let outcome = facade.lab_promote("clean.v2")?;
+    check(
+        matches!(
+            outcome,
+            LabPromoteOutcome::Refused {
+                reason: LabRefusal::MultiProject(_),
+                ..
+            }
+        ),
+        &format!("карточки из двух проектов — цель неоднозначна: {outcome:?}"),
+    )?;
+    check(
+        std::fs::read_to_string(&p2_target).map_err(|e| e.to_string())? == "второй проект",
+        "неоднозначная цель всё же перезаписана",
+    )?;
+    Ok("promote пишет SHA-256/размер кандидата и SHA-256 прежней цели; изменённый кандидат и карточки из двух проектов — отказ".to_owned())
+}
+
+/// Порт C# `N6Regression.TelemetryHasModeAndSingleKind` (N6Regression.cs:158–175):
+/// mode у успеха и сбоя, kind только у сбоя и без повтора в тексте ошибки.
+fn n6_telemetry_test(_settings: &Settings) -> Result<String, String> {
+    let mut input = studio_core::telemetry::TelemetryInput {
+        recipe: "voice".to_owned(),
+        topic: "n6".to_owned(),
+        mode: "raw".to_owned(),
+        seconds: 1,
+        ..studio_core::telemetry::TelemetryInput::default()
+    };
+    let ok = studio_core::telemetry::record(&input, "2026-01-01T00:00:00");
+    check(
+        ok["mode"] == "raw",
+        &format!("в успешной записи mode = «{}» вместо raw", ok["mode"]),
+    )?;
+    check(
+        ok.get("kind").is_none(),
+        "у успешной записи не должно быть kind",
+    )?;
+    input.error = Some("CUDA out of memory".to_owned());
+    let bad = studio_core::telemetry::record(&input, "2026-01-01T00:00:01");
+    check(bad["mode"] == "raw", "у сбоя тоже должен быть mode")?;
+    check(
+        bad["kind"] == "oom",
+        &format!("kind = «{}» вместо oom", bad["kind"]),
+    )?;
+    check(
+        bad["error"] == "CUDA out of memory",
+        "в тексте ошибки не должно быть префикса kind",
+    )?;
+    Ok("mode есть у успеха и сбоя; kind только у сбоя и без повтора в тексте ошибки".to_owned())
 }
 
 /// `yyyy-MM-dd HH:mm` из UNIX-времени (алгоритм `civil_from_days`, как в api).

@@ -259,7 +259,7 @@ pub fn zero_wav_error() -> String {
 /// на пути исходного текста (подготовка не вышла): `voice_lines` непусты или файл текста
 /// непуст.
 #[must_use]
-pub fn zero_wav(files: usize, voice_lines: usize, txt_len: u64) -> bool {
+pub const fn zero_wav(files: usize, voice_lines: usize, txt_len: u64) -> bool {
     files == 0 && (voice_lines > 0 || txt_len > 0)
 }
 

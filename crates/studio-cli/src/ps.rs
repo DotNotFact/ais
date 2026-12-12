@@ -79,6 +79,8 @@ pub fn format_free_summary(list: &[StudioProcess], gpu: &GpuSnapshot) -> Vec<Str
 
 /// `ps`: инвентаризация через studio-proc, таблица в stdout. Код — SUCCESS.
 pub fn run_ps(settings_path: &Path) -> anyhow::Result<()> {
+    // C# Settings.cs:120-121 (в Load): каталоги logs/runs — CLI-стартап обязан (TODO 3.4).
+    studio_core::Settings::load(settings_path).ensure_dirs()?;
     let cfg = ProcConfig::load(settings_path);
     let list = studio_proc::studio_processes(&cfg)?;
     let gpu = studio_proc::gpu_summary(&cfg);
@@ -93,6 +95,8 @@ pub fn run_ps(settings_path: &Path) -> anyhow::Result<()> {
 /// при живом процессе (C# `return 0` безусловен после `FreeAll`).
 pub fn run_free(settings_path: &Path) -> anyhow::Result<()> {
     let settings = studio_core::Settings::load(settings_path);
+    // C# Settings.cs:120-121 (в Load): каталоги logs/runs — CLI-стартап обязан (TODO 3.4).
+    settings.ensure_dirs()?;
     let cfg = ProcConfig::load(settings_path);
     // Модели: Ollama keep_alive=0, ComfyUI free — best-effort, молча при отказе.
     let _ = sync_post_json(

@@ -9,7 +9,7 @@ use studio_core::load::BrokenEntry;
 use studio_core::recipe::{Engine, Kind, Recipe};
 
 /// Имя движка как в recipes.json (C# строка; enum serde lowercase).
-fn engine_label(engine: Engine) -> &'static str {
+const fn engine_label(engine: Engine) -> &'static str {
     match engine {
         Engine::Comfy => "comfy",
         Engine::Tts => "tts",
@@ -20,7 +20,7 @@ fn engine_label(engine: Engine) -> &'static str {
 }
 
 /// Kind как подпапка output (C# строка kind, 3d — строчными).
-fn kind_label(kind: Kind) -> &'static str {
+const fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Images => "Images",
         Kind::Videos => "Videos",
@@ -98,6 +98,11 @@ pub fn format_report(
 #[must_use]
 pub fn run(settings_path: &Path) -> i32 {
     let settings = Settings::load(settings_path);
+    // C# Settings.cs:120-121 (в Load): каталоги logs/runs — CLI-стартап обязан (TODO 3.4).
+    if let Err(err) = settings.ensure_dirs() {
+        eprintln!("ERROR {err}");
+        return 1;
+    }
     let (mut recipes, mut broken) = crate::make::load_recipes_from_disk(&settings);
     studio_api::read::append_plugins(&settings, &mut recipes, &mut broken);
     let root = settings.app_dir().join("plugins");

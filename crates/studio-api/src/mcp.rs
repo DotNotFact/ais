@@ -111,14 +111,14 @@ struct ToolResult {
 }
 
 impl ToolResult {
-    fn ok(text: String) -> Self {
+    const fn ok(text: String) -> Self {
         Self {
             text,
             is_error: false,
         }
     }
 
-    fn error(text: String) -> Self {
+    const fn error(text: String) -> Self {
         Self {
             text,
             is_error: true,

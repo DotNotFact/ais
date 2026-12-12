@@ -112,11 +112,23 @@ pub fn under(root: &str, full: &Path) -> bool {
     if root.is_empty() {
         return false;
     }
-    // Хвостовой разделитель корня срезан (C# TrimEnd): full_path→normalize сворачивает
-    // компоненты через Path::components, хвостовой «\» не сохраняется — явный TrimEnd не нужен
-    // (тест under(r"D:\AI\",…) ниже это покрывает).
+    // Хвостовой разделитель корня срезан (C# TrimEnd: PathCheck.cs:12 —
+    // `GetFullPath(root).TrimEnd(sep) + sep`, StartsWith(canonical)). Здесь эквивалент
+    // принятой в under() форме «префикс + граница-разделитель»: сравниваем со срезанным
+    // корнем и требуем разделитель сразу за ним — тот же результат, что StartsWith
+    // (TrimEnd + sep). Корневые формы при этом сохраняются именно границей: для корня
+    // диска `D:\` срез даёт `D:`, и следующий байт абсолютного пути обязан быть «\»
+    // (C#-канон напечатал бы обратно `D:\`); для UNC-шары `\\server\share\` срез —
+    // `\\server\share`, граница — тот же разделитель. Без среза корень `D:\` никогда не
+    // совпадал: байт за префиксом у файла — имя, а не разделитель.
     let r = full_path(root);
     let Some(r) = r.to_str() else { return false };
+    let r = r.trim_end_matches(['\\', '/']);
+    // Корень из одних разделителей («\», «\\») после среза пуст: путь с него
+    // начинаться не может быть песочницей — fail-closed (ревью волны 4, MINOR).
+    if r.is_empty() {
+        return false;
+    }
     let Some(f) = full.to_str() else { return false };
     // OrdinalIgnoreCase — StringComparison.OrdinalIgnoreCase (Program.cs:220). Байтовое
     // сравнение (не срез str по индексу): срез String паникует на не-char-boundary, а C#
@@ -214,6 +226,45 @@ mod tests {
         assert!(!under(r"D:\AI", Path::new(r"D:\AI")));
         // Пустой корень — не песочница (root.Length > 0).
         assert!(!under("", Path::new(r"D:\AI\x.md")));
+        // Граница каталога: «D:\AI2» — НЕ внутри «D:\AI».
+        assert!(!under(r"D:\AI", Path::new(r"D:\AI2\x.md")));
+    }
+
+    #[test]
+    fn under_disk_root() {
+        // Корень диска: C#-канон TrimEnd+sep печатает форму обратно (`D:\` → `D:` + `\`),
+        // поэтому любой путь этого диска внутри; раньше байт за префиксом `D:\` был именем
+        // и совпадения не случалось никогда.
+        assert!(under(r"D:\", Path::new(r"D:\a\b")));
+        // Trailing-разделители корня (в т.ч. двойной) срезаются так же.
+        assert!(under(r"D:\\", Path::new(r"D:\a\b")));
+        // Вырожденный случай эталона: канон корня диска `TrimEnd+sep` печатает саму форму
+        // `D:\`, поэтому StartsWith(канон) для самого `D:\` — true (в отличие от обычного
+        // корня `D:\AI`, где сам корень вне — PathCheck.cs:12).
+        assert!(under(r"D:\", Path::new(r"D:\")));
+        // Другой диск не совпадает.
+        assert!(!under(r"D:\", Path::new(r"C:\a\b")));
+        // Корень из одних разделителей после среза пуст — fail-closed, не «всё внутри».
+        assert!(!under(r"\", Path::new(r"\a\b")));
+        assert!(!under(r"\\", Path::new(r"\a\b")));
+    }
+
+    #[test]
+    fn under_unc_share_root() {
+        // UNC-шара как корень: граница — разделитель после имени шары; trailing «\» срезан.
+        assert!(under(
+            r"\\server\share",
+            Path::new(r"\\server\share\dir\file.md")
+        ));
+        assert!(under(
+            r"\\server\share\",
+            Path::new(r"\\server\share\dir\file.md")
+        ));
+        // Граница каталога: «share2» — не та шара.
+        assert!(!under(
+            r"\\server\share",
+            Path::new(r"\\server\share2\file.md")
+        ));
     }
 
     #[test]

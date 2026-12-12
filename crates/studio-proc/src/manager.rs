@@ -80,7 +80,7 @@ impl SpawnSpec {
 
     /// Разрешить консоль процессу (по умолчанию — без окна).
     #[must_use]
-    pub fn with_window(mut self) -> Self {
+    pub const fn with_window(mut self) -> Self {
         self.create_no_window = false;
         self
     }
@@ -112,7 +112,7 @@ pub struct ManagedChild {
 impl ManagedChild {
     /// PID процесса.
     #[must_use]
-    pub fn pid(&self) -> u32 {
+    pub const fn pid(&self) -> u32 {
         self.pid
     }
 
@@ -124,7 +124,7 @@ impl ManagedChild {
 
     /// Когда запущен (монотонные часы).
     #[must_use]
-    pub fn started(&self) -> Instant {
+    pub const fn started(&self) -> Instant {
         self.started
     }
 
@@ -334,13 +334,13 @@ impl ProcessManager {
 
     /// Job Object менеджера (лимиты/состояние — [`Job::query`]).
     #[must_use]
-    pub fn job(&self) -> &Job {
+    pub const fn job(&self) -> &Job {
         &self.job
     }
 
     /// Конфиг менеджера.
     #[must_use]
-    pub fn config(&self) -> &ProcConfig {
+    pub const fn config(&self) -> &ProcConfig {
         &self.cfg
     }
 }

@@ -31,7 +31,7 @@ pub fn status_label(status: &QueueStatus) -> String {
 
 /// Строка отменяема (waiting/paused — `Cancel`, Queue.cs:295–306: только не начатые).
 #[must_use]
-pub fn row_cancellable(row: &QueueRow) -> bool {
+pub const fn row_cancellable(row: &QueueRow) -> bool {
     matches!(
         row.status,
         QueueStatus::Known(KnownQueueStatus::Waiting | KnownQueueStatus::Paused)
@@ -40,13 +40,13 @@ pub fn row_cancellable(row: &QueueRow) -> bool {
 
 /// Строка ставится на паузу (waiting — `Pause`, QueueOps.cs: только не начатые).
 #[must_use]
-pub fn row_pausable(row: &QueueRow) -> bool {
+pub const fn row_pausable(row: &QueueRow) -> bool {
     matches!(row.status, QueueStatus::Known(KnownQueueStatus::Waiting))
 }
 
 /// Строка снимается с паузы (paused — `Unpause`, QueueOps.cs).
 #[must_use]
-pub fn row_resumable(row: &QueueRow) -> bool {
+pub const fn row_resumable(row: &QueueRow) -> bool {
     matches!(row.status, QueueStatus::Known(KnownQueueStatus::Paused))
 }
 

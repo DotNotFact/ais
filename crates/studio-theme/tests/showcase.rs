@@ -32,7 +32,7 @@ use studio_theme::tokens::{
 // ---------------------------------------------------------------------------
 
 /// Экземпляр каждого шаблона с данными из спецификации.
-fn sample(key: TemplateKey) -> Template {
+const fn sample(key: TemplateKey) -> Template {
     match key {
         TemplateKey::PanelBezel => Template::PanelBezel(PanelBezel),
         TemplateKey::Card => Template::Card(Card),

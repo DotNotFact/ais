@@ -155,14 +155,10 @@ impl JobQueue {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.items.push(item.clone());
-        drop(inner);
-        if let Err(e) = self.save() {
+        // Мутация и откат под одним замком (save_locked): гонки отката с чужой правкой нет.
+        if let Err(e) = self.save_locked(&inner) {
             // C# save-ошибки проглатывает (decisions.md); здесь Err — контракт: откатываем
             // push, иначе задача «не поставлена», но висит в памяти (TODO 3.3).
-            let mut inner = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.items.retain(|i| i.id != item.id);
             return Err(e);
         }
@@ -303,6 +299,13 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.save_locked(&inner)
+    }
+
+    /// Запись под уже удержанным замком: мутация + save + откат — одна критическая секция,
+    /// иначе между Err(save) и откатом другой поток успевает записать свою правку, и откат
+    /// топчет уже сохранённое состояние (ревью волны 4, MAJOR-гонка).
+    fn save_locked(&self, inner: &Inner) -> Result<(), QueueError> {
         let items: Vec<Value> = inner.items.iter().map(QueueItem::to_json).collect();
         let doc = serde_json::json!({ "running": false, "runningGroups": [], "items": items });
         let text = serde_json::to_string_pretty(&doc).map_err(|e| QueueError::Corrupt {
@@ -494,14 +497,27 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Снапшот затронутого состояния до мутации — откат при Err(save), как в add():
+        // Err наружу, память не расходится с диском.
+        let mut snapshot = None;
         if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
             if it.status == STATUS_WAITING || it.status == STATUS_PAUSED {
+                snapshot = Some((it.status.clone(), it.finished.clone()));
                 it.status = STATUS_CANCELLED.to_string();
                 it.finished = Some(now_iso());
             }
         }
-        drop(inner);
-        self.save()
+        // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
+        if let Err(e) = self.save_locked(&inner) {
+            if let Some((status, finished)) = snapshot {
+                if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
+                    it.status = status;
+                    it.finished = finished;
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Пауза/снятие паузы элемента (Queue.cs:344–350 `SetHold`): hold=true → paused (если не
@@ -824,6 +840,8 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Клон items до замыкания-мутации — откат при Err(save), как в add().
+        let before = inner.items.clone();
         let mut out = Vec::with_capacity(ids.len());
         let mut changed = false;
 
@@ -852,11 +870,13 @@ impl JobQueue {
                 }
             }
         }
-        drop(inner);
-
-        // Queue.cs:339: Save() только если что-то изменилось.
+        // Queue.cs:339: Save() только если что-то изменилось. Save и откат под тем же
+        // замком (save_locked) — чужую успешную правку откат не топчет.
         if changed {
-            self.save()?;
+            if let Err(e) = self.save_locked(&inner) {
+                inner.items = before;
+                return Err(e);
+            }
         }
         Ok(out)
     }
@@ -1449,6 +1469,97 @@ mod tests {
         assert!(
             q.snapshot().is_empty(),
             "откат: после Err(save) задачи в памяти нет"
+        );
+    }
+
+    #[test]
+    fn cancel_rolls_back_when_save_fails() {
+        // cancel(): save упал (.tmp — каталог, queue.rs save пишет во временный файл) —
+        // Err(Io) наружу, статус/finished в памяти прежние и на диске прежние.
+        let q = tmp_queue("cancel-rollback");
+        let it = q
+            .add(
+                None,
+                "local".into(),
+                serde_json::json!({"recipe":"photo"}),
+                "A".into(),
+                false,
+                now_iso(),
+            )
+            .expect("add");
+        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        fs::create_dir(&tmp).expect("каталог .tmp");
+        let res = q.cancel(&it.id);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        let mem = q.find(&it.id).expect("элемент в памяти");
+        assert_eq!(mem.status, STATUS_WAITING, "откат: статус в памяти прежний");
+        assert_eq!(mem.finished, None, "откат: finished в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_WAITING.to_string()),
+            "на диске статус прежний"
+        );
+        fs::remove_dir_all(&tmp).expect("убрать каталог .tmp");
+        // Sanity: без блокатора успешный cancel работает и пишется на диск.
+        q.cancel(&it.id).expect("cancel без блокатора");
+        assert_eq!(
+            q.find(&it.id).expect("элемент").status,
+            STATUS_CANCELLED,
+            "успешный cancel: cancelled в памяти"
+        );
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_CANCELLED.to_string()),
+            "успешный cancel: cancelled на диске"
+        );
+    }
+
+    #[test]
+    fn edit_rolls_back_when_save_fails() {
+        // edit(): save упал на rename main→.bak (.bak — непустой каталог) —
+        // Err(Io) наружу, мутация замыкания в памяти откачена (клон items до правки).
+        let q = tmp_queue("edit-rollback");
+        let id = add_waiting(&q, "A", true);
+        let bak = bak_path(q.file());
+        let _ = fs::remove_file(&bak);
+        fs::create_dir(&bak).expect("каталог .bak");
+        fs::write(bak.join("inside.txt"), "x").expect("файл внутри .bak");
+        let pause = |item: &mut QueueItem| {
+            item.status = STATUS_PAUSED.to_string();
+            item.auto = false;
+            None
+        };
+        let res = q.edit(std::slice::from_ref(&id), pause);
+        assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
+        let mem = q.find(&id).expect("элемент в памяти");
+        assert_eq!(mem.status, STATUS_WAITING, "откат: статус в памяти прежний");
+        assert!(mem.auto, "откат: auto в памяти прежний");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_WAITING.to_string()),
+            "на диске статус прежний"
+        );
+        fs::remove_dir_all(&bak).expect("убрать каталог .bak");
+        // Sanity: без блокатора успешный edit работает и пишется на диск.
+        let res = q
+            .edit(std::slice::from_ref(&id), pause)
+            .expect("edit без блокатора");
+        assert_eq!(res[0].1, None, "успешный edit: без причины отказа");
+        let mem = q.find(&id).expect("элемент");
+        assert_eq!(mem.status, STATUS_PAUSED, "успешный edit: paused в памяти");
+        assert!(!mem.auto, "успешный edit: auto снят замыканием");
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(q.file()).expect("queue.json")).expect("json");
+        assert_eq!(
+            doc["items"][0]["status"],
+            Value::String(STATUS_PAUSED.to_string()),
+            "успешный edit: paused на диске"
         );
     }
 

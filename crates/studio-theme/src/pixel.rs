@@ -71,7 +71,7 @@ impl<T: Copy> Grid<T> {
 /// масштабирование запрещает анти-слоп-бан («нецелое масштабирование
 /// пиксель-сетки — мыло», `RUST-STUDIO-ПРОМПТ.md:220`).
 #[must_use]
-pub fn integer_scale(device_px: usize, scene_px: usize) -> Option<usize> {
+pub const fn integer_scale(device_px: usize, scene_px: usize) -> Option<usize> {
     if scene_px == 0 || device_px % scene_px != 0 {
         return None;
     }

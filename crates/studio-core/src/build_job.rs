@@ -46,7 +46,7 @@ impl ProjectEntry {
         &self.base.id
     }
     #[must_use]
-    pub fn brand(&self) -> bool {
+    pub const fn brand(&self) -> bool {
         self.base.brand
     }
     #[must_use]

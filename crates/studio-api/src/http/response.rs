@@ -58,7 +58,7 @@ impl Response {
 
     /// HTTP-статус ответа.
     #[must_use]
-    pub fn status(&self) -> u16 {
+    pub const fn status(&self) -> u16 {
         self.status
     }
 
@@ -110,7 +110,7 @@ pub(crate) fn error_response(err: &HttpError) -> Response {
 
 /// Статусная фраза (RFC 9110); неизвестный статус — пустая (статусная строка остаётся
 /// валидной: `HTTP/1.1 418 \r\n`).
-fn reason_phrase(status: u16) -> &'static str {
+const fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
         201 => "Created",

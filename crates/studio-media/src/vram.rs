@@ -54,7 +54,7 @@ impl VramMutex {
 
     /// Порог видеопамяти, ГБ (из настроек).
     #[must_use]
-    pub fn threshold_gb(&self) -> f64 {
+    pub const fn threshold_gb(&self) -> f64 {
         self.threshold_gb
     }
 
