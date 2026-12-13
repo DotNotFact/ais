@@ -112,12 +112,12 @@ if (Test-Path .agents\skills) {
 }
 # hygiene-гейт: корень D:\AI (parent $root) — без неиндексированных временных .md и дублей контента.
 # Канон — явный список (детерминированно, без эвристик); любой .md вне канона или дубль → FAIL.
-# Гейт применим только к живому корню D:\AI: признак — рядом AGENTS.md (канон) и app\ (C#-студия).
+# Гейт применим только к живому корню D:\AI: признак — рядом AGENTS.md (канон) и data\ (данные студии).
 # Клон репозитория в другой папке имеет другого «родителя»: канона там нет, проверять нечего —
 # SKIP с причиной (не молчаливая зелень: гейт корня продолжает работать в D:\AI\studio-rs).
 $aiRoot = Split-Path $root -Parent
 if (Want 'hygiene-gate') {
-$hygApplicable = (Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app'))
+$hygApplicable = (Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'data'))
 if ($hygApplicable) {
     $canon = @('README.md','РУКОВОДСТВО.md','AGENTS.md','CLAUDE.md','CHANGELOG.md','TODO.md','ИНВЕНТАРЬ.md')
     $rootMd = @(Get-ChildItem -LiteralPath $aiRoot -Filter *.md -File -ErrorAction SilentlyContinue)
@@ -126,7 +126,7 @@ if ($hygApplicable) {
     $dups = @($rootMd | Group-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } | Where-Object { $_.Count -gt 1 })
     foreach ($d in $dups) { $hyg += "дубль контента: $(($d.Group.Name) -join ' = ')" }
     if ($hyg.Count) { Write-Host "FAIL hygiene-gate (корень $aiRoot)"; foreach ($h in $hyg) { Write-Host "  - $h" }; $fail++ } else { Write-Host "PASS hygiene-gate ($($rootMd.Count) .md в корне, все в каноне, дублей нет)" }
-} else { Write-Host "SKIP hygiene-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\\)"; $skip++ }
+} else { Write-Host "SKIP hygiene-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + data\)"; $skip++ }
 }
 # paths-gate (план восстановления docs/TODO_PATH.md, P0-A.2, 09.12.2026): в активных инструкциях нет
 # устаревших путей `D:\AI\RUST-STUDIO-*` и `D:\AI\Дословно.txt` (с 08.12.2026 промпты порта — в
@@ -137,7 +137,7 @@ if (Want 'paths-gate') {
     $pgFiles += @(Get-ChildItem docs\prompts -Filter *.md -File -ErrorAction SilentlyContinue)
     $pgFiles += @(Get-ChildItem crates -Directory -ErrorAction SilentlyContinue | ForEach-Object { $a = Join-Path $_.FullName 'AGENTS.md'; if (Test-Path -LiteralPath $a) { Get-Item -LiteralPath $a } })
     foreach ($f in @('AGENTS.md','CLAUDE.md')) { if (Test-Path -LiteralPath $f) { $pgFiles += @(Get-Item -LiteralPath $f) } }
-    if ((Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app'))) {
+    if ((Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'data'))) {
         foreach ($f in @((Join-Path $aiRoot 'AGENTS.md'), (Join-Path $aiRoot 'CLAUDE.md'),
                          (Join-Path $aiRoot 'docs\agent\README.md'), (Join-Path $aiRoot 'docs\agent\Дословно.txt'))) {
             if (Test-Path -LiteralPath $f) { $pgFiles += @(Get-Item -LiteralPath $f) }
@@ -175,7 +175,7 @@ if (Want 'status-gate') {
 # сверка $knownGates ↔ VERIFY_GATES моста (порядок и состав). Только живой корень;
 # у клона без него — SKIP.
 if (Want 'kb-gate') {
-    $kbLive = (Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app'))
+    $kbLive = (Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'data'))
     if ($kbLive) {
         $kbDocs = Join-Path $aiRoot 'docs'
         $kbIndex = Join-Path $kbDocs 'README.md'
@@ -192,7 +192,7 @@ if (Want 'kb-gate') {
                         # Path-like только: корневой префикс, либо разделитель+расширение файла,
                         # либо каталог (заканчивается разделителем) в ПЕРВОЙ колонке. Проза
                         # второй колонки (`timings.json`, рецепт `lesson`, агент `ui-qa`) — не ссылки.
-                        $isRootPrefixed = $rel -match '^(app|output|tools|studio-rs|docs)[\\/]'
+                        $isRootPrefixed = $rel -match '^(app|data|output|tools|studio-rs|docs)[\\/]'
                         $isFilePath = ($rel -match '[\\/]([^\\/]+\.(md|json|py|html|ps1|txt|rs))$') -or (($cellIdx -eq 1) -and ($rel -match '\.[a-z0-9]+$'))
                         $isDirEntry = ($cellIdx -eq 1) -and ($rel -match '[\\/]$')
                         if (!$isRootPrefixed -and !$isFilePath -and !$isDirEntry) { continue }

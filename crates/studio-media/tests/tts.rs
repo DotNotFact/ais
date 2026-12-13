@@ -359,7 +359,7 @@ fn exit_error_last_three_lines() {
     assert_eq!(exit_error(""), "Озвучка упала: ");
     assert_eq!(
         zero_wav_error(),
-        "Озвучка отработала без ошибок, но не дала ни одного .wav — см. app\\logs\\tts.log"
+        "Озвучка отработала без ошибок, но не дала ни одного .wav — см. data\\logs\\tts.log"
     );
 }
 

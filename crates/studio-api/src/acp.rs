@@ -107,7 +107,7 @@ use crate::http::{Client, url_encode};
 pub const PROTOCOL_VERSION: &str = "1";
 
 /// Имя агента в `initialize` (`agentInfo.name`).
-const AGENT_NAME: &str = "AI Studio";
+const AGENT_NAME: &str = "ais";
 
 /// Рецепт сессии по умолчанию: ACP не несёт рецепта — студия ставит фото.
 const DEFAULT_RECIPE: &str = "photo";
@@ -764,7 +764,7 @@ impl AcpServer {
             &json!({
                 "sessionUpdate": "tool_call",
                 "toolCallId": job,
-                "title": "Задача в очереди AI Studio",
+                "title": "Задача в очереди ais",
                 "kind": "other",
                 "status": "completed",
             }),
@@ -853,7 +853,7 @@ impl AcpServer {
         let id = self.next_request.fetch_add(1, Ordering::SeqCst) + 1;
         let tool_call = json!({
             "toolCallId": format!("prompt-{id}"),
-            "title": "Постановка задачи в очередь AI Studio",
+            "title": "Постановка задачи в очередь ais",
             "kind": "other",
             "status": "pending",
         });

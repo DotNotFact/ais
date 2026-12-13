@@ -686,9 +686,9 @@ pub fn plugin_check<S: std::hash::BuildHasher>(
             None => {
                 let info_file = settings.log_dir().join("object_info.json");
                 problems.push(if info_file.exists() {
-                    "app\\logs\\object_info.json не читается — ноды не проверить".to_owned()
+                    "data\\\\logs\\object_info.json не читается — ноды не проверить".to_owned()
                 } else {
-                    "нет app\\logs\\object_info.json — ноды не проверить (запусти ComfyUI через AI Studio)".to_owned()
+                    "нет data\\\\logs\\object_info.json — ноды не проверить (запусти ComfyUI через ais)".to_owned()
                 });
             }
             Some(known) => {
@@ -1892,13 +1892,13 @@ impl ReadFacade {
                 Ok(_) => {
                     let _ = std::fs::copy(&path, format!("{}.bad", path.display()));
                     return Err(ApiError::Dict(
-                        "app\\keep.json не читается (не объект); копия — keep.json.bad, штампы не тронуты, уборка отложена".to_owned(),
+                        "data\\\\keep.json не читается (не объект); копия — keep.json.bad, штампы не тронуты, уборка отложена".to_owned(),
                     ));
                 }
                 Err(err) => {
                     let _ = std::fs::copy(&path, format!("{}.bad", path.display()));
                     return Err(ApiError::Dict(format!(
-                        "app\\keep.json не читается ({err}); копия — keep.json.bad, штампы не тронуты, уборка отложена"
+                        "data\\\\keep.json не читается ({err}); копия — keep.json.bad, штампы не тронуты, уборка отложена"
                     )));
                 }
             }
@@ -1954,7 +1954,7 @@ impl ReadFacade {
         let text = read_shared_retry(&path);
         let doc: Value = serde_json::from_str(&text).map_err(|e| ApiError::Dict(e.to_string()))?;
         let Some(obj) = doc.as_object() else {
-            return Err(ApiError::Dict("app\\keep.json не объект".to_owned()));
+            return Err(ApiError::Dict("data\\\\keep.json не объект".to_owned()));
         };
         Ok(obj
             .get("files")
@@ -3506,7 +3506,7 @@ impl ReadFacade {
         );
         let Some(target) = target_opt else {
             return Err(format!(
-                "нет цели «{}» — проверь папки промптов проектов, app\\prompts и папки плагинов",
+                "нет цели «{}» — проверь папки промптов проектов, data\\\\prompts и папки плагинов",
                 candidate.target
             ));
         };
@@ -3620,7 +3620,7 @@ impl ReadFacade {
         let target = self
             .lab_target_path(&target_name, None)
             .unwrap_or_else(|| settings.data_dir().join("prompts").join(&target_name));
-        // Песочница записи: цель — только app\\prompts или папка плагина (Lab.cs:242–250).
+        // Песочница записи: цель — только data\\\\prompts или папка плагина (Lab.cs:242–250).
         let target_lossy = target.to_string_lossy();
         let full = studio_core::sandbox::full_path(&target_lossy);
         let under_root = |root: &Path| -> bool {
@@ -3638,7 +3638,7 @@ impl ReadFacade {
             .any(|dir| under_root(&studio_core::sandbox::full_path(dir)));
         if !in_prompts && !in_plugin {
             return Err(format!(
-                "откат «{cand}»: цель «{target_name}» вне app\\prompts и папок плагинов"
+                "откат «{cand}»: цель «{target_name}» вне data\\\\prompts и папок плагинов"
             ));
         }
         let backup_dir = self.lab_root().join("backups");
@@ -3660,7 +3660,9 @@ impl ReadFacade {
         // Метка фиксированной ширины: сортировка имён по убыванию = последняя первой.
         names.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
         let Some(latest) = names.into_iter().next() else {
-            return Err(format!("нет бэкапа «{target_name}» в app\\labs\\backups"));
+            return Err(format!(
+                "нет бэкапа «{target_name}» в data\\\\labs\\backups"
+            ));
         };
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -4546,7 +4548,7 @@ impl ReadFacade {
                 error_text
             };
             Some(format!(
-                "Подготовка не вышла: {detail}. Подробности — app\\logs\\tts.log."
+                "Подготовка не вышла: {detail}. Подробности — data\\\\logs\\tts.log."
             ))
         } else {
             None
@@ -6023,7 +6025,7 @@ fn review_file_of(path: &str) -> Option<String> {
 
 /// Системный шаблон генератора промптов, обычная задача (`kind = "task"` и любой
 /// неизвестный `kind` — ASSUMPTIONS выше: неизвестное сворачивается в `task`).
-const PROMPT_SYSTEM_TASK: &str = "Ты — генератор промптов AI Studio. Преврати идею \
+const PROMPT_SYSTEM_TASK: &str = "Ты — генератор промптов ais. Преврати идею \
 пользователя в готовый промпт для исполнителя (агента или человека). Верни ТОЛЬКО \
 готовый промпт, без пояснений, вступлений и заключений. Структура промпта строго: \
 «Цель», «Контекст», «Требования», «Неясное (вопросы владельцу)». Требования — \
@@ -6033,7 +6035,7 @@ const PROMPT_SYSTEM_TASK: &str = "Ты — генератор промптов A
 
 /// Системный шаблон генератора промптов, генерация изображения (`kind = "image"`):
 /// те же разделы, но «Требования» обязана покрывать стиль и композицию кадра.
-const PROMPT_SYSTEM_IMAGE: &str = "Ты — генератор промптов AI Studio для генерации \
+const PROMPT_SYSTEM_IMAGE: &str = "Ты — генератор промптов ais для генерации \
 изображения. Преврати идею пользователя в готовый промпт для модели генерации \
 изображения. Верни ТОЛЬКО готовый промпт, без пояснений, вступлений и заключений. \
 Структура промпта строго: «Цель», «Контекст», «Требования», «Неясное (вопросы \
@@ -6166,14 +6168,14 @@ fn harness_agents_md(kind: &str, skills: &[String]) -> String {
     };
     format!(
         "# AGENTS.md — правила проекта ({kind_label})\n\n\
-         Собрано генератором харнеса AI Studio (MVP): стартовая точка, правь под себя.\n\n\
+         Собрано генератором харнеса ais (MVP): стартовая точка, правь под себя.\n\n\
          ## Что за проект\n\n\
          - Тип проекта: {kind_label} — TODO владельцу: одной строкой, что это за проект.\n\n\
          ## Команды\n\n\
          {}\n\n\
          {}\
          ## Запреты студии (не обсуждаются)\n\n\
-         - Генерация — только через очередь AI Studio; запуск ▶ — только владелец.\n\
+         - Генерация — только через очередь ais; запуск ▶ — только владелец.\n\
          - Движки (ComfyUI, TTS, Blender, Ollama) напрямую не запускать.\n\
          - Результат генерации — только туда, куда указывает настройка студии (путь из настроек, не хардкод).\n\n\
          ## Скиллы (копии канона на момент сборки)\n\n\
@@ -6232,7 +6234,7 @@ fn harness_verify_ps1(kind: &str) -> String {
         _ => "#   TODO владельцу: команда сборки\n#   TODO владельцу: команда тестов",
     };
     format!(
-        "# verify.ps1 — СТАБ, собран генератором харнеса AI Studio (тип: {kind}).\n\
+        "# verify.ps1 — СТАБ, собран генератором харнеса ais (тип: {kind}).\n\
          # TODO владельцу: замени заглушку своими проверками. Это НЕ копия verify студии.\n\n\
          $ErrorActionPreference = 'Stop'\n\
          Write-Host 'TODO: заполни verify.ps1 под свой проект'\n\
@@ -7715,7 +7717,7 @@ mod tests {
         assert_eq!(
             facade.lab_target_path("image.md", None),
             Some(prompts.join("image.md")),
-            "цель — общий app\\prompts (проектного файла нет)"
+            "цель — общий data\\\\prompts (проектного файла нет)"
         );
 
         let cases_path = app.join("labs").join("cases.json");
@@ -7817,7 +7819,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&target).expect("общая цель"),
             "старый",
-            "общий app\\prompts не меняется, пока цель — копия проекта"
+            "общий data\\\\prompts не меняется, пока цель — копия проекта"
         );
         let log_path = app.join("labs").join("history").join("promote.log");
         let log_text = fs::read_to_string(&log_path).expect("promote.log");

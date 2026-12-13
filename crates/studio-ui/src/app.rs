@@ -14,10 +14,29 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use studio_api::read;
 
 use crate::Shell;
+
+/// Гарнитура Fira Code (OFL-1.1, `assets/fonts/OFL.txt`) — встраивается в exe:
+/// на машине пользователя шрифт может отсутствовать, а дизайн требует mono везде
+/// (design-v6 `styles.css:71`, токен `studio_theme::tokens::FONT_FAMILY`).
+const FIRA_CODE_VF: &[u8] = include_bytes!("../assets/fonts/FiraCodeVF.ttf");
+
+/// Зарегистрировать Fira Code в текстовой системе и назначить её темой
+/// gpui-kit (свои div-ы красятся `.font_family` в корне, компоненты кита —
+/// через тему). Ошибка регистрации не фатальна: платформа подставит fallback.
+fn register_font(cx: &mut App) {
+    let _ = cx
+        .text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(FIRA_CODE_VF)]);
+    if cx.try_global::<gpui_kit::component::Theme>().is_some() {
+        let theme = cx.global_mut::<gpui_kit::component::Theme>();
+        theme.font_family = studio_theme::tokens::FONT_FAMILY.into();
+        theme.mono_font_family = studio_theme::tokens::FONT_FAMILY.into();
+    }
+}
 
 /// Ширина окна, px. Начальная геометрия — утверждённое исключение (decisions.md 09.12.2026);
 /// смена значения требует обновления решения и теста `window_geometry_is_approved_exception`.
@@ -68,10 +87,16 @@ pub fn run_with_facade(facade: Arc<studio_api::ReadFacade>) -> Result<(), RunErr
     let outcome_for_app = std::sync::Arc::clone(&outcome);
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        register_font(cx);
         let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)), cx);
         match gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Проект называется «ais» (аббревиатура AI Studio): заголовок окна.
+                titlebar: Some(TitlebarOptions {
+                    title: Some("ais".into()),
+                    ..TitlebarOptions::default()
+                }),
                 ..WindowOptions::default()
             },
             cx,

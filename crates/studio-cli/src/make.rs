@@ -351,7 +351,7 @@ fn enqueue(
         install_ctrl_c_handler();
         CTRL_C_CANCELLED.store(false, std::sync::atomic::Ordering::SeqCst);
         out.stdout.push(format!(
-            "QUEUED {id} — задача в очереди окна AI Studio (раздел «Очередь»)"
+            "QUEUED {id} — задача в очереди окна ais (раздел «Очередь»)"
         ));
         if follow(&api, &id, out)? {
             out.stdout.push("CANCELLED".to_string());
@@ -360,7 +360,7 @@ fn enqueue(
     } else {
         // C# Program.cs:1422 (без --wait) — дословно. Группа — та, что встала в очередь.
         out.stdout.push(format!(
-            "QUEUED {id} — ждёт ▶ в окне AI Studio (вкладка «Очередь», группа «{group}»)"
+            "QUEUED {id} — ждёт ▶ в окне ais (вкладка «Очередь», группа «{group}»)"
         ));
     }
     Ok(())
@@ -370,7 +370,7 @@ fn enqueue(
 /// «окно AI Studio закрылось» (Program.cs:1435), остальное — как есть.
 fn api_message(err: &ClientError) -> String {
     match err {
-        ClientError::NotRunning => "окно AI Studio закрылось".to_string(),
+        ClientError::NotRunning => "окно ais закрылось".to_string(),
         other => other.to_string(),
     }
 }
@@ -434,12 +434,10 @@ fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<bool> {
         // Строки статуса печатаются на смене состояния (не каждые 2 с — вывод не спамится).
         if last.as_deref() != Some(state.as_str()) {
             match state.as_str() {
-                "waiting" => out
-                    .stdout
-                    .push("WAITING ждёт ▶ в окне AI Studio".to_string()),
+                "waiting" => out.stdout.push("WAITING ждёт ▶ в окне ais".to_string()),
                 "paused" => out
                     .stdout
-                    .push("PAUSED на паузе — ▶ в окне AI Studio".to_string()),
+                    .push("PAUSED на паузе — ▶ в окне ais".to_string()),
                 _ => {}
             }
             last = Some(state.clone());
@@ -757,7 +755,7 @@ mod tests {
         );
         assert_eq!(
             out.stdout[0],
-            format!("QUEUED {id} — ждёт ▶ в окне AI Studio (вкладка «Очередь», группа «Коты»)"),
+            format!("QUEUED {id} — ждёт ▶ в окне ais (вкладка «Очередь», группа «Коты»)"),
             "дословно Program.cs:1422 (группа по умолчанию — тема, Program.cs:200)"
         );
         // Задача реально в очереди на диске.
@@ -1000,14 +998,14 @@ mod tests {
         );
         assert!(
             out.stdout[0].contains("QUEUED")
-                && out.stdout[0].contains("задача в очереди окна AI Studio (раздел «Очередь»)"),
+                && out.stdout[0].contains("задача в очереди окна ais (раздел «Очередь»)"),
             "дословно Program.cs:1425: {}",
             out.stdout[0]
         );
         assert!(
             out.stdout
                 .iter()
-                .any(|line| line == "WAITING ждёт ▶ в окне AI Studio"),
+                .any(|line| line == "WAITING ждёт ▶ в окне ais"),
             "follow печатает статус ожидания (parity-map:60): {:?}",
             out.stdout
         );
@@ -1030,7 +1028,7 @@ mod tests {
         assert_eq!(out.exit, 1, "{:?}", out.stdout);
         assert_eq!(
             out.stderr,
-            vec!["ERROR окно AI Studio закрылось".to_string()],
+            vec!["ERROR окно ais закрылось".to_string()],
             "недоступный демон — дословно Program.cs:1435"
         );
     }

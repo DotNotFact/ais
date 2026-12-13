@@ -708,7 +708,7 @@ fn plugin_problems<F: FsFacts + ?Sized>(ctx: &BuildContext<'_, F>, r: &Recipe) -
     if !r.requires.comfy_nodes.is_empty() && r.engine == Engine::Comfy {
         match known {
             None => p.push(
-                "нет app\\logs\\object_info.json — ноды не проверить (запусти ComfyUI через AI Studio)"
+                "нет data\\logs\\object_info.json — ноды не проверить (запусти ComfyUI через ais)"
                     .to_string(),
             ),
             Some(known) => {

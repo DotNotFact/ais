@@ -41,7 +41,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestSupportExt;
 use gpui_kit::{
@@ -53,6 +53,16 @@ use studio_theme::{Palette, Status, Theme, tokens};
 
 use chrome::Icon;
 use command::Action;
+
+// Tab/Shift+Tab внутри полей gpui-kit: контекст «Input» привязывает Tab
+// к IndentInline (редакторная семантика Textarea) — для полей формы Tab
+// обязан двигаться по Tab-остановкам (UIX §5), поэтому Shell перевязывает
+// клавиши на эти экшены и сам делает focus_next/prev окна.
+#[allow(clippy::derive_partial_eq_without_eq)]
+mod focus_actions {
+    gpui_kit::actions!(ais_ui, [FocusNextField, FocusPrevField]);
+}
+use focus_actions::{FocusNextField, FocusPrevField};
 
 /// Семь разделов окна — навигация слева (UIX §1: объекты, а не «модули»).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -182,6 +192,70 @@ pub fn now_ms() -> u64 {
         })
 }
 
+/// Заголовок для показа: ведущий эмодзи/символ рецептов (`📷 Фото — …` в
+/// recipes.json) срезается — в UI иконка рисуется пикселем по kind (бан
+/// эмодзи-иконок pixel-style), данные JSON при этом не правятся.
+#[must_use]
+pub fn clean_title(title: &str) -> String {
+    let stripped = title
+        .trim_start()
+        .trim_start_matches(|c: char| !c.is_alphanumeric());
+    let stripped = stripped.trim_start();
+    if stripped.is_empty() {
+        title.trim().to_string()
+    } else {
+        stripped.to_string()
+    }
+}
+
+/// Местное время `HH:MM:SS` для ридаута инспектора. Windows — `GetLocalTime`
+/// (приложение целевое под Windows, `studio-rs/AGENTS.md`); прочее — UTC.
+#[must_use]
+pub fn local_time_hms() -> String {
+    #[cfg(windows)]
+    let (hour, minute, second) = {
+        #[repr(C)]
+        struct SystemTimeParts {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        unsafe extern "system" {
+            fn GetLocalTime(parts: *mut SystemTimeParts);
+        }
+        let mut parts = SystemTimeParts {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        // SAFETY: parts — валидный буфер из 8 u16 под SYSTEMTIME kernel32.
+        unsafe { GetLocalTime(std::ptr::addr_of_mut!(parts)) };
+        (parts.hour, parts.minute, parts.second)
+    };
+    #[cfg(not(windows))]
+    let (hour, minute, second) = {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs() % 86_400);
+        (
+            u16::try_from(secs / 3600).unwrap_or(0),
+            u16::try_from((secs % 3600) / 60).unwrap_or(0),
+            u16::try_from(secs % 60).unwrap_or(0),
+        )
+    };
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
+
 /// Оболочка окна: шапка, навигация, рабочая область, инспектор, статус-строка.
 /// Флаги — состояния слоёв окна (форма, лист, палитра, меню); один enum на четыре
 /// независимых слоя был бы ложной связью.
@@ -192,7 +266,7 @@ pub struct Shell {
     /// Модель всех экранов: данные — только через фасад.
     facade: Arc<ReadFacade>,
     topic_input: Entity<InputState>,
-    brief_input: Entity<InputState>,
+    brief_input: Entity<TextareaState>,
     param_inputs: BTreeMap<String, Entity<InputState>>,
     /// Id выбранного проекта из фасада (НЕ имя): в `payload` уходит `projectId`,
     /// который читает `BuildJob`. Имя для показа резолвится
@@ -266,6 +340,13 @@ pub struct Shell {
 impl Shell {
     /// Оболочка на тёмной теме (тема по умолчанию — `studio_theme::THEME_DEFAULT`).
     pub fn new(facade: Arc<ReadFacade>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Tab в контексте «Input» → focus_next/prev вместо IndentInline
+        // Textarea (см. FocusNextField): регистр позже дефолтов gpui-kit-init,
+        // обработчики — on_action корня в Render.
+        cx.bind_keys(vec![
+            gpui_kit::KeyBinding::new("tab", FocusNextField, Some("Input")),
+            gpui_kit::KeyBinding::new("shift-tab", FocusPrevField, Some("Input")),
+        ]);
         let mut param_inputs = BTreeMap::new();
         for key in create::OPTION_KEYS {
             param_inputs.insert(key.to_string(), cx.new(|cx| InputState::new(window, cx)));
@@ -327,7 +408,13 @@ impl Shell {
             theme: tokens::THEME_DEFAULT,
             facade,
             topic_input: cx.new(|cx| InputState::new(window, cx)),
-            brief_input: cx.new(|cx| InputState::new(window, cx)),
+            brief_input: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(
+                        "Опиши одним абзацем: что получить (например: портрет в стиле pixel-art, 16:9, два варианта, мягкий дизер, янтарная лужа)",
+                    )
+                    .rows(4)
+            }),
             param_inputs,
             selected_project: SharedString::from(selected_project),
             selected_recipe: SharedString::from(selected_recipe),
@@ -646,6 +733,61 @@ fn field(
         .w_full()
 }
 
+/// Многострочное поле брифа (`.textarea` v6: surface, рамка 1px, min-height).
+/// `Textarea` gpui-kit не несёт `ElementId` (только `accessibility_id`) — обёртка
+/// с id и тем же focus-handle состояния: клик/Tab/фокус-тесты видят поле брифа
+/// как раньше, ввод уходит в Textarea по её собственным обработчикам.
+fn textarea_field(
+    input: &Entity<TextareaState>,
+    id: &'static str,
+    label: &'static str,
+    palette: Palette,
+    cx: &Context<Shell>,
+) -> impl IntoElement {
+    let focus = input.read(cx).focus_handle(cx);
+    div()
+        .id(id)
+        .test_support()
+        .track_focus(&focus)
+        .flex()
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.brief_input.read(cx).focus_handle(cx).focus(window, cx);
+        }))
+        // Tab перехватывается экшенами FocusNextField/FocusPrevField
+        // (биндинг в Shell::new) — здесь только фокус ввода по клику.
+        .child(
+            Textarea::new(input)
+                .aria_label(label)
+                .px(step(2))
+                .py(step(1))
+                .bg(gpui_color(palette.surface))
+                .text_color(gpui_color(palette.text))
+                .border_1()
+                .border_color(gpui_color(palette.line))
+                .w_full(),
+        )
+}
+
+/// Короткая лицензия для бейджа рецепта: Apache-2.0 → Apache, MIT — как есть,
+/// прочее — первое слово («GPL-3.0 (программа)» → GPL-3.0).
+fn license_short(license: &str) -> String {
+    let lower = license.to_lowercase();
+    if lower.contains("apache") {
+        return "Apache".to_string();
+    }
+    if lower.contains("mit") {
+        return "MIT".to_string();
+    }
+    if lower.contains("cc-by") {
+        return "CC-BY".to_string();
+    }
+    license
+        .split_whitespace()
+        .next()
+        .unwrap_or(license)
+        .to_string()
+}
+
 /// Начальный выбор формы «Создать» — из модели фасада, не из UI-литералов.
 /// Проект — ID активного из реестра: payload шлёт `projectId` (его читает
 /// `BuildJob`), имя фасаду резолва не нужно.
@@ -822,41 +964,30 @@ impl Shell {
         bp: layout::Breakpoint,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let row = div()
+        // Шапка v6 (styles.css .hdr/.brand): логотип-котик + «ais» 16px,
+        // кнопка проекта, «NO. 04 · RUST GPUI»; справа — Команды, инспектор,
+        // рейл, PillSwitch темы. Проект на узком окне скрыт (место кнопкам).
+        let mut row = div()
             .id("header")
             .flex()
             .items_center()
-            .gap(step(2))
+            .gap(step(4))
             .h(px(layout::HEADER_PX))
-            .px(px(16.))
+            .px(step(4))
             .bg(gpui_color(palette.bg2))
             .border_b_1()
             .border_color(gpui_color(palette.line))
             .child(chrome::logo(palette))
-            .child(
+            .child(div().text_size(font(3)).child("ais"));
+        if bp != layout::Breakpoint::Narrow {
+            row = row.child(self.project_button(palette, cx)).child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_size(font(1)).child("AI STUDIO"))
-                    // На узком окне подпись под логотипом скрыта — место кнопкам.
-                    .when(bp != layout::Breakpoint::Narrow, |col| {
-                        col.child(
-                            div()
-                                .text_size(font(0))
-                                .text_color(gpui_color(palette.muted))
-                                .child("RUST · GPUI"),
-                        )
-                    }),
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("NO. 04 · RUST GPUI"),
             );
+        }
         row.child(div().flex_1())
-            // v6: сворачивание навигации и инспектора кнопками шапки
-            // (на Narrow навигация — нижняя полоса, рейл не нужен).
-            .when(bp != layout::Breakpoint::Narrow, |row| {
-                row.child(self.nav_toggle_button(palette, cx))
-            })
-            .when(bp == layout::Breakpoint::Wide, |row| {
-                row.child(self.inspector_toggle_button(palette, cx))
-            })
             .child(
                 div()
                     .id("command-open")
@@ -867,8 +998,8 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(step(1))
-                    .px(step(3))
-                    .py(step(2))
+                    .px(step(2))
+                    .py(step(1))
                     .bg(gpui_color(palette.bg2))
                     .text_color(gpui_color(palette.text))
                     .border_1()
@@ -883,7 +1014,61 @@ impl Shell {
                         button.child(chrome::kbd("Ctrl K", palette))
                     }),
             )
+            // v6: сворачивание навигации и инспектора кнопками шапки
+            // (на Narrow навигация — нижняя полоса, рейл не нужен).
+            .when(bp == layout::Breakpoint::Wide, |row| {
+                row.child(self.inspector_toggle_button(palette, cx))
+            })
+            .when(bp != layout::Breakpoint::Narrow, |row| {
+                row.child(self.nav_toggle_button(palette, cx))
+            })
             .child(self.theme_toggle(palette, bp, cx))
+    }
+
+    /// Кнопка проекта в шапке (v6 `#projBtn`): имя текущего проекта;
+    /// клик циклически переключает `selected_project` по списку фасада
+    /// (payload формы «Создать» несёт тот же id).
+    fn project_button(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let projects = self.facade.projects();
+        let name = projects
+            .projects
+            .iter()
+            .find(|p| p.id == *self.selected_project)
+            .map_or_else(|| self.selected_project.to_string(), |p| p.name.clone());
+        div()
+            .id("project-open")
+            .role(gpui_kit::Role::Button)
+            .test_support()
+            .track_focus(&self.alloc_focus(cx, "project-open"))
+            .aria_label(format!("Проект: {name} — переключить"))
+            .flex()
+            .items_center()
+            .px(step(2))
+            .py(step(1))
+            .bg(gpui_color(palette.bg2))
+            .text_color(gpui_color(palette.text))
+            .border_1()
+            .border_color(gpui_color(palette.line))
+            .cursor_pointer()
+            .hover(|style| style.border_color(gpui_color(palette.muted)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let ids: Vec<String> = this
+                    .facade
+                    .projects()
+                    .projects
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect();
+                if ids.len() > 1 {
+                    let pos = ids
+                        .iter()
+                        .position(|id| id == &*this.selected_project)
+                        .unwrap_or(0);
+                    this.selected_project = SharedString::from(ids[(pos + 1) % ids.len()].clone());
+                    cx.notify();
+                }
+            }))
+            .child(div().text_size(font(1)).child(format!("{name} ▾")))
     }
 
     /// Кнопка сворачивания навигации в рейл (v6 `#railBtn`, шапка).
@@ -900,11 +1085,17 @@ impl Shell {
             })
             .flex()
             .items_center()
-            .px(step(2))
-            .py(step(1))
+            .justify_center()
+            .w(px(32.))
+            .h(px(32.))
             .bg(gpui_color(palette.bg2))
             .border_1()
-            .border_color(gpui_color(palette.line))
+            // .icon-btn v6: рамка прозрачная до hover, нажатая — акцент.
+            .border_color(gpui_color(if self.nav_collapsed {
+                palette.accent
+            } else {
+                palette.bg2
+            }))
             .cursor_pointer()
             .hover(|style| style.border_color(gpui_color(palette.muted)))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -912,7 +1103,7 @@ impl Shell {
                 cx.notify();
             }))
             .child(chrome::icon(
-                chrome::Icon::Rail,
+                chrome::Icon::PanelH,
                 if self.nav_collapsed {
                     palette.accent
                 } else {
@@ -936,11 +1127,17 @@ impl Shell {
             })
             .flex()
             .items_center()
-            .px(step(2))
-            .py(step(1))
+            .justify_center()
+            .w(px(32.))
+            .h(px(32.))
             .bg(gpui_color(palette.bg2))
             .border_1()
-            .border_color(gpui_color(palette.line))
+            // .icon-btn v6: рамка прозрачная до hover, нажатая — акцент.
+            .border_color(gpui_color(if self.inspector_hidden {
+                palette.accent
+            } else {
+                palette.bg2
+            }))
             .cursor_pointer()
             .hover(|style| style.border_color(gpui_color(palette.muted)))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -948,7 +1145,7 @@ impl Shell {
                 cx.notify();
             }))
             .child(chrome::icon(
-                chrome::Icon::Inspector,
+                chrome::Icon::Grid,
                 if self.inspector_hidden {
                     palette.accent
                 } else {
@@ -972,7 +1169,7 @@ impl Shell {
             .test_support()
             .track_focus(&self.theme_focus)
             .aria_label(format!("Тема: {}", theme_label(self.theme)))
-            .px(step(2))
+            .px(step(3))
             .py(step(1))
             .bg(gpui_color(palette.bg2))
             .border_1()
@@ -992,9 +1189,10 @@ impl Shell {
                 }
                 cx.notify();
             }))
-            // PillSwitch (v6, шаблон 4): трек 1px + куб акцент темы;
-            // куб справа в тёмной, слева в светлой. Скругление трека
-            // 999px из макета не переносим — бан >4px (studio-ui AGENTS).
+            // PillSwitch (v6, шаблон 4): трек 40×20 + куб акцента темы;
+            // в тёмной куб слева, в светлой справа (витрина: checked = светлая).
+            // Скругление трека 999px из макета не переносим — бан >4px
+            // (studio-ui AGENTS; в DESIGN.md витрины — единственное исключение).
             .child(
                 div()
                     .flex()
@@ -1004,36 +1202,45 @@ impl Shell {
                         div()
                             .id("theme-pill-track")
                             .test_support()
-                            .w(px(36.))
-                            .h(px(18.))
+                            .w(px(40.))
+                            .h(px(20.))
                             .p(px(1.))
                             .flex()
                             .items_center()
-                            .bg(gpui_color(palette.bg))
+                            .bg(gpui_color(palette.surface))
                             .border_1()
                             .border_color(gpui_color(palette.line))
                             .when(self.theme == Theme::Dark, |track| {
-                                track.child(div().flex_1()).child(
+                                track.child(
                                     div()
-                                        .w(px(14.))
-                                        .h(px(14.))
+                                        .w(px(16.))
+                                        .h(px(16.))
                                         .flex_shrink_0()
                                         .bg(gpui_color(palette.accent)),
                                 )
                             })
                             .when(self.theme == Theme::Light, |track| {
-                                track.child(
+                                track.child(div().flex_1()).child(
                                     div()
-                                        .w(px(14.))
-                                        .h(px(14.))
+                                        .w(px(16.))
+                                        .h(px(16.))
                                         .flex_shrink_0()
                                         .bg(gpui_color(palette.accent)),
                                 )
                             }),
                     )
                     // На узком окне — только трек, имя темы в aria_label.
+                    // Подпись витрины — строчная («тёмная»).
                     .when(bp != layout::Breakpoint::Narrow, |row| {
-                        row.child(div().text_size(font(1)).child(theme_label(self.theme)))
+                        row.child(
+                            div()
+                                .text_size(font(1))
+                                .text_color(gpui_color(palette.muted))
+                                .child(match self.theme {
+                                    Theme::Dark => "тёмная",
+                                    Theme::Light => "светлая",
+                                }),
+                        )
                     }),
             )
     }
@@ -1052,10 +1259,11 @@ impl Shell {
             .test_support()
             .flex()
             .flex_col()
-            .gap(step(1))
+            .gap(step(0))
             .w(px(bp.nav_width()))
             .flex_shrink_0()
-            .p(step(2))
+            // .nav v6: padding 12px 0 — пункты во всю ширину, отступы внутри.
+            .py(step(3))
             .bg(gpui_color(palette.bg2))
             .border_r_1()
             .border_color(gpui_color(palette.line));
@@ -1091,6 +1299,8 @@ impl Shell {
         } else {
             palette.muted
         };
+        // .nav button v6: min-height ~36, padding 4/16, gap 12, левый бар 2px
+        // акцентом у текущего (aria-current), счётчик справа акцентом 10px.
         let mut item = div()
             .id(tab.id())
             .role(gpui_kit::Role::Button)
@@ -1099,9 +1309,15 @@ impl Shell {
             .aria_label(tab.label())
             .flex()
             .items_center()
-            .gap(step(2))
-            .h(px(40.))
-            .px(step(2))
+            .gap(step(3))
+            .h(px(36.))
+            .px(step(4))
+            .border_l_2()
+            .border_color(gpui_color(if selected {
+                palette.accent
+            } else {
+                palette.bg2
+            }))
             .bg(gpui_color(bg))
             .text_color(gpui_color(fg))
             .cursor_pointer()
@@ -1115,16 +1331,21 @@ impl Shell {
             item = item.justify_center().px(px(0.));
         } else {
             item = item.child(div().text_size(font(2)).child(tab.label()));
-            if tab == Tab::Queue {
-                let waiting = self.facade.queue_snapshot().counts.waiting;
-                if waiting > 0 {
-                    item = item.child(div().flex_1()).child(
-                        div()
-                            .text_size(font(0))
-                            .text_color(gpui_color(palette.accent))
-                            .child(format!("{waiting}")),
-                    );
+            let count = match tab {
+                Tab::Queue => {
+                    let c = self.facade.queue_snapshot().counts;
+                    c.waiting + c.running + c.paused + c.done + c.error + c.cancelled + c.other
                 }
+                Tab::Wishlist => self.facade.wishlist_items().len(),
+                _ => 0,
+            };
+            if count > 0 {
+                item = item.child(div().flex_1()).child(
+                    div()
+                        .text_size(font(0))
+                        .text_color(gpui_color(palette.accent))
+                        .child(format!("{count}")),
+                );
             }
         }
         item
@@ -1185,6 +1406,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
+        width: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut area = div()
@@ -1217,7 +1439,7 @@ impl Shell {
         // Pending-ask баннер (A2-UI): список guard читается в рендере — тот же
         // ритм, что у снимков фасада (секундный цикл окна), без своего поллинга.
         area = area.child(self.pending_banner(palette, cx));
-        area.child(self.screen(palette, bp, cx))
+        area.child(self.screen(palette, bp, width, cx))
     }
 
     /// Баннер висящих запросов разрешения: актор, действие, превью и срок
@@ -1320,13 +1542,16 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
+        width: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         match self.tab {
-            Tab::Create => self.create_screen(palette, bp, cx).into_any_element(),
+            Tab::Create => self
+                .create_screen(palette, bp, width, cx)
+                .into_any_element(),
             Tab::Queue => self.queue_screen(palette, bp, cx).into_any_element(),
             Tab::Results => self.results_screen(palette, bp, cx).into_any_element(),
-            Tab::Compare => self.compare_screen(palette, cx).into_any_element(),
+            Tab::Compare => self.compare_screen(palette, bp, cx).into_any_element(),
             Tab::Wishlist => self.wish_screen(palette, cx).into_any_element(),
             Tab::Health => self.health_screen(palette).into_any_element(),
             Tab::Settings => self.settings_screen(palette, bp, cx).into_any_element(),
@@ -1361,115 +1586,166 @@ impl Shell {
 
     // ── «Создать» ──
 
-    /// Экран «Создать»: текст задачи, список рецептов, параметры, одна кнопка.
+    /// Экран «Создать» (v6 `.cr-grid`): слева панель рецептов карточками,
+    /// справа — тема, текст задачи, параметры рецепта и большая кнопка.
+    /// На узком окне сетка складывается в одну колонку (как прежняя вёрстка).
+    #[allow(clippy::too_many_lines)] // экран целиком: сетка, форма, постановка
     fn create_screen(
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
+        width: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let recipe = self.selected_recipe_info();
         let sub = match &recipe {
-            Some(recipe) => format!("{} · {}", recipe.title, recipe.eta),
+            Some(recipe) => format!("{} · {}", clean_title(&recipe.title), recipe.eta),
             None => "Выбери рецепт — он определит модель и время".to_string(),
         };
-        div()
+        let title = Self::screen_title(palette, "ais / NO. 04 · RUST GPUI", "Новая задача", sub);
+        let topic = Self::text_field("Тема", "create-topic", &self.topic_input, palette);
+        // Бриф + генератор (A1-UI): кнопка рядом с подписью поля; результат
+        // подставляется в бриф (поле остаётся редактируемым); ошибка —
+        // дословно в create-status ниже.
+        let brief_block = div()
             .flex()
             .flex_col()
-            .gap(step(4))
-            .child(Self::screen_title(
-                palette,
-                "AI STUDIO / NO. 07 · RUST GPUI",
-                "Новая задача",
-                sub,
-            ))
-            .child(Self::text_field(
-                "Тема",
-                "create-topic",
-                &self.topic_input,
-                palette,
-            ))
-            // Бриф + генератор (A1-UI) одной строкой: кнопка рядом с полем,
-            // высота экрана не растёт (submit остаётся в кадре). Идея из брифа →
-            // фасадный `generate_prompt` (kind по рецепту) → результат
-            // подставляется в бриф (поле остаётся редактируемым); ошибка —
-            // дословно в create-status ниже.
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(step(1))
-                    .child(div().text_size(font(1)).child("Бриф"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(step(2))
-                            .child(div().flex_1().min_w(px(0.)).child(field(
-                                &self.brief_input,
-                                "create-brief",
-                                "Бриф",
-                                palette,
-                            )))
-                            .child(button(
-                                "create-generate",
-                                "Сгенерировать промпт",
-                                palette,
-                                false,
-                                false,
-                                &self.alloc_focus(cx, "create-generate"),
-                                cx,
-                                |this, window, cx| {
-                                    this.generate_prompt(window, cx);
-                                },
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(font(0))
-                    .text_color(gpui_color(palette.muted))
-                    .child("РЕЦЕПТ"),
-            )
-            .child(self.recipe_list(palette, bp, cx))
-            .child(self.params_block(palette, cx))
+            .gap(step(1))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(step(2))
-                    // Большая primary-кнопка (v6 `.btn.big`: 16rem × 3rem).
+                    .child(div().text_size(font(1)).child("Текст задачи"))
+                    .child(div().flex_1())
                     .child(button(
-                        "create-submit",
-                        "Поставить в очередь",
+                        "create-generate",
+                        "Сгенерировать промпт",
                         palette,
-                        true,
-                        true,
-                        &self.alloc_focus(cx, "create-submit"),
+                        false,
+                        false,
+                        &self.alloc_focus(cx, "create-generate"),
                         cx,
-                        |this, _, cx| {
-                            this.submit(cx);
+                        |this, window, cx| {
+                            this.generate_prompt(window, cx);
                         },
-                    ))
-                    // На узком окне подсказка скрыта — место большой кнопке.
-                    .when(bp != layout::Breakpoint::Narrow, |row| {
-                        row.child(chrome::kbd("Ctrl Enter", palette))
-                    }),
+                    )),
+            )
+            .child(textarea_field(
+                &self.brief_input,
+                "create-brief",
+                "Текст задачи",
+                palette,
+                cx,
+            ));
+        let recipes = self.recipe_list(palette, cx);
+        let params = self.params_block(palette, cx);
+        // Постановка: большая кнопка по центру колонки (v6 `.enqueue-sec`),
+        // подсказка клавиш под ней.
+        let submit = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(step(2))
+            .child(button(
+                "create-submit",
+                "Поставить в очередь",
+                palette,
+                true,
+                true,
+                &self.alloc_focus(cx, "create-submit"),
+                cx,
+                |this, _, cx| {
+                    this.submit(cx);
+                },
+            ))
+            .when(bp != layout::Breakpoint::Narrow, |col| {
+                col.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(step(1))
+                        .child(chrome::kbd("Ctrl Enter", palette))
+                        .child(
+                            div()
+                                .text_size(font(1))
+                                .text_color(gpui_color(palette.muted))
+                                .child("— поставить ·"),
+                        )
+                        .child(chrome::kbd("Ctrl K", palette))
+                        .child(
+                            div()
+                                .text_size(font(1))
+                                .text_color(gpui_color(palette.muted))
+                                .child("— команды"),
+                        ),
+                )
+            });
+        let status = div()
+            .id("create-status")
+            .role(gpui_kit::Role::Status)
+            .test_support()
+            .aria_label(self.create_status.clone())
+            .text_size(font(1))
+            .text_color(gpui_color(palette.muted))
+            .child(self.create_status.clone());
+        if bp == layout::Breakpoint::Narrow {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(step(4))
+                .child(title)
+                .child(topic)
+                .child(brief_block)
+                .child(recipes)
+                .child(params)
+                .child(submit)
+                .child(status)
+                .child(self.harness_block(palette, cx))
+                .into_any_element();
+        }
+        // Две колонки `.cr-grid`: minmax(15rem,.9fr) / minmax(20rem,1.6fr) —
+        // доля левой ~36% доступной ширины, кламп в сетку 2px.
+        let insp_w = if bp == layout::Breakpoint::Wide {
+            layout::INSPECTOR_PX
+        } else {
+            0.0
+        };
+        let avail = (width - bp.nav_width() - insp_w - bp.pad() * 2.0 - 16.0).max(480.0);
+        let left_w = (avail * 0.36).clamp(240.0, 520.0);
+        let grid = div()
+            .flex()
+            .items_start()
+            .gap(step(4))
+            .child(
+                div()
+                    .w(px(left_w))
+                    .flex_shrink_0()
+                    .flex_col()
+                    .child(recipes),
             )
             .child(
                 div()
-                    .id("create-status")
-                    .role(gpui_kit::Role::Status)
-                    .test_support()
-                    .aria_label(self.create_status.clone())
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child(self.create_status.clone()),
-            )
-            // Панель манифеста харнеса — чужая harness_block (решение
-            // интегратора): после статуса формы, чтобы submit оставалась
-            // видна без скролла; внутренности блока — не мои, не трогаю.
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(step(4))
+                    .child(topic)
+                    .child(brief_block)
+                    .child(params)
+                    .child(submit)
+                    .child(status),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(4))
+            .child(title)
+            .child(grid)
+            // Панель манифеста харнеса — после формы, во всю ширину.
             .child(self.harness_block(palette, cx))
+            .into_any_element()
     }
     /// Генерация промпта по текущему брифу через фасад; результат — в бриф
     /// (поле остаётся редактируемым), ошибка — дословно в `create_status`.
@@ -1635,101 +1911,147 @@ impl Shell {
         cx.notify();
     }
 
-    /// Список рецептов: строки 44 px с моделью и временем (не сетка плиток).
-    /// На узком окне модель и время скрыты — тема рецепта занимает всю строку.
-    #[allow(clippy::too_many_lines)]
-    fn recipe_list(
-        &self,
-        palette: Palette,
-        bp: layout::Breakpoint,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    /// Панель рецептов (v6 `.card` + `.recipe`): карточка — превью пикселем
+    /// по kind, имя, модель·ETA muted, бейдж лицензии справа.
+    #[allow(clippy::too_many_lines)] // панель рецептов одной функцией
+    fn recipe_list(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap(step(1));
         for (i, recipe) in self.facade.recipes().iter().enumerate() {
             let key = recipe.key.clone();
-            let title = recipe.title.clone();
+            let title = clean_title(&recipe.title);
             let selected = recipe.key == *self.selected_recipe;
-            let model = recipe
-                .uses
-                .first()
-                .map_or_else(String::new, |use_| use_.name.clone());
+            let (model, license, license_ok) = recipe.uses.first().map_or_else(
+                || (String::new(), String::new(), false),
+                |use_| (use_.name.clone(), use_.license.clone(), use_.license_ok),
+            );
             let eta = recipe.eta.clone();
             let bg = if selected {
-                palette.surface
-            } else {
                 palette.bg2
+            } else {
+                palette.surface
             };
             let fg = if selected {
                 palette.text
             } else {
                 palette.muted
             };
-            list =
-                list.child(
-                    div()
-                        .id(format!("recipe-{i}"))
-                        .role(gpui_kit::Role::Button)
-                        .test_support()
-                        .track_focus(&self.alloc_focus(cx, &format!("recipe-{key}")))
-                        .aria_label(title.clone())
-                        .flex()
-                        .items_center()
-                        .gap(step(2))
-                        .h(px(layout::TOUCH_MIN_PX))
-                        .px(step(2))
-                        .bg(gpui_color(bg))
-                        .border_1()
-                        .border_color(gpui_color(if selected {
-                            palette.accent
-                        } else {
-                            palette.line
-                        }))
-                        .cursor_pointer()
-                        .hover(|style| style.border_color(gpui_color(palette.muted)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_recipe = SharedString::from(key.clone());
-                            cx.notify();
-                        }))
-                        .child(div().w(px(8.)).h(px(8.)).flex_shrink_0().bg(gpui_color(
-                            if selected {
-                                palette.accent
-                            } else {
-                                palette.line
-                            },
-                        )))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .text_size(font(2))
-                                .text_color(gpui_color(fg))
-                                .text_ellipsis()
-                                .child(title),
-                        )
-                        // На узком окне модель и время скрыты: тема занимает всю строку.
-                        .when(bp != layout::Breakpoint::Narrow, |row| {
-                            row.child(
+            let badge_color = if license_ok {
+                Status::Ok.color(self.theme)
+            } else {
+                palette.muted
+            };
+            list = list.child(
+                div()
+                    .id(format!("recipe-{i}"))
+                    .role(gpui_kit::Role::Button)
+                    .test_support()
+                    .track_focus(&self.alloc_focus(cx, &format!("recipe-{key}")))
+                    .aria_label(title.clone())
+                    .flex()
+                    .items_center()
+                    .gap(step(2))
+                    .min_h(px(60.))
+                    .px(step(3))
+                    .py(step(2))
+                    .bg(gpui_color(bg))
+                    .border_1()
+                    .border_color(gpui_color(if selected {
+                        palette.accent
+                    } else {
+                        palette.line_strong
+                    }))
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(gpui_color(palette.muted)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_recipe = SharedString::from(key.clone());
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .h(px(44.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(gpui_color(palette.bg))
+                            .border_1()
+                            .border_color(gpui_color(palette.line))
+                            .child(chrome::kind_glyph(
+                                recipe.kind,
+                                if selected {
+                                    palette.accent
+                                } else {
+                                    palette.muted
+                                },
+                                palette.bg,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .child(
                                 div()
-                                    .max_w(px(320.))
-                                    .flex_shrink_0()
-                                    .text_size(font(1))
+                                    .text_size(font(2))
+                                    .text_color(gpui_color(fg))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(font(0))
                                     .text_color(gpui_color(palette.muted))
                                     .text_ellipsis()
                                     .child(format!("{model} · {eta}")),
-                            )
-                        }),
-                );
+                            ),
+                    )
+                    .when(!license.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(step(1))
+                                .py(px(1.))
+                                .border_1()
+                                .border_color(gpui_color(badge_color))
+                                .text_size(font(0))
+                                .text_color(gpui_color(badge_color))
+                                .child(license_short(&license)),
+                        )
+                    }),
+            );
         }
-        list
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .p(step(4))
+            .bg(gpui_color(palette.surface))
+            .border_1()
+            .border_color(gpui_color(palette.line_strong))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("РЕЦЕПТЫ"),
+            )
+            .child(list)
     }
 
-    /// Параметры рецепта: сводка одной строкой и форма на месте по «Изменить».
+    /// Параметры рецепта (v6 `.params`): заголовок секции, панель со сводкой
+    /// одной строкой и кнопкой «Изменить»; форма — поля на месте.
     fn params_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
-        let mut block = div()
+        let heading = self.selected_recipe_info().map_or_else(
+            || "ПАРАМЕТРЫ РЕЦЕПТА".to_string(),
+            |recipe| format!("ПАРАМЕТРЫ РЕЦЕПТА «{}»", clean_title(&recipe.title)),
+        );
+        let mut panel = div()
             .flex()
             .flex_col()
             .gap(step(2))
             .p(step(2))
+            .bg(gpui_color(palette.surface))
             .border_1()
             .border_color(gpui_color(palette.line))
             .child(
@@ -1739,12 +2061,13 @@ impl Shell {
                     .gap(step(2))
                     .child(
                         div()
-                            .text_size(font(0))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(font(1))
                             .text_color(gpui_color(palette.muted))
-                            .child("ПАРАМЕТРЫ"),
+                            .text_ellipsis()
+                            .child(self.params_summary(cx)),
                     )
-                    .child(div().text_size(font(1)).child(self.params_summary(cx)))
-                    .child(div().flex_1())
                     .child(button(
                         "create-params-toggle",
                         if self.show_params {
@@ -1779,9 +2102,19 @@ impl Shell {
                     );
                 }
             }
-            block = block.child(fields);
+            panel = panel.child(fields);
         }
-        block
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(heading),
+            )
+            .child(panel)
     }
 
     /// Сводка параметров: значения из полей, пустое — «по умолчанию».
@@ -1882,9 +2215,9 @@ impl Shell {
                     div()
                         .text_size(font(0))
                         .text_color(gpui_color(palette.muted))
-                        .child("ОЧЕРЕДЬ"),
+                        .child("ais / NO. 04"),
                 )
-                .child(div().text_size(font(5)).child("Задачи"))
+                .child(div().text_size(font(5)).child("Очередь"))
                 .child(
                     div()
                         .id("queue-counts")
@@ -1943,6 +2276,19 @@ impl Shell {
                             cx,
                             |this, _, cx| {
                                 this.clear_finished(cx);
+                            },
+                        ))
+                        .child(button(
+                            "queue-new",
+                            "+ Новая задача",
+                            palette,
+                            false,
+                            false,
+                            &self.alloc_focus(cx, "queue-new"),
+                            cx,
+                            |this, _, cx| {
+                                this.tab = Tab::Create;
+                                cx.notify();
                             },
                         )),
                 ),
@@ -2031,14 +2377,9 @@ impl Shell {
                 },
             ));
         }
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap(step(1))
-            .flex_1()
-            .min_w(px(280.));
+        let mut list_inner = div().flex().flex_col().gap(step(1));
         if visible.is_empty() {
-            list = list.child(
+            list_inner = list_inner.child(
                 div()
                     .id("queue-group-empty")
                     .test_support()
@@ -2052,8 +2393,58 @@ impl Shell {
             if !queue::row_matches_group(row, self.queue_group.as_deref()) {
                 continue;
             }
-            list = list.child(self.queue_row(i, row, palette, selected_id.as_deref(), cx));
+            list_inner =
+                list_inner.child(self.queue_row(i, row, palette, selected_id.as_deref(), cx));
         }
+        // Панель задач (v6): заголовок «ЗАДАЧИ» + подсказка справа; строки —
+        // hairline-список внутри рамки, панель и деталь делят ширину main.
+        let list = div()
+            .id("queue-list-panel")
+            .test_support()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(280.))
+            .bg(gpui_color(palette.bg))
+            .border_1()
+            .border_color(gpui_color(palette.line_strong))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(step(2))
+                    .px(step(3))
+                    .py(step(2))
+                    .border_b_1()
+                    .border_color(gpui_color(palette.line))
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child("ЗАДАЧИ"),
+                    )
+                    .child(div().flex_1())
+                    .when(bp != layout::Breakpoint::Narrow, |head| {
+                        head.child(
+                            div()
+                                .text_size(font(0))
+                                .text_color(gpui_color(palette.muted))
+                                .child(format!(
+                                    "{} {} · клик — выбрать · двойной — открыть деталь",
+                                    visible.len(),
+                                    plural_ru(visible.len(), "строка", "строки", "строк")
+                                )),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(step(1))
+                    .p(step(2))
+                    .child(list_inner),
+            );
         let detail = selected_id
             .as_deref()
             .and_then(|id| snapshot.rows.iter().find(|row| row.id == id))
@@ -2067,19 +2458,22 @@ impl Shell {
                 },
                 |row| self.queue_detail(row, palette, cx).into_any_element(),
             );
-        let detail_panel = div()
+        let mut detail_panel = div()
             .id("queue-detail")
             .test_support()
             .flex()
             .flex_col()
             .gap(step(2))
-            .w(px(320.))
-            .flex_shrink_0()
-            .p(step(3))
-            .bg(gpui_color(palette.bg2))
+            .p(step(4))
+            .bg(gpui_color(palette.surface))
             .border_1()
-            .border_color(gpui_color(palette.line))
+            .border_color(gpui_color(palette.line_strong))
             .child(detail);
+        detail_panel = if bp == layout::Breakpoint::Narrow {
+            detail_panel.w_full()
+        } else {
+            detail_panel.flex_1().min_w(px(280.))
+        };
         let body = if bp == layout::Breakpoint::Narrow {
             div()
                 .flex()
@@ -2102,7 +2496,10 @@ impl Shell {
         )
     }
 
-    /// Строка списка очереди: лампа, тема, статус, ETA, операции владельца.
+    /// Строка списка очереди (v6 `.trow`): квадрат статуса 12px, тема одной
+    /// строкой, справа мета группы/ETA и операции владельца; выбранная —
+    /// акцентный левый бар + surface. Ошибка — второй строкой в той же карточке.
+    #[allow(clippy::too_many_lines)] // строка очереди: обработчики и мета
     fn queue_row(
         &self,
         i: usize,
@@ -2123,30 +2520,38 @@ impl Shell {
             let _ = write!(label, " · {progress}");
         }
         let is_selected = selected == Some(row.id.as_str());
-        let bg = if is_selected {
-            palette.surface
-        } else {
-            palette.bg2
+        let meta = match row_progress_text(row) {
+            Some(progress) => format!(
+                "{progress} · {}",
+                row.eta.clone().unwrap_or_else(|| "≈ —".to_string())
+            ),
+            None => format!(
+                "{} · {}",
+                row.group,
+                row.eta.clone().unwrap_or_else(|| "≈ —".to_string())
+            ),
         };
-        let line = div()
+        let mut line = div()
             .id(format!("queue-row-{i}"))
             .role(gpui_kit::Role::Button)
             .test_support()
             .track_focus(&self.alloc_focus(cx, &format!("queue-row:{}", row.id)))
             .aria_label(label)
             .flex()
-            .items_center()
-            .gap(step(2))
-            .p(step(2))
-            .bg(gpui_color(bg))
-            .border_1()
-            .border_color(gpui_color(if is_selected {
-                palette.line
+            .flex_col()
+            .bg(gpui_color(if is_selected {
+                palette.surface
             } else {
-                palette.bg2
+                palette.bg
+            }))
+            .border_l_2()
+            .border_color(gpui_color(if is_selected {
+                palette.accent
+            } else {
+                palette.bg
             }))
             .cursor_pointer()
-            .hover(|style| style.border_color(gpui_color(palette.line)))
+            .hover(|style| style.bg(gpui_color(palette.surface)))
             .on_click(cx.listener({
                 let id = row.id.clone();
                 move |this, _, _, cx| {
@@ -2167,48 +2572,57 @@ impl Shell {
                     }
                 })
             })
-            .child(chrome::lamp(row_status(&row.status), self.theme))
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
+                    .items_center()
+                    .gap(step(2))
+                    .px(step(2))
+                    .py(step(2))
                     .child(
                         div()
+                            .w(px(12.))
+                            .h(px(12.))
+                            .flex_shrink_0()
+                            .bg(gpui_color(row_status(&row.status).color(self.theme)))
+                            .border_1()
+                            .border_color(gpui_color(palette.line)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
                             .text_size(font(2))
+                            .text_color(gpui_color(if is_selected {
+                                palette.text
+                            } else {
+                                palette.muted
+                            }))
                             .text_ellipsis()
                             .child(row.topic.clone()),
                     )
                     .child(
                         div()
-                            .text_size(font(0))
+                            .text_size(font(1))
                             .text_color(gpui_color(palette.muted))
                             .text_ellipsis()
-                            .child({
-                                let base = format!(
-                                    "{} · {}",
-                                    queue::status_label(&row.status),
-                                    row.eta.clone().unwrap_or_else(|| "≈ —".to_string())
-                                );
-                                match row_progress_text(row) {
-                                    Some(progress) => format!("{base} · {progress}"),
-                                    None => base,
-                                }
-                            }),
+                            .child(meta),
                     )
-                    // Ошибка — в той же колонке, одной строкой: не сжимает строку.
-                    .when_some(row.error.clone(), |col, error| {
-                        col.child(
-                            div()
-                                .text_size(font(0))
-                                .text_color(gpui_color(Status::Err.color(self.theme)))
-                                .text_ellipsis()
-                                .child(error),
-                        )
-                    }),
+                    .child(self.queue_op_buttons(i, row, palette, cx)),
             );
-        line.child(self.queue_op_buttons(i, row, palette, cx))
+        // Ошибка — второй строкой той же карточки (не ломает однострочный ритм).
+        if let Some(error) = &row.error {
+            line = line.child(
+                div()
+                    .px(step(2))
+                    .pb(step(2))
+                    .text_size(font(0))
+                    .text_color(gpui_color(Status::Err.color(self.theme)))
+                    .text_ellipsis()
+                    .child(error.clone()),
+            );
+        }
+        line
     }
 
     /// Детали выбранной задачи: группа, шаги, прогресс, ошибка, операции.
@@ -2219,6 +2633,23 @@ impl Shell {
         palette: Palette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let kind_label = self
+            .facade
+            .recipes()
+            .iter()
+            .find(|recipe| recipe.key == row.recipe_key)
+            .map_or("", |recipe| match recipe.kind {
+                studio_core::Kind::Images => "Фото",
+                studio_core::Kind::Videos => "Видео",
+                studio_core::Kind::ThreeD => "3D",
+                studio_core::Kind::Audio => "Аудио",
+                studio_core::Kind::Text => "Текст",
+            });
+        let title_text = if kind_label.is_empty() {
+            row.topic.clone()
+        } else {
+            format!("{kind_label} · {}", row.topic)
+        };
         let done = row
             .steps
             .iter()
@@ -2235,17 +2666,16 @@ impl Shell {
                     .test_support()
                     .aria_label(row.topic.clone())
                     .text_size(font(3))
-                    .child(row.topic.clone()),
+                    .child(title_text),
             )
             .child(
                 div()
                     .text_size(font(1))
                     .text_color(gpui_color(palette.muted))
                     .child(format!(
-                        "{} · группа «{}» · id {}",
-                        queue::status_label(&row.status),
+                        "группа «{}» · {}",
                         row.group,
-                        row.id
+                        queue::status_label(&row.status)
                     )),
             );
         // Прогресс одиночной идущей задачи (percent/stage из Live снимка фасада).
@@ -2345,7 +2775,7 @@ impl Shell {
                 .child(dots)
                 .child(
                     div()
-                        .w(px(layout::INSPECTOR_PX - 32.0))
+                        .w_full()
                         .h(px(12.))
                         .p(px(1.))
                         .bg(gpui_color(palette.bg))
@@ -2702,10 +3132,12 @@ impl Shell {
                 .aria_label(format!("Превью: {name}"))
                 .w_full()
                 .h(px(120.))
+                .overflow_hidden()
                 .child(
                     gpui_kit::img(path)
                         .w_full()
                         .h(px(120.))
+                        .object_fit(gpui_kit::ObjectFit::Cover)
                         .with_loading(move || {
                             div()
                                 .w_full()
@@ -2804,12 +3236,17 @@ impl Shell {
                 .id(id)
                 .test_support()
                 .aria_label(format!("Превью: {label}"))
-                .w(px(160.))
-                .h(px(100.))
+                .w_full()
+                .h(px(160.))
                 .bg(gpui_color(palette.bg))
                 .border_1()
                 .border_color(gpui_color(palette.line))
-                .child(gpui_kit::img(img_path).w_full().h(px(100.)))
+                .child(
+                    gpui_kit::img(img_path)
+                        .w_full()
+                        .h_full()
+                        .object_fit(gpui_kit::ObjectFit::Cover),
+                )
                 .into_any_element()
         } else if self
             .facade
@@ -2820,8 +3257,8 @@ impl Shell {
                 .id(id)
                 .test_support()
                 .aria_label(format!("файл: {name}"))
-                .w(px(160.))
-                .h(px(100.))
+                .w_full()
+                .h(px(160.))
                 .bg(gpui_color(palette.bg))
                 .border_1()
                 .border_color(gpui_color(palette.line))
@@ -2866,6 +3303,8 @@ impl Shell {
         let chip_focus = format!("{preview_id}-reveal:{reveal_path}");
         div()
             .flex()
+            .flex_1()
+            .min_w(px(200.))
             .flex_col()
             .gap(step(1))
             .child(self.media_preview(preview_id, &label, path, palette))
@@ -2915,7 +3354,7 @@ impl Shell {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_lines)] // галерея одним экраном: карточки+пустое+статус
+    #[allow(clippy::too_many_lines)] // галерея одним экраном: группы+карточки+пустое
     fn results_screen(
         &self,
         palette: Palette,
@@ -2923,12 +3362,50 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let snapshot = self.facade.queue_snapshot();
-        let mut grid = div().flex().flex_wrap().gap(step(2));
+        let mut col = div().flex().flex_col().gap(step(3));
         let mut index = 0usize;
         let mut any = false;
+        let mut groups = div().flex().flex_col().gap(step(4));
+        // Группы-папки по теме: строки одной темы сливаются в одну группу
+        // (несколько задач с одной темой — одна папка результатов).
+        let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
         for row in &snapshot.rows {
             for file in &row.files {
-                any = true;
+                match grouped.iter_mut().find(|(topic, _)| *topic == row.topic) {
+                    Some((_, files)) => files.push(file.clone()),
+                    None => grouped.push((row.topic.clone(), vec![file.clone()])),
+                }
+            }
+        }
+        for (topic, files) in &grouped {
+            any = true;
+            let group_count = files.len();
+            let mut group = div().flex().flex_col().gap(step(2)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(step(2))
+                    .px(step(3))
+                    .py(step(2))
+                    .bg(gpui_color(palette.bg2))
+                    .border_1()
+                    .border_color(gpui_color(palette.line_strong))
+                    .child(chrome::icon(Icon::Results, palette.accent, palette.bg2))
+                    .child(div().text_size(font(2)).child(topic.clone()))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child(format!(
+                                "{} {}",
+                                group_count,
+                                plural_ru(group_count, "файл", "файла", "файлов")
+                            )),
+                    ),
+            );
+            let mut grid = div().flex().flex_wrap().gap(step(2));
+            for file in files {
                 // Имя файла без пути: путь целиком не читается в карточке.
                 let name = std::path::Path::new(file)
                     .file_name()
@@ -2940,22 +3417,26 @@ impl Shell {
                     results::FileStatus::OutsideSandbox => "вне песочницы",
                 };
                 let label = format!("{name} · {status}");
+                let meta = if status_kind == results::FileStatus::Ok {
+                    topic.clone()
+                } else {
+                    format!("{topic} · {status}")
+                };
                 let mut card = div()
                     .id(format!("result-{index}"))
                     .test_support()
-                    .aria_label(label.clone())
+                    .aria_label(label)
                     .flex()
                     .flex_col()
-                    .gap(step(1))
                     .w(px(if bp == layout::Breakpoint::Narrow {
                         320.
                     } else {
                         240.
                     }))
-                    .p(step(2))
-                    .bg(gpui_color(palette.bg2))
+                    .bg(gpui_color(palette.surface))
                     .border_1()
-                    .border_color(gpui_color(palette.line))
+                    .border_color(gpui_color(palette.line_strong))
+                    .overflow_hidden()
                     .cursor_pointer()
                     // Клик по карточке — reveal файла в Проводнике (фасад-гейт
                     // песочницы; ошибка — в статус экрана, не молча).
@@ -2964,24 +3445,32 @@ impl Shell {
                         move |this, _, _, cx| {
                             this.reveal_result(&picked, cx);
                         }
-                    }))
+                    }));
+                card = card.child(self.result_preview(index, &name, file, &status_kind, palette));
+                let mut body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(step(1))
+                    .p(step(2))
+                    .child(div().text_size(font(1)).text_ellipsis().child(name))
                     .child(
                         div()
-                            .text_size(font(2))
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
                             .text_ellipsis()
-                            .child(row.topic.clone()),
+                            .child(meta),
                     );
-                card = card.child(self.result_preview(index, &name, file, &status_kind, palette));
                 // Действия с файлом — только когда файл на месте (иначе фасад честно
                 // откажет; кнопка ради отказа не нужна). «В корзину» нет по правилам.
                 let file_reveal = file.clone();
                 let file_open = file.clone();
-                card = card.when(status_kind == results::FileStatus::Ok, |card| {
-                    card.child(
+                body = body.when(status_kind == results::FileStatus::Ok, |body| {
+                    body.child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap(step(1))
+                            .pt(step(1))
                             .child(chip_button(
                                 format!("result-reveal-{index}"),
                                 "Открыть папку",
@@ -3010,35 +3499,24 @@ impl Shell {
                             )),
                     )
                 });
-                grid = grid.child(
-                    card.child(div().text_size(font(1)).text_ellipsis().child(name))
-                        .child(
-                            div()
-                                .text_size(font(0))
-                                .text_color(gpui_color(palette.muted))
-                                .child(status),
-                        ),
-                );
+                grid = grid.child(card.child(body));
                 index += 1;
             }
+            group = group.child(grid);
+            groups = groups.child(group);
         }
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(step(3))
-            .child(Self::screen_title(
-                palette,
-                "РЕЗУЛЬТАТЫ",
-                "Файлы",
-                format!(
-                    "{} {} · колонок: {}",
-                    index,
-                    plural_ru(index, "файл", "файла", "файлов"),
-                    bp.result_columns()
-                ),
-            ));
+        col = col.child(Self::screen_title(
+            palette,
+            "ais / NO. 04",
+            "Результаты",
+            format!(
+                "{} {} · открываются только из папок результатов",
+                index,
+                plural_ru(index, "файл", "файла", "файлов")
+            ),
+        ));
         if any {
-            col = col.child(grid);
+            col = col.child(groups);
         } else {
             // Пустое состояние с действием (UIX §4.4): кнопка перехода — как пустая очередь.
             col = col.child(
@@ -3135,7 +3613,12 @@ impl Shell {
     /// Карточки сравнения: клик открывает деталь (пары A/B или набор),
     /// вердикты и решение пишет владелец кнопками (окно само не выбирает).
     #[allow(clippy::too_many_lines)] // список карточек + пустое состояние одним экраном
-    fn compare_screen(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+    fn compare_screen(
+        &self,
+        palette: Palette,
+        bp: layout::Breakpoint,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let cards = self.facade.reviews();
         let mut col = div()
             .flex()
@@ -3143,8 +3626,8 @@ impl Shell {
             .gap(step(3))
             .child(Self::screen_title(
                 palette,
-                "СРАВНИТЬ",
-                "Карточки вкуса",
+                "ais / NO. 04",
+                "Сравнить",
                 format!("{} карточек · решение за тобой", cards.len()),
             ));
         if cards.is_empty() {
@@ -3179,7 +3662,14 @@ impl Shell {
                     )),
             );
         }
+        // Список карточек (v6): компактная строка — превью-бокс 48px,
+        // заголовок, статус точкой+текстом; выбранная — акцентная рамка.
+        // Деталь — справа в две колонки (на узком окне — под списком).
+        let split = self.compare_selected.is_some() && bp != layout::Breakpoint::Narrow;
         let mut list = div().flex().flex_col().gap(step(2));
+        if split {
+            list = list.w(px(320.)).flex_shrink_0();
+        }
         for (i, card) in cards.iter().enumerate() {
             let status = if let Some(broken) = &card.broken {
                 format!("битый файл: {broken}")
@@ -3190,6 +3680,13 @@ impl Shell {
             };
             let aria = format!("{} · {} · {}", card.title, card.question, status);
             let selected = self.compare_selected.as_deref() == Some(card.file.as_str());
+            let dot = if card.broken.is_some() {
+                Status::Err.color(self.theme)
+            } else if card.decided {
+                Status::Ok.color(self.theme)
+            } else {
+                palette.accent
+            };
             let file_pick = card.file.clone();
             list = list.child(
                 div()
@@ -3197,40 +3694,96 @@ impl Shell {
                     .role(gpui_kit::Role::Button)
                     .test_support()
                     .track_focus(&self.alloc_focus(cx, &format!("review:{file_pick}")))
-                    .aria_label(aria.clone())
+                    .aria_label(aria)
                     .flex()
-                    .flex_col()
-                    .gap(step(1))
+                    .items_center()
+                    .gap(step(2))
                     .p(step(2))
                     .border_1()
                     .border_color(gpui_color(if selected {
                         palette.accent
                     } else {
-                        palette.line
+                        palette.line_strong
                     }))
-                    .bg(gpui_color(if selected {
-                        palette.surface
-                    } else {
-                        palette.bg2
-                    }))
+                    .bg(gpui_color(palette.surface))
                     .cursor_pointer()
                     .hover(|style| style.border_color(gpui_color(palette.muted)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.compare_selected = Some(file_pick.clone());
                         cx.notify();
                     }))
-                    .child(div().text_size(font(2)).child(card.title.clone()))
                     .child(
                         div()
-                            .text_size(font(1))
-                            .text_color(gpui_color(palette.muted))
-                            .child(aria),
+                            .w(px(48.))
+                            .h(px(48.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(gpui_color(palette.bg))
+                            .border_1()
+                            .border_color(gpui_color(palette.line))
+                            .child(chrome::glyph(
+                                Icon::Results.mask(),
+                                palette.muted,
+                                palette.bg,
+                                4.0,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap(step(1))
+                            .child(
+                                div()
+                                    .text_size(font(2))
+                                    .text_ellipsis()
+                                    .child(card.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(step(1))
+                                    .child(
+                                        div()
+                                            .w(px(8.))
+                                            .h(px(8.))
+                                            .flex_shrink_0()
+                                            .bg(gpui_color(dot)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .text_size(font(0))
+                                            .text_color(gpui_color(palette.muted))
+                                            .text_ellipsis()
+                                            .child(status),
+                                    ),
+                            ),
                     ),
             );
         }
-        col = col.child(list);
         if let Some(file) = &self.compare_selected {
-            col = col.child(self.compare_detail(file, palette, cx));
+            let detail = self.compare_detail(file, palette, cx);
+            if split {
+                col = col.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(step(3))
+                        .child(list)
+                        .child(div().flex_1().min_w(px(0.)).child(detail)),
+                );
+            } else {
+                col = col.child(list).child(detail);
+            }
+        } else {
+            col = col.child(list);
         }
         col.child(
             div()
@@ -3481,7 +4034,6 @@ impl Shell {
                             palette,
                             cx,
                         ))
-                        .child(div().flex_1())
                         .child(self.compare_side(
                             format!("cmp-pair-preview-{index}-b"),
                             format!("B: {}", side_label("b")),
@@ -3530,8 +4082,8 @@ impl Shell {
             .gap(step(3))
             .child(Self::screen_title(
                 palette,
-                "ХОЧУ",
-                "Идеи на потом",
+                "ais / NO. 04",
+                "Хочу",
                 wishlist_view::summary(&items),
             ));
         col = col.child(
@@ -3572,12 +4124,30 @@ impl Shell {
                     .child(wishlist_view::empty_text()),
             );
         } else {
-            let mut list = div().flex().flex_col().gap(step(1));
+            // Панель списка (v6): строки hairline, чекбокс-пиксель 16px
+            // (сделано — акцентный квадрат внутри), текст, «Удалить» чипом.
+            let mut panel = div()
+                .flex()
+                .flex_col()
+                .bg(gpui_color(palette.bg))
+                .border_1()
+                .border_color(gpui_color(palette.line_strong))
+                .p(step(2));
             for (i, item) in items.iter().enumerate() {
                 let toggle_id = item.id.clone();
                 let remove_id = item.id.clone();
                 let done = item.done;
-                list = list.child(
+                let mut text_div = div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(font(2))
+                    .text_color(gpui_color(if done { palette.muted } else { palette.text }))
+                    .text_ellipsis()
+                    .child(item.text.clone());
+                if done {
+                    text_div = text_div.line_through();
+                }
+                panel = panel.child(
                     div()
                         .id(format!("wish-item-{i}"))
                         .test_support()
@@ -3585,9 +4155,9 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap(step(2))
-                        .p(step(2))
-                        .bg(gpui_color(palette.bg2))
-                        .border_1()
+                        .px(step(2))
+                        .py(step(2))
+                        .border_b_1()
                         .border_color(gpui_color(palette.line))
                         .child(
                             div()
@@ -3605,33 +4175,35 @@ impl Shell {
                                 .w(px(16.))
                                 .h(px(16.))
                                 .flex_shrink_0()
-                                .bg(gpui_color(if done { palette.accent } else { palette.bg }))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(gpui_color(palette.surface))
                                 .border_1()
-                                .border_color(gpui_color(palette.line))
+                                .border_color(gpui_color(if done {
+                                    palette.accent
+                                } else {
+                                    palette.line
+                                }))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.wish_toggle(&toggle_id, cx);
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .text_size(font(2))
-                                .text_color(gpui_color(if done {
-                                    palette.muted
-                                } else {
-                                    palette.text
                                 }))
-                                .text_ellipsis()
-                                .child(item.text.clone()),
+                                .when(done, |box_| {
+                                    box_.child(
+                                        div()
+                                            .w(px(8.))
+                                            .h(px(8.))
+                                            .flex_shrink_0()
+                                            .bg(gpui_color(palette.accent)),
+                                    )
+                                }),
                         )
-                        .child(button(
+                        .child(text_div)
+                        .child(chip_button(
                             format!("wish-remove-{i}"),
                             "Удалить",
                             palette,
-                            false,
-                            false,
                             &self.alloc_focus(cx, &format!("wish-remove:{remove_id}")),
                             cx,
                             move |this, _, cx| {
@@ -3640,7 +4212,7 @@ impl Shell {
                         )),
                 );
             }
-            col = col.child(list);
+            col = col.child(panel);
         }
         if let Some(warning) = self.facade.wishlist_warning() {
             col = col.child(
@@ -3702,7 +4274,32 @@ impl Shell {
     /// «Что работает»: индикаторы ПК/движков из снимка фасада (наполняет
     /// cli-refresher поверх studio-proc); нет снимка — честное «нет данных».
     /// Кнопок действий нет (правило 4): только чтение/детект.
+    #[allow(clippy::too_many_lines)] // экран здоровья: подзаголовок + две панели
     fn health_screen(&self, palette: Palette) -> impl IntoElement {
+        let snapshot = self.facade.health_snapshot();
+        let sub = snapshot.as_ref().map(|snap| {
+            let mut parts: Vec<String> = vec![if snap.comfy_alive {
+                "ComfyUI работает".to_string()
+            } else if snap.comfy_proc_visible {
+                "ComfyUI запускается".to_string()
+            } else {
+                "ComfyUI недоступен".to_string()
+            }];
+            parts.push(if snap.ollama_alive {
+                "Ollama работает".to_string()
+            } else {
+                "Ollama выключен".to_string()
+            });
+            if let Some(gpu) = snap.gpu {
+                let gb = |mb: u64| f64::from(u32::try_from(mb).unwrap_or(u32::MAX)) / 1024.0;
+                parts.push(format!(
+                    "VRAM {:.1} / {:.1} ГБ",
+                    gb(gpu.used_mb),
+                    gb(gpu.total_mb)
+                ));
+            }
+            parts.join(" · ")
+        });
         let mut col = div().flex().flex_col().gap(step(3)).child(
             div()
                 .flex()
@@ -3712,10 +4309,18 @@ impl Shell {
                     div()
                         .text_size(font(0))
                         .text_color(gpui_color(palette.muted))
-                        .child("ЧТО РАБОТАЕТ"),
+                        .child("ais / NO. 04"),
                 )
-                .child(div().text_size(font(5)).child("Движки и ПК")),
+                .child(div().text_size(font(5)).child("Что работает")),
         );
+        if let Some(sub) = sub {
+            col = col.child(
+                div()
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(sub),
+            );
+        }
         let indicators = self.facade.health_indicators();
         if indicators.is_empty() {
             return col.child(
@@ -3723,12 +4328,40 @@ impl Shell {
                     .id("health-empty")
                     .test_support()
                     .aria_label(health::no_data_text())
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child(health::no_data_text()),
+                    .flex()
+                    .flex_col()
+                    .gap(step(2))
+                    .p(step(4))
+                    .bg(gpui_color(palette.bg2))
+                    .border_1()
+                    .border_color(gpui_color(palette.line_strong))
+                    .child(div().text_size(font(2)).child("Нет данных"))
+                    .child(
+                        div()
+                            .text_size(font(1))
+                            .text_color(gpui_color(palette.muted))
+                            .child(health::no_data_text()),
+                    ),
             );
         }
-        let mut rows = div().flex().flex_col().gap(step(1));
+        // Панель показателей ПК (v6): лампа, подпись, порог приглушённо,
+        // значение справа; строки hairline внутри рамки.
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .bg(gpui_color(palette.bg))
+            .border_1()
+            .border_color(gpui_color(palette.line_strong))
+            .child(
+                div()
+                    .px(step(3))
+                    .py(step(2))
+                    .border_b_1()
+                    .border_color(gpui_color(palette.line))
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("ПК · ПОРОГИ ИЗ НАСТРОЕК"),
+            );
         for indicator in &indicators {
             let lamp_color = match indicator.level {
                 studio_api::health::HealthLevel::Ok => Status::Ok.color(self.theme),
@@ -3744,44 +4377,40 @@ impl Shell {
                         indicator.label, indicator.value, indicator.tip
                     ))
                     .flex()
-                    .flex_col()
-                    .gap(step(1))
-                    .p(step(2))
-                    .bg(gpui_color(palette.bg2))
-                    .border_1()
+                    .items_center()
+                    .gap(step(2))
+                    .px(step(3))
+                    .py(step(2))
+                    .border_b_1()
                     .border_color(gpui_color(palette.line))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(step(2))
-                            .child(
-                                div()
-                                    .w(px(8.))
-                                    .h(px(8.))
-                                    .flex_shrink_0()
-                                    .bg(gpui_color(lamp_color)),
-                            )
-                            .child(div().text_size(font(2)).child(indicator.label))
-                            .child(div().flex_1())
-                            .child(div().text_size(font(1)).child(indicator.value.clone())),
+                            .w(px(8.))
+                            .h(px(8.))
+                            .flex_shrink_0()
+                            .bg(gpui_color(lamp_color)),
                     )
+                    .child(div().text_size(font(1)).child(indicator.label))
+                    .child(div().flex_1())
                     .child(
                         div()
                             .text_size(font(0))
                             .text_color(gpui_color(palette.muted))
+                            .text_ellipsis()
                             .child(indicator.tip.clone()),
-                    ),
+                    )
+                    .child(div().text_size(font(1)).child(indicator.value.clone())),
             );
         }
         col = col.child(rows);
-        if let Some(snapshot) = self.facade.health_snapshot() {
-            col = col.child(self.health_services_list(&snapshot, palette));
+        if let Some(snapshot) = &snapshot {
+            col = col.child(self.health_services_list(snapshot, palette));
         }
         col
     }
 
-    /// Карточки служб «Что работает» по снимку (состояния текстом, кнопок нет).
+    /// Панель служб «Что работает» (v6 «ДВИЖКИ»): имя, мета приглушённо,
+    /// лампа+состояние текстом (состояния текстом, кнопок нет).
     fn health_services_list(
         &self,
         snapshot: &studio_api::health::HealthSnapshot,
@@ -3789,8 +4418,44 @@ impl Shell {
     ) -> impl IntoElement {
         let settings = self.facade.settings();
         let cards = studio_api::health::service_cards(snapshot, &settings);
-        let mut services = div().flex().flex_col().gap(step(1));
+        let mut head = div()
+            .flex()
+            .items_center()
+            .gap(step(2))
+            .px(step(3))
+            .py(step(2))
+            .border_b_1()
+            .border_color(gpui_color(palette.line))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("ДВИЖКИ"),
+            )
+            .child(div().flex_1());
+        if !snapshot.processes.is_empty() {
+            head = head.child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(format!("процессов: {}", snapshot.processes.len())),
+            );
+        }
+        let mut services = div()
+            .flex()
+            .flex_col()
+            .bg(gpui_color(palette.bg))
+            .border_1()
+            .border_color(gpui_color(palette.line_strong))
+            .child(head);
         for card in &cards {
+            let state_color = if card.state_text.to_lowercase().contains("готов") {
+                Status::Ok.color(self.theme)
+            } else if card.state_text.to_lowercase().contains("ошиб") {
+                Status::Err.color(self.theme)
+            } else {
+                palette.muted
+            };
             services = services.child(
                 div()
                     .id(format!("health-service-{}", card.key))
@@ -3802,9 +4467,10 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(step(2))
-                    .p(step(2))
+                    .px(step(3))
+                    .py(step(2))
                     .border_b_1()
-                    .border_color(gpui_color(palette.bg2))
+                    .border_color(gpui_color(palette.line))
                     .child(div().text_size(font(1)).child(card.name.clone()))
                     .child(div().flex_1())
                     .when(card.pid.is_some() || card.ram_mb.is_some(), |row| {
@@ -3828,8 +4494,15 @@ impl Shell {
                     })
                     .child(
                         div()
+                            .w(px(8.))
+                            .h(px(8.))
+                            .flex_shrink_0()
+                            .bg(gpui_color(state_color)),
+                    )
+                    .child(
+                        div()
                             .text_size(font(1))
-                            .text_color(gpui_color(palette.muted))
+                            .text_color(gpui_color(state_color))
                             .child(card.state_text.clone()),
                     ),
             );
@@ -3884,32 +4557,47 @@ impl Shell {
             .gap(step(3))
             .child(Self::screen_title(
                 palette,
-                "НАСТРОЙКИ",
-                "Пути и числа",
+                "ais / NO. 04",
+                "Настройки",
                 "Значения из settings.json; правятся только два поля ниже — остальные read-only",
             ));
-        let mut list = div().flex().flex_col().gap(step(1));
-        let mut current_group: Option<&'static str> = None;
-        let mut group_index = 0usize;
+        // Группы — панелями v6: заголовок + строки hairline внутри рамки.
+        let mut panels = div().flex().flex_col().gap(step(4));
+        let mut groups: Vec<(&'static str, Vec<settings::SettingRow>)> = Vec::new();
         for row in settings::rows(&view) {
-            // Заголовок секции при смене группы (v6 группы Настроек).
-            if current_group != Some(row.group) {
-                current_group = Some(row.group);
-                list = list.child(
-                    div()
-                        .id(format!("settings-group-{group_index}"))
-                        .test_support()
-                        .aria_label(row.group)
-                        .pt(step(2))
-                        .text_size(font(0))
-                        .text_color(gpui_color(palette.muted))
-                        .child(row.group.to_uppercase()),
-                );
-                group_index += 1;
+            match groups.last_mut() {
+                Some((group, rows)) if *group == row.group => rows.push(row),
+                _ => groups.push((row.group, vec![row])),
             }
-            list = list.child(self.settings_row_item(&row, palette, bp, cx));
         }
-        col = col.child(list);
+        for (group_index, (group, rows)) in groups.iter().enumerate() {
+            let mut panel = div()
+                .id(format!("settings-group-{group_index}"))
+                .test_support()
+                .aria_label(group.to_string())
+                .flex()
+                .flex_col()
+                .bg(gpui_color(palette.surface))
+                .border_1()
+                .border_color(gpui_color(palette.line_strong))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(step(3))
+                        .py(step(2))
+                        .border_b_1()
+                        .border_color(gpui_color(palette.line))
+                        .child(div().text_size(font(2)).child(group.to_string())),
+                );
+            let mut body = div().flex().flex_col().px(step(3));
+            for row in rows {
+                body = body.child(self.settings_row_item(row, palette, bp, cx));
+            }
+            panel = panel.child(body);
+            panels = panels.child(panel);
+        }
+        col = col.child(panels);
         // Статус правки (6.4b): успех или отказ валидации дословно.
         col = col.child(
             div()
@@ -3984,9 +4672,9 @@ impl Shell {
             .id(format!("settings-row-{}", row.key))
             .test_support()
             .aria_label(aria)
-            .p(step(1))
+            .py(step(2))
             .border_b_1()
-            .border_color(gpui_color(palette.bg2));
+            .border_color(gpui_color(palette.line));
         // Редактируемые поля (6.4b): ввод + «Применить» через фасад;
         // остальные строки — read-only как раньше.
         let editable = match row.key {
@@ -4023,13 +4711,13 @@ impl Shell {
                     .gap(step(2))
                     .child(
                         div()
-                            .w(px(200.))
-                            .flex_shrink_0()
+                            .flex_1()
+                            .min_w(px(0.))
                             .text_size(font(1))
                             .text_color(gpui_color(palette.muted))
                             .child(row.label),
                     )
-                    .child(div().flex_1().min_w(px(0.)).child(edit_row));
+                    .child(div().w(px(360.)).flex_shrink_0().child(edit_row));
             }
         } else if narrow {
             item = item
@@ -4056,17 +4744,17 @@ impl Shell {
                 .gap(step(2))
                 .child(
                     div()
-                        .w(px(200.))
                         .flex_shrink_0()
                         .text_size(font(1))
                         .text_color(gpui_color(palette.muted))
                         .child(row.label),
                 )
+                .child(div().flex_1())
                 .child(
                     div()
-                        .flex_1()
                         .min_w(px(0.))
                         .text_size(font(1))
+                        .text_right()
                         .text_ellipsis()
                         .child(row.value.clone()),
                 );
@@ -4088,6 +4776,7 @@ impl Shell {
             .flex_shrink_0()
             .min_h(px(0.))
             .p(step(4))
+            .overflow_y_scroll()
             .bg(gpui_color(palette.bg2))
             .border_l_1()
             .border_color(gpui_color(palette.line))
@@ -4097,43 +4786,63 @@ impl Shell {
                     .text_color(gpui_color(palette.muted))
                     .child("ЧТО БУДЕТ ИСПОЛЬЗОВАНО"),
             );
+        // Блок выбранного рецепта — на всех разделах (витрина v6: инспектор
+        // один и тот же); строки первого компонента + цепочка остальных.
+        if let Some(recipe) = self.selected_recipe_info() {
+            col = col.child(Self::kv_row(
+                palette,
+                "рецепт",
+                clean_title(&recipe.title),
+                true,
+            ));
+            if let Some(first) = recipe.uses.first() {
+                col = col
+                    .child(Self::kv_row(palette, "модель", first.name.clone(), false))
+                    .child(Self::kv_row(
+                        palette,
+                        "лицензия",
+                        first.license.clone(),
+                        false,
+                    ))
+                    .child(Self::kv_row(palette, "VRAM", first.vram.clone(), false));
+            }
+            col = col.child(Self::kv_row(palette, "время", recipe.eta.clone(), false));
+            // Компонент — три строки: роль, модель, «лицензия · VRAM» (первый
+            // компонент уже развёрнут строками выше — цепочка со второго).
+            for use_ in recipe.uses.iter().skip(1) {
+                col = col.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .pt(step(2))
+                        .child(
+                            div()
+                                .text_size(font(0))
+                                .text_color(gpui_color(palette.muted))
+                                .child(use_.role.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(font(1))
+                                .text_ellipsis()
+                                .child(use_.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(font(0))
+                                .text_color(gpui_color(palette.muted))
+                                .text_ellipsis()
+                                .child(format!("{} · VRAM {}", use_.license, use_.vram)),
+                        ),
+                );
+            }
+        }
         match self.tab {
             Tab::Create => {
-                if let Some(recipe) = self.selected_recipe_info() {
-                    let count = self.facade.settings_view().default_count;
-                    col = col
-                        .child(div().text_size(font(2)).child(recipe.title.clone()))
-                        .child(Self::kv(palette, "время", recipe.eta.clone()))
-                        .child(Self::kv(palette, "вариантов", count.to_string()));
-                    // Компонент — три строки: роль, модель, «лицензия · VRAM».
-                    for use_ in &recipe.uses {
-                        col = col.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(step(1))
-                                .child(
-                                    div()
-                                        .text_size(font(0))
-                                        .text_color(gpui_color(palette.muted))
-                                        .child(use_.role.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(font(1))
-                                        .text_ellipsis()
-                                        .child(use_.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(font(0))
-                                        .text_color(gpui_color(palette.muted))
-                                        .text_ellipsis()
-                                        .child(format!("{} · VRAM {}", use_.license, use_.vram)),
-                                ),
-                        );
-                    }
-                } else {
+                let count = self.facade.settings_view().default_count;
+                col = col.child(Self::kv_row(palette, "вариантов", count.to_string(), false));
+                if self.selected_recipe_info().is_none() {
                     col = col.child(
                         div()
                             .text_size(font(1))
@@ -4141,18 +4850,6 @@ impl Shell {
                             .child("Рецепт не выбран."),
                     );
                 }
-                // Показываем имя проекта: selected_project хранит id (payload projectId).
-                let project_name = self
-                    .facade
-                    .projects()
-                    .projects
-                    .iter()
-                    .find(|p| p.id == *self.selected_project)
-                    .map_or_else(
-                        || self.selected_project.to_string(),
-                        |p| p.name.clone(),
-                    );
-                col.child(Self::kv(palette, "проект", project_name))
             }
             Tab::Queue => {
                 let snapshot = self.facade.queue_snapshot();
@@ -4163,11 +4860,20 @@ impl Shell {
                     .or_else(|| snapshot.rows.first());
                 match row {
                     Some(row) => {
-                        let mut col = col
-                            .child(div().text_size(font(2)).child(row.topic.clone()))
-                            .child(Self::kv(palette, "статус", queue::status_label(&row.status)))
+                        col = col
+                            .child(
+                                div()
+                                    .text_size(font(2))
+                                    .pt(step(3))
+                                    .child(row.topic.clone()),
+                            )
+                            .child(Self::kv(
+                                palette,
+                                "статус",
+                                queue::status_label(&row.status),
+                            ))
                             .child(Self::kv(palette, "группа", row.group.clone()))
-                            .child(Self::kv(palette, "рецепт", row.recipe_title.clone()))
+                            .child(Self::kv(palette, "рецепт", clean_title(&row.recipe_title)))
                             .child(Self::kv(
                                 palette,
                                 "ETA",
@@ -4189,47 +4895,160 @@ impl Shell {
                                 ));
                             }
                         }
-                        col
                     }
-                    None => col.child(
-                        div()
-                            .text_size(font(1))
-                            .text_color(gpui_color(palette.muted))
-                            .child("Очередь пуста."),
-                    ),
+                    None => {
+                        col = col.child(
+                            div()
+                                .text_size(font(1))
+                                .pt(step(3))
+                                .text_color(gpui_color(palette.muted))
+                                .child("Очередь пуста."),
+                        );
+                    }
                 }
             }
-            Tab::Wishlist => col.child(
-                div()
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child("Идеи хранятся в app/wishlist.json. Отметка «сделано» не ставит задачу в очередь."),
-            ),
-            Tab::Results => col.child(
-                div()
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child("Файлы показываются только из папок результатов (песочница студии)."),
-            ),
-            Tab::Compare => col.child(
-                div()
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child("Карточки лежат в app/reviews. Решение принимает владелец."),
-            ),
-            Tab::Health => col.child(
-                div()
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child("Состояние движков придёт от демона — в этом срезе данных нет."),
-            ),
-            Tab::Settings => col.child(
-                div()
-                    .text_size(font(1))
-                    .text_color(gpui_color(palette.muted))
-                    .child("Правка настроек — отдельная задача: валидация и атомарная запись."),
-            ),
+            Tab::Wishlist => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child("Идеи хранятся в app/wishlist.json. Отметка «сделано» не ставит задачу в очередь."),
+                );
+            }
+            Tab::Results => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child(
+                            "Файлы показываются только из папок результатов (песочница студии).",
+                        ),
+                );
+            }
+            Tab::Compare => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child("Карточки лежат в app/reviews. Решение принимает владелец."),
+                );
+            }
+            Tab::Health => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child("Состояние движков придёт от демона — в этом срезе данных нет."),
+                );
+            }
+            Tab::Settings => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child("Правка настроек — отдельная задача: валидация и атомарная запись."),
+                );
+            }
         }
+        col.child(self.inspector_state(palette))
+    }
+
+    /// Секция «СОСТОЯНИЕ» инспектора (витрина v6): ридаут местных часов,
+    /// очередь и идущая задача. Часы живые — оболочка перерендеривается
+    /// секундным циклом (`Shell::new`), который держит ридаут свежим.
+    fn inspector_state(&self, palette: Palette) -> impl IntoElement {
+        let snapshot = self.facade.queue_snapshot();
+        let counts = snapshot.counts;
+        let running = snapshot.rows.iter().find(|row| {
+            row.status == studio_api::QueueStatus::Known(studio_api::KnownQueueStatus::Running)
+        });
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .pt(step(4))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("СОСТОЯНИЕ"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(step(1))
+                    .p(step(2))
+                    .border_1()
+                    .border_color(gpui_color(palette.line))
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child("МЕСТНОЕ ВРЕМЯ"),
+                    )
+                    .child(div().text_size(font(4)).child(local_time_hms())),
+            )
+            .child(Self::kv_row(
+                palette,
+                "очередь",
+                format!("{} ждут ▶", counts.waiting),
+                false,
+            ));
+        if let Some(row) = running {
+            let pct = match (row.expected_sec, row.left_sec) {
+                (Some(expected), Some(left)) if expected > 0 => {
+                    let done = expected.saturating_sub(left);
+                    format!(" · {} %", done * 100 / expected)
+                }
+                _ => String::new(),
+            };
+            col = col.child(Self::kv_row(
+                palette,
+                "идёт",
+                format!("{}{}", clean_title(&row.topic), pct),
+                true,
+            ));
+        }
+        col
+    }
+
+    /// Строка инспектора v6: подпись слева приглушённо, значение справа
+    /// (акцент — у рецепта и идущей задачи), hairline под строкой.
+    fn kv_row(
+        palette: Palette,
+        key: &str,
+        value: impl Into<SharedString>,
+        accent_value: bool,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(step(2))
+            .py(step(1))
+            .border_b_1()
+            .border_color(gpui_color(palette.line))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(key.to_string()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(font(1))
+                    .text_right()
+                    .text_ellipsis()
+                    .text_color(gpui_color(if accent_value {
+                        palette.accent
+                    } else {
+                        palette.text
+                    }))
+                    .child(value.into()),
+            )
     }
 
     /// Строка «подпись — значение» в инспекторе: одна строка, подпись 80 px.
@@ -4324,13 +5143,17 @@ impl Shell {
                     format!("VRAM {:.1}/{:.1} ГБ", gb(gpu.used_mb), gb(gpu.total_mb))
                 },
             );
-        let summary = if bp == layout::Breakpoint::Narrow {
-            format!("{} ждут · {} идёт", counts.waiting, counts.running)
-        } else {
-            format!(
-                "{} ждут ▶ · {} идёт · {} готово · {}",
-                counts.waiting, counts.running, counts.done, vram
-            )
+        // Статус-строка v6 (.status): сегменты 12px — «N задач ждут ▶»
+        // акцентом, VRAM и тема приглушённо; справа — раздел и тема
+        // (`status_text`, её читает headless-тест).
+        let waiting = format!(
+            "{} {} ждут ▶",
+            counts.waiting,
+            plural_ru(counts.waiting, "задача", "задачи", "задач")
+        );
+        let theme_word = match self.theme {
+            Theme::Dark => "тёмная",
+            Theme::Light => "светлая",
         };
         let status = self.status_text();
         div()
@@ -4340,7 +5163,7 @@ impl Shell {
             .items_center()
             .justify_between()
             .h(px(layout::STATUS_PX))
-            .px(step(2))
+            .px(step(4))
             .bg(gpui_color(palette.bg2))
             .border_t_1()
             .border_color(gpui_color(palette.line))
@@ -4348,22 +5171,29 @@ impl Shell {
                 div()
                     .flex()
                     .items_center()
-                    .gap(step(1))
-                    .child(chrome::lamp(
-                        if counts.running > 0 {
-                            Status::Generating
-                        } else {
-                            Status::Pending
-                        },
-                        self.theme,
-                    ))
+                    .gap(step(4))
+                    .min_w(px(0.))
                     .child(
                         div()
-                            .text_size(font(0))
+                            .text_size(font(1))
+                            .text_color(gpui_color(palette.accent))
+                            .child(waiting),
+                    )
+                    .child(
+                        div()
+                            .text_size(font(1))
                             .text_color(gpui_color(palette.muted))
                             .text_ellipsis()
-                            .child(summary),
-                    ),
+                            .child(vram),
+                    )
+                    .when(bp != layout::Breakpoint::Narrow, |row| {
+                        row.child(
+                            div()
+                                .text_size(font(1))
+                                .text_color(gpui_color(palette.muted))
+                                .child(format!("тема: {theme_word}")),
+                        )
+                    }),
             )
             .when(self.toast.is_some(), |row| {
                 let (text, _) = self.toast.as_ref().expect("toast задан веткой when");
@@ -4389,7 +5219,7 @@ impl Shell {
                     .role(gpui_kit::Role::Status)
                     .test_support()
                     .aria_label(status.clone())
-                    .text_size(font(0))
+                    .text_size(font(1))
                     .text_color(gpui_color(palette.muted))
                     .child(status),
             )
@@ -4539,9 +5369,19 @@ impl Render for Shell {
             .flex_col()
             .size_full()
             .bg(gpui_color(palette.bg))
+            // Fira Code везде (design-v6 styles.css:71): гарнитура корня
+            // наследуется всеми div-текстами; компоненту gpui-kit тему
+            // красит `app::register_font` при запуске окна.
+            .font_family(tokens::FONT_FAMILY)
             .text_color(gpui_color(palette.text))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key(event, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &FocusNextField, window, cx| {
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|_, _: &FocusPrevField, window, cx| {
+                window.focus_prev(cx);
             }))
             .child(self.header(palette, bp, cx));
         let mut body = div().flex().flex_1().min_h(px(0.));
@@ -4554,7 +5394,7 @@ impl Render for Shell {
             };
             body = body.child(self.sidebar(palette, side_bp, cx));
         }
-        body = body.child(self.work_area(palette, bp, cx));
+        body = body.child(self.work_area(palette, bp, width, cx));
         if bp.shows_inspector() && !self.inspector_hidden {
             body = body.child(self.inspector(palette));
         }
@@ -4629,6 +5469,27 @@ mod tests {
         assert!(!tokens::TYPE_SCALE_PX.iter().any(|&v| {
             approx(f32::from(v), WINDOW_WIDTH_PX) || approx(f32::from(v), WINDOW_HEIGHT_PX)
         }));
+    }
+
+    /// Ведущий эмодзи рецепта срезается, обычный заголовок — без изменений.
+    #[test]
+    fn clean_title_strips_leading_emoji() {
+        assert_eq!(
+            clean_title("📷 Фото — FLUX.2 klein 4B"),
+            "Фото — FLUX.2 klein 4B"
+        );
+        assert_eq!(clean_title("✏️ Изменить фото"), "Изменить фото");
+        assert_eq!(clean_title("Обычный заголовок"), "Обычный заголовок");
+        assert_eq!(clean_title("3D-предмет"), "3D-предмет");
+    }
+
+    /// Ридаут часов — формат HH:MM:SS.
+    #[test]
+    fn local_time_is_hms() {
+        let value = local_time_hms();
+        assert_eq!(value.len(), 8, "{value}");
+        assert_eq!(&value[2..3], ":");
+        assert_eq!(&value[5..6], ":");
     }
 
     /// Сообщения ошибок запуска — «что случилось + что сделать».

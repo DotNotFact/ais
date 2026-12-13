@@ -101,12 +101,12 @@ fn dispatch(args: &[String], settings_path: &Path) -> Result<u8, String> {
 /// `lab list` (Lab.cs:89–108) — дословно построчно.
 fn list(facade: &Arc<ReadFacade>) {
     println!(
-        "Кандидаты промптов (app\\labs\\prompts) — A/B: aistudio lab ab --candidate <имя> --case <кейс>"
+        "Кандидаты промптов (data\\labs\\prompts) — A/B: aistudio lab ab --candidate <имя> --case <кейс>"
     );
     let candidates = facade.lab_candidates();
     for candidate in &candidates {
         let target = facade.lab_target_path(&candidate.target, None).map_or_else(
-            || format!("app\\prompts\\{}  (цели нет!)", candidate.target),
+            || format!("data\\prompts\\{}  (цели нет!)", candidate.target),
             |path| path.display().to_string(),
         );
         println!("  {}  →  {target}", candidate.name);
@@ -114,7 +114,7 @@ fn list(facade: &Arc<ReadFacade>) {
     if candidates.is_empty() {
         println!("  нет");
     }
-    println!("\nЭталонные кейсы (app\\labs\\cases.json):");
+    println!("\nЭталонные кейсы (data\\labs\\cases.json):");
     for case in facade.lab_cases() {
         let text = node_text(case.get("text"));
         let shown: String = text.chars().take(90).collect();
@@ -152,7 +152,7 @@ fn promote(facade: &Arc<ReadFacade>, cand: &str) -> Result<u8, String> {
         } => {
             tally_line(cand, &tally);
             println!(
-                "ЗАКРЕПЛЕНО: {} → {} (SHA-256 {}, прежний — в app\\labs\\backups). Строку об этом — в CHANGELOG.md, [Unreleased].",
+                "ЗАКРЕПЛЕНО: {} → {} (SHA-256 {}, прежний — в data\\labs\\backups). Строку об этом — в CHANGELOG.md, [Unreleased].",
                 candidate.display(),
                 target.display(),
                 studio_core::lab::short_sha(&sha256)
@@ -201,7 +201,7 @@ fn rollback(facade: &Arc<ReadFacade>, cand: &str) -> Result<u8, String> {
 fn follow_wait(api: &Client, id: &str) -> Result<(), String> {
     loop {
         let (status, body) = api.get_json("/api/queue").map_err(|err| match err {
-            ClientError::NotRunning => "окно AI Studio закрылось".to_string(),
+            ClientError::NotRunning => "окно ais закрылось".to_string(),
             other => other.to_string(),
         })?;
         if status != 200 {
@@ -237,7 +237,7 @@ fn post_run(api: &Client, payload: &Map<String, Value>, wait: bool) -> Result<St
     let (status, resp) = api
         .post_json("/api/run", &Value::Object(payload.clone()))
         .map_err(|err| match err {
-            ClientError::NotRunning => "окно AI Studio закрылось".to_string(),
+            ClientError::NotRunning => "окно ais закрылось".to_string(),
             other => other.to_string(),
         })?;
     if status == 202 {
@@ -297,7 +297,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
     };
     if facade.lab_target_path(&candidate.target, proj).is_none() {
         return Err(format!(
-            "цели «{}» нет — проверь папки промптов проектов, app\\prompts и папки плагинов",
+            "цели «{}» нет — проверь папки промптов проектов, data\\prompts и папки плагинов",
             candidate.target
         ));
     }
@@ -405,7 +405,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
 
     let api = Client::new(&settings);
     if ensure_daemon(&api).is_err() {
-        eprintln!("ERROR AI Studio не поднялась в фоне");
+        eprintln!("ERROR ais не поднялась в фоне");
         return Ok(1);
     }
     // A не встал — B не ставим: в очереди не остался бы сирота без карточки (Lab.cs:143–146).
@@ -449,7 +449,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
     let (status, resp) = api
         .post_json("/api/reviews/create", &body)
         .map_err(|err| match err {
-            ClientError::NotRunning => "окно AI Studio закрылось".to_string(),
+            ClientError::NotRunning => "окно ais закрылось".to_string(),
             other => other.to_string(),
         })?;
     if status != 200 {
@@ -457,7 +457,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
     }
     let rid = node_text(resp.get("id"));
     println!("ОЧЕРЕДЬ: A и B ждут ▶ (группа «{group}»), сид у обоих {seed0}");
-    println!("СРАВНИТЬ: в окне AI Studio — вкладка «Сравнить», карточка {rid}");
+    println!("СРАВНИТЬ: в окне ais — вкладка «Сравнить», карточка {rid}");
     println!(
         "После вердикта «лучше B»: aistudio lab promote --candidate {}",
         candidate.name

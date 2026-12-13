@@ -69,17 +69,19 @@ fn dispatch(args: &[String], settings_path: &Path) -> Result<u8> {
 
 /// Демон поднят или поднят сейчас; иначе — «что случилось + что сделать».
 fn ensure(api: &Client) -> Result<()> {
-    ensure_daemon(api).map_err(|err| anyhow::anyhow!(err)).with_context(|| {
-        "AI Studio не поднялась в фоне — открой окно AI Studio или запусти START.bat, затем повтори команду"
-            .to_string()
-    })
+    ensure_daemon(api)
+        .map_err(|err| anyhow::anyhow!(err))
+        .with_context(|| {
+            "ais не поднялась в фоне — открой окно ais или запусти START.bat, затем повтори команду"
+                .to_string()
+        })
 }
 
 /// Ошибка связи с демоном → контекст «что случилось + что сделать».
 fn client_context(err: ClientError) -> anyhow::Error {
     match err {
         ClientError::NotRunning => anyhow::anyhow!(
-            "демон AI Studio не отвечает — открой окно AI Studio или запусти START.bat, затем повтори команду"
+            "демон ais не отвечает — открой окно ais или запусти START.bat, затем повтори команду"
         ),
         other => anyhow::anyhow!(other)
             .context("не удалось поговорить с демоном — попробуй ещё раз, если демон жив"),

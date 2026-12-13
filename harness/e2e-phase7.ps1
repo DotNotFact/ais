@@ -39,7 +39,7 @@ $bin = Join-Path $tmp 'bin'
 $aiRoot = Join-Path $tmp 'root'
 $proc = $null
 try {
-    New-Item -ItemType Directory -Force -Path $bin, (Join-Path $aiRoot 'app') | Out-Null
+    New-Item -ItemType Directory -Force -Path $bin, (Join-Path $aiRoot 'data') | Out-Null
     Copy-Item $exe $bin
     # Свободный порт: слушатель на :0 отдаёт назначенный, затем закрывается (число — в наш конфиг).
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -50,7 +50,7 @@ try {
     $settings = @{ AiRoot = (& $slash $aiRoot); DaemonPort = $port; ToolPolicy = 'never' } | ConvertTo-Json -Compress
     # UTF-8 без BOM: с BOM Settings::load тоже справится, но файл должен быть как у владельца.
     [System.IO.File]::WriteAllText((Join-Path $tmp 'settings.json'), $settings, [System.Text.UTF8Encoding]::new($false))
-    [System.IO.File]::WriteAllText((Join-Path $aiRoot 'app\recipes.json'),
+    [System.IO.File]::WriteAllText((Join-Path $aiRoot 'data\recipes.json'),
         '[{ "key": "photo", "engine": "comfy", "kind": "Images" }]', [System.Text.UTF8Encoding]::new($false))
     $outside = Join-Path $tmp 'outside.md'
     [System.IO.File]::WriteAllText($outside, 'файл вне песочницы', [System.Text.UTF8Encoding]::new($false))
@@ -104,8 +104,8 @@ try {
         $m = $line | ConvertFrom-Json
         if ($null -ne $m.id) { $mcpBy["$($m.id)"] = $m; $mcpRaw["$($m.id)"] = $line }
     }
-    Check 'MCP initialize → serverInfo ai-studio' `
-        ($mcpBy.ContainsKey('1') -and $mcpBy['1'].result.serverInfo.name -eq 'ai-studio') "ответ: $($mcpRaw['1'])"
+    Check 'MCP initialize → serverInfo ais' `
+        ($mcpBy.ContainsKey('1') -and $mcpBy['1'].result.serverInfo.name -eq 'ais') "ответ: $($mcpRaw['1'])"
     $toolNames = @($mcpBy['2'].result.tools | ForEach-Object { "$($_.name)" })
     Check 'MCP tools/list → 17 инструментов (D-P7-5 + голоса/словарь + MCP поверх доменов + free_pc 7.5 + prompt/harness_generate A1 + харнес 7.8)' `
         ($mcpBy.ContainsKey('2') -and ($toolNames -join ',') -eq 'generate,queue_status,cancel,voices_list,voices_add,tts_prepare,dict_add,pc_health,whats_running,recent_files,free_pc,review_create,review_result,prompt_generate,harness_generate,repo_snapshot,verify') "имена: $($toolNames -join ',')"
@@ -144,7 +144,7 @@ try {
     Check 'ACP вышел штатно (exit 0)' ($acp.ExitCode -eq 0) "код $($acp.ExitCode)"
 
     # ── одна очередь на три входа: 3 задачи, все ждут ▶ (правило 4) ──
-    $queuePath = Join-Path $aiRoot 'app\queue\queue.json'
+    $queuePath = Join-Path $aiRoot 'data\queue\queue.json'
     $items = if (Test-Path $queuePath) { @((Get-Content $queuePath -Raw -Encoding utf8 | ConvertFrom-Json).items) } else { @() }
     $ids = @($items | ForEach-Object { "$($_.id)" })
     $waiting = @($items | Where-Object { "$($_.status)" -eq 'waiting' })

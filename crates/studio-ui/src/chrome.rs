@@ -12,7 +12,8 @@ use crate::gpui_color;
 /// Клетка пиксельной графики, px (шаг сетки 2).
 const CELL_PX: f32 = 2.0;
 
-/// Логотип студии: котик-слизень 10×8. `#` — акцент, `+` — текст, `.` — фон.
+/// Логотип студии: котик-слизень 10×8. `#` — текст (белая голова в тёмной
+/// теме, как `logo-head` витрины v6), `+` — текст, `.` — фон.
 pub const LOGO: [&str; 8] = [
     "..#....#..",
     "..##..##..",
@@ -45,6 +46,10 @@ pub enum Icon {
     Rail,
     /// Сворачивание инспектора (v6 `#inspBtn`): полоса справа.
     Inspector,
+    /// Сетка 2×2 (v6 `#inspBtn` — иконка `results` витрины).
+    Grid,
+    /// Буква «H» панели (v6 `#railBtn` — иконка `compare` витрины).
+    PanelH,
 }
 
 impl Icon {
@@ -54,8 +59,8 @@ impl Icon {
         match self {
             Self::Create => ["..#..", "..#..", "#####", "..#..", "..#.."],
             Self::Queue => ["###..", ".....", "###..", ".....", "###.."],
-            Self::Results => ["##.##", "##.##", ".....", "##.##", "##.##"],
-            Self::Compare => ["#...#", "#...#", "#####", "#...#", "#...#"],
+            Self::Results | Self::Grid => ["##.##", "##.##", ".....", "##.##", "##.##"],
+            Self::Compare | Self::PanelH => ["#...#", "#...#", "#####", "#...#", "#...#"],
             Self::Wish => [".#.#.", "#####", "#####", ".###.", "..#.."],
             Self::Health => ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
             Self::Settings => [".###.", "#.#.#", "#####", "#.#.#", ".###."],
@@ -73,8 +78,7 @@ pub fn logo(palette: Palette) -> impl IntoElement {
         let mut line = div().flex();
         for cell in row.chars() {
             let color = match cell {
-                '#' => palette.accent,
-                '+' => palette.text,
+                '#' | '+' => palette.text,
                 _ => palette.bg,
             };
             line = line.child(div().w(px(CELL_PX)).h(px(CELL_PX)).bg(gpui_color(color)));
@@ -88,21 +92,50 @@ pub fn logo(palette: Palette) -> impl IntoElement {
 /// `bg` — фон родителя (пустые клетки не рисуют чужой цвет).
 #[must_use]
 pub fn icon(kind: Icon, color: studio_theme::Color, bg: studio_theme::Color) -> impl IntoElement {
+    glyph(kind.mask(), color, bg, CELL_PX)
+}
+
+/// Пиксель-глиф 5×5 из маски с заданной клеткой (превью рецепта — 4 px).
+#[must_use]
+pub fn glyph(
+    mask: [&'static str; 5],
+    color: studio_theme::Color,
+    bg: studio_theme::Color,
+    cell_px: f32,
+) -> impl IntoElement {
     let mut col = div().flex().flex_col().flex_shrink_0();
-    for row in kind.mask() {
+    for row in &mask {
         let mut line = div().flex();
         for cell in row.chars() {
             let cell_color = if cell == '#' { color } else { bg };
             line = line.child(
                 div()
-                    .w(px(CELL_PX))
-                    .h(px(CELL_PX))
+                    .w(px(cell_px))
+                    .h(px(cell_px))
                     .bg(gpui_color(cell_color)),
             );
         }
         col = col.child(line);
     }
     col
+}
+
+/// Иконка рецепта по виду (kind): превью витрины — пикселем, не эмодзи
+/// из заголовка recipes.json (бан эмодзи-иконок).
+#[must_use]
+pub fn kind_glyph(
+    kind: studio_core::Kind,
+    color: studio_theme::Color,
+    bg: studio_theme::Color,
+) -> impl IntoElement {
+    let mask: [&str; 5] = match kind {
+        studio_core::Kind::Images => ["#####", "#...#", "##.##", "#...#", "#####"],
+        studio_core::Kind::Videos => ["#...#", "#..##", "#.###", "#..##", "#...#"],
+        studio_core::Kind::ThreeD => [".###.", "#...#", "#.#.#", "#...#", ".###."],
+        studio_core::Kind::Audio => ["#.#.#", "#.#.#", "#####", "#.#.#", "#.#.#"],
+        studio_core::Kind::Text => ["#####", ".....", "#####", ".....", "#####"],
+    };
+    glyph(mask, color, bg, CELL_PX * 2.0)
 }
 
 /// Лампа статуса: 8 px, цвет — из [`Status`] (один цвет — один смысл).
@@ -156,6 +189,8 @@ mod tests {
             Icon::Settings,
             Icon::Rail,
             Icon::Inspector,
+            Icon::Grid,
+            Icon::PanelH,
         ] {
             let mask = icon.mask();
             assert_eq!(mask.len(), 5);

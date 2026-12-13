@@ -254,7 +254,7 @@ pub fn exit_error(stderr: &str) -> String {
 /// Текст ошибки «тихий ноль» (Tts.cs:74–75; аудит C4).
 #[must_use]
 pub fn zero_wav_error() -> String {
-    "Озвучка отработала без ошибок, но не дала ни одного .wav — см. app\\logs\\tts.log".to_string()
+    "Озвучка отработала без ошибок, но не дала ни одного .wav — см. data\\logs\\tts.log".to_string()
 }
 
 /// Тихий ноль — провал (Tts.cs:74): скрипт отработал чисто, но `.wav` не дал; считается и

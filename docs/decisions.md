@@ -333,3 +333,21 @@
   в put_input (совпадающее имя при тех же len+ticks = тот же вход, перезапись безвредна) |
   тимлид (приёмка A7, 13.12.2026) | crates/studio-media/src/comfy.rs:241-287;
   crates/studio-media/tests/comfy_client.rs:678-736; CHANGELOG.md (фикс тиков put_input, 10.12.2026)
+- 2026-12-13 | Бренд «ais» и доводка окна до витрины v6: видимое имя проекта — «ais»
+  (логотип и заголовок окна GPUI, кикеры is / NO. 04, строки CLI/HTTP-ошибок,
+  описания MCP/ACP, serverInfo.name ai-studio→ais, имя агента ACP, подпись
+  процесса в ps/health). НЕ переименовано осознанно: бинарь istudio-rs.exe
+  (ломает START/STOP.bat, verify/e2e, release workflow, .mcp.json корня —
+  отдельная координированная миграция по решению владельца) и папка
+  workflows\AI Studio в ComfyUI (диск, паритет C# — переименование осиротит
+  существующую папку). Fira Code вшит ассетом (VF TTF OFL, ssets/fonts/OFL.txt
+  рядом) — до этого токен FONT_FAMILY нигде не применялся. Tab в Textarea
+  брифа перевязан экшенами FocusNextField/FocusPrevField (контекст «Input»
+  gpui-kit отдаёт Tab в IndentInline редактора). Loader по решению владельца
+  не тронут: его дизайн в GPUI каноничен. | владелец (бренд ais, минимум логотип) |
+  crates/studio-ui/src/{app,chrome,lib}.rs, crates/studio-ui/assets/fonts/,
+  crates/studio-api/src/{acp,engine,health,mcp,read}.rs,
+  crates/studio-api/src/http/{client,error}.rs,
+  crates/studio-cli/src/{ask,harness,lab,make,selftest}.rs,
+  crates/studio-core/src/build_job.rs, crates/studio-proc/src/classify.rs,
+  harness/e2e-phase7.ps1, DESIGN.md, CHANGELOG.md

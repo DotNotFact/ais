@@ -62,7 +62,7 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotRunning => f.write_str("демон AI Studio не запущен"),
+            Self::NotRunning => f.write_str("демон ais не запущен"),
             Self::Protocol(why) => write!(f, "ответ демона не разобран: {why}"),
             Self::Io(why) => write!(f, "связь с демоном: {why}"),
         }
@@ -376,7 +376,7 @@ pub fn ensure_daemon(api: &Client, exe: &Path) -> Result<(), String> {
         std::thread::sleep(AUTOSTART_INTERVAL);
     }
     Err(format!(
-        "AI Studio не запустилась — проверь демон на {} (START.bat)",
+        "ais не запустилась — проверь демон на {} (START.bat)",
         api.addr()
     ))
 }

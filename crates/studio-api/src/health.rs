@@ -559,10 +559,7 @@ pub fn service_cards(snap: &HealthSnapshot, settings: &Settings) -> Vec<ServiceC
         ram_mb: tts.map(|p| p.ram_mb),
     });
     for proc in &snap.processes {
-        if matches!(
-            proc.role.as_str(),
-            "ComfyUI" | "Ollama" | "Озвучка" | "AI Studio"
-        ) {
+        if matches!(proc.role.as_str(), "ComfyUI" | "Ollama" | "Озвучка" | "ais") {
             continue;
         }
         cards.push(ServiceCard {

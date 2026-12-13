@@ -155,7 +155,7 @@ impl MediaEngineSink {
                 prompt
             );
             let ui_graph =
-                studio_core::graph::build(&api_map, &object_info, "Задача от AI Studio", &note);
+                studio_core::graph::build(&api_map, &object_info, "Задача от ais", &note);
             let workflows_dir = self.settings.comfy_workflows_dir();
             std::fs::create_dir_all(&workflows_dir)
                 .map_err(|e| format!("каталог графов {}: {e}", workflows_dir.display()))?;

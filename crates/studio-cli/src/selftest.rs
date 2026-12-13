@@ -189,6 +189,21 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
             String::new()
         };
         let what = format!("рецепт {}{plugin_suffix}", recipe.key);
+        // Нет object_info.json (ComfyUI ни разу не запускался) - ноды плагина не
+        // проверить: это условие окружения, а не поломка (SKIP, как Ollama/GPU).
+        if recipe.plugin_dir.is_some()
+            && info_keys.is_none()
+            && !recipe.requires.comfy_nodes.is_empty()
+        {
+            push(
+                &mut rows,
+                Row::skip(
+                    what,
+                    "нет object_info.json (ComfyUI не запускался) — ноды плагина не проверить",
+                ),
+            );
+            continue;
+        }
         if problems.is_empty() {
             let models = recipe.uses.iter().filter(|u| u.file.is_some()).count();
             push(
@@ -213,7 +228,10 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
     if plugin_broken.is_empty() {
         push(
             &mut rows,
-            Row::ok("плагины", format!("{plugin_count} в app\\plugins читаются")),
+            Row::ok(
+                "плагины",
+                format!("{plugin_count} в data\\plugins читаются"),
+            ),
         );
     } else {
         let detail = plugin_broken
@@ -773,7 +791,7 @@ fn finish(settings: &Settings, rows: &[Row]) -> i32 {
         format!("**Проблем: {failed}.**")
     };
     let mut md = format!(
-        "# Самотест AI Studio — {}\n\n{verdict} Режим: {}.\n\n| | Проверка | Подробно | Время |\n|---|---|---|---|\n",
+        "# Самотест ais — {}\n\n{verdict} Режим: {}.\n\n| | Проверка | Подробно | Время |\n|---|---|---|---|\n",
         stamp_now(),
         "по доменам (без генераций)"
     );

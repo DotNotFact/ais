@@ -394,12 +394,14 @@ fn create_form_tab_order_moves_focus(cx: &mut TestAppContext) {
         // Клик ставит фокус на первое поле формы.
         window.click("create-topic", cx);
         assert_eq!(window.find("create-topic").focused(), Some(true));
-        // Tab — фокус уходит на следующее поле (бриф).
+        // Tab: тема → «Сгенерировать промпт» (кнопка в строке подписи брифа) →
+        // бриф (порядок сетки v6: подпись с кнопкой выше поля).
+        window.press("tab", cx);
         window.press("tab", cx);
         assert_eq!(
             window.find("create-brief").focused(),
             Some(true),
-            "Tab переводит фокус с темы на бриф"
+            "Tab переводит фокус с темы через кнопку на бриф"
         );
         // Обратно Shift+Tab — в полном Tab-проходе create_screen_tab_pass_* ниже.
     });
@@ -1553,9 +1555,9 @@ fn theme_toggle_reachable_via_tab(cx: &mut TestAppContext) {
         // С фокуса на последнем разделе Tab замыкает порядок на theme-toggle.
         window.click("tab-settings", cx);
         window.render_frame(cx);
-        // Достижимость по Tab + относительный порядок шапки: nav-toggle →
-        // inspector-toggle → theme-toggle внутри круга (точный порядок
-        // инпутов экрана не пиним — он следует за деревом рендера).
+        // Достижимость по Tab + относительный порядок шапки: inspector →
+        // nav → theme внутри круга (визуальный порядок шапки v6: Команды,
+        // инспектор, рейл, тема; точный порядок инпутов экрана не пиним).
         let mut seen: Vec<&str> = Vec::new();
         for _ in 0..16 {
             window.press("tab", cx);
@@ -1571,9 +1573,8 @@ fn theme_toggle_reachable_via_tab(cx: &mut TestAppContext) {
         }
         let pos = |id: &str| seen.iter().position(|seen_id| *seen_id == id);
         assert!(
-            pos("nav-toggle") < pos("inspector-toggle")
-                && pos("inspector-toggle") < pos("theme-toggle"),
-            "Tab-порядок шапки nav→inspector→theme в круге: {seen:?}"
+            pos("inspector-toggle") < pos("nav-toggle") && pos("nav-toggle") < pos("theme-toggle"),
+            "Tab-порядок шапки inspector→nav→theme в круге: {seen:?}"
         );
     });
 }
@@ -1858,7 +1859,8 @@ fn ctrl_enter_submits_create_form(cx: &mut TestAppContext) {
 
 // ── Tab-волна: полный Tab-проход по экранам, Shift+Tab, Ctrl+K/Ctrl+цифры, F5 ──
 
-/// Полный Tab-проход «Создать»: тема → бриф → рецепт → параметры → постановка;
+/// Полный Tab-проход «Создать»: тема → кнопка генератора → бриф → параметры →
+/// постановка (рецепты — левая колонка сетки v6, их Tab-остановки раньше темы);
 /// Shift+Tab возвращает фокус на предыдущую остановку.
 #[gpui_kit::test]
 fn create_screen_tab_pass_reaches_submit_and_back(cx: &mut TestAppContext) {
@@ -1868,8 +1870,8 @@ fn create_screen_tab_pass_reaches_submit_and_back(cx: &mut TestAppContext) {
         window.click("create-topic", cx);
         assert_eq!(window.find("create-topic").focused(), Some(true));
         let candidates = [
+            "create-generate",
             "create-brief",
-            "recipe-0",
             "create-params-toggle",
             "create-param-aspect",
             "create-param-count",
@@ -1898,8 +1900,8 @@ fn create_screen_tab_pass_reaches_submit_and_back(cx: &mut TestAppContext) {
             "create-submit — последняя остановка цепочки: {seen:?}"
         );
         assert!(
-            pos("create-brief") < pos("recipe-0")
-                && pos("recipe-0") < pos("create-param-aspect")
+            pos("create-generate") < pos("create-brief")
+                && pos("create-brief") < pos("create-param-aspect")
                 && pos("create-param-aspect") < pos("create-param-count")
                 && pos("create-param-count") < pos("create-submit"),
             "Tab-цепочка «Создать»: {seen:?}"
@@ -2216,14 +2218,13 @@ fn recipe_card_activates_with_enter_key(cx: &mut TestAppContext) {
     let handle = open_shell_with(cx, facade);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("create-topic", cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
+        // Карточки рецептов — левая колонка сетки: клик фокусирует первую,
+        // Tab идёт на вторую (клавиатурная активация — Enter ниже).
+        window.click("recipe-0", cx);
         assert_eq!(
             window.find("recipe-0").focused(),
             Some(true),
-            "Tab: тема → бриф → «Сгенерировать промпт» → первая карточка рецепта"
+            "клик по первой карточке рецепта ставит фокус"
         );
         assert!(
             !window.find_all("create-param-aspect").is_empty(),

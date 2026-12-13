@@ -56,7 +56,7 @@ impl Role {
             Self::Blender => "Blender",
             Self::NodeRemotion => "Node/Remotion",
             Self::Ffmpeg => "ffmpeg",
-            Self::AiStudio => "AI Studio",
+            Self::AiStudio => "ais",
         }
     }
 }
@@ -435,7 +435,7 @@ mod tests {
                 "Blender",
                 "Node/Remotion",
                 "ffmpeg",
-                "AI Studio"
+                "ais"
             ]
         );
     }

@@ -58,7 +58,7 @@ pub enum ComfyError {
     Silence(u64),
     /// C#: «`ComfyUI` оборвал связь (упал или его закрыли) — см. app\logs\comfyui.log»
     /// (Comfy.cs:324).
-    #[error("ComfyUI оборвал связь (упал или его закрыли) — см. app\\logs\\comfyui.log")]
+    #[error("ComfyUI оборвал связь (упал или его закрыли) — см. data\\logs\\comfyui.log")]
     ConnectionLost,
     /// C#: «`ComfyUI` закончил, но файлов результата нет» (Comfy.cs:328).
     #[error("ComfyUI закончил, но файлов результата нет")]

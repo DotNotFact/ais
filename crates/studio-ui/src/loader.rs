@@ -43,6 +43,33 @@ pub const STAGES: [&str; 4] = ["Очередь", "Генерация", "Пров
 /// Число клеток трека.
 pub const TRACK_CELLS: usize = 44;
 
+/// Длина шлейфа за кубом (клетки, гаснущие позади него).
+pub const TRAIL_CELLS: usize = 3;
+
+/// Вид клетки трека: сам куб, шлейф за ним, пройденное, впереди.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellKind {
+    Cube,
+    Trail,
+    Done,
+    Ahead,
+}
+
+/// Клетки трека по позиции куба: куб, до `trail` клеток шлейфа за ним,
+/// пройденные и оставшиеся. Чистая функция (тестируется без окна).
+#[must_use]
+pub const fn track_cell_kind(cell: usize, cube: usize, trail: usize) -> CellKind {
+    if cell == cube {
+        CellKind::Cube
+    } else if cell < cube && cube - cell <= trail {
+        CellKind::Trail
+    } else if cell < cube {
+        CellKind::Done
+    } else {
+        CellKind::Ahead
+    }
+}
+
 /// Индекс стадии по прогрессу 0..1 (1.0 — последняя, «Готово»).
 #[allow(
     clippy::cast_possible_truncation,
@@ -123,11 +150,28 @@ pub fn loader(
         None => (0, TRACK_CELLS / 2, None),
     };
     let mut track = div().flex().items_center().gap(px(1.));
+    let stage_cells = TRACK_CELLS / STAGES.len();
     for cell in 0..TRACK_CELLS {
-        let is_cube = cell == cube;
+        // Границы стадий: короткая засечка каждые stage_cells клеток.
+        if cell > 0 && cell % stage_cells == 0 {
+            track = track.child(
+                div()
+                    .w(px(2.))
+                    .h(px(10.))
+                    .flex_shrink_0()
+                    .bg(gpui_color(palette.line)),
+            );
+        }
+        let kind = track_cell_kind(cell, cube, TRAIL_CELLS);
         let filled = match progress {
-            Some(_) => cell < cube,
+            Some(_) => kind != CellKind::Ahead,
             None => studio_theme::dither::filled(cell, 0, 0.5),
+        };
+        let color = match kind {
+            CellKind::Cube => palette.accent,
+            CellKind::Trail => palette.muted,
+            CellKind::Done | CellKind::Ahead if filled => palette.accent,
+            CellKind::Done | CellKind::Ahead => palette.bg2,
         };
         let cell_el = div()
             .w(px(4.))
@@ -135,15 +179,11 @@ pub fn loader(
             .flex_shrink_0()
             .border_1()
             .border_color(gpui_color(palette.line))
-            .bg(gpui_color(if filled || is_cube {
-                palette.accent
-            } else {
-                palette.bg2
-            }))
+            .bg(gpui_color(color))
             .flex()
             .items_center()
             .justify_center();
-        track = if is_cube {
+        track = if kind == CellKind::Cube {
             track.child(cell_el.child(div().w(px(2.)).h(px(2.)).bg(gpui_color(palette.bg))))
         } else {
             track.child(cell_el)
@@ -251,6 +291,20 @@ mod tests {
     #[test]
     fn tokens_hold_stage_labels() {
         assert_eq!(STAGES, ["Очередь", "Генерация", "Проверка", "Готово"]);
+    }
+
+    #[test]
+    fn track_cells_mark_cube_trail_and_stages() {
+        assert_eq!(track_cell_kind(10, 10, 3), CellKind::Cube);
+        assert_eq!(track_cell_kind(9, 10, 3), CellKind::Trail);
+        assert_eq!(
+            track_cell_kind(7, 10, 3),
+            CellKind::Trail,
+            "ровно trail клеток"
+        );
+        assert_eq!(track_cell_kind(6, 10, 3), CellKind::Done);
+        assert_eq!(track_cell_kind(11, 10, 3), CellKind::Ahead);
+        assert_eq!(track_cell_kind(0, 0, 3), CellKind::Cube);
     }
 
     #[test]
