@@ -1083,8 +1083,9 @@ fn bulk_test(settings: &Settings) -> Result<String, String> {
 }
 
 fn settings_path_of(settings: &Settings) -> PathBuf {
-    // settings.json рядом с AiRoot (портативный exe: app\settings.json — там же корень).
-    Path::new(&settings.ai_root).join("settings.json")
+    // settings.json живёт в app_dir (C#: exe в bin\ → ..\settings.json = app\settings.json).
+    // Раньше здесь был AiRoot — load переписывал мусорный D:\AI\settings.json в замороженном корне.
+    settings.app_dir().join("settings.json")
 }
 
 fn projects_test(settings: &Settings) -> Result<String, String> {
@@ -1103,7 +1104,7 @@ fn projects_test(settings: &Settings) -> Result<String, String> {
     let project = projects::resolve(&reg, None, "Brand/Реклама");
     check(
         project.id == "brand" && projects::brand(Some(&project)),
-        "тема Project не дала проект с брендом",
+        "тема Brand не дала проект с брендом",
     )?;
     check(
         projects::resolve(&reg, Some("ponial"), "Project").id == "ponial",

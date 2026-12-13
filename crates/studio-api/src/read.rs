@@ -646,10 +646,9 @@ pub fn plugin_check<S: std::hash::BuildHasher>(
 /// Число ГБ одной десятичной цифрой с обрезкой хвостового ".0" (C# формат {0.#}, Recipes.cs:199).
 fn gb_one_decimal(value: f64) -> String {
     let text = format!("{value:.1}");
-    if let Some(stripped) = text.strip_suffix(".0") {
-        stripped.to_owned()
-    } else {
-        text
+    match text.strip_suffix(".0") {
+        Some(stripped) => stripped.to_owned(),
+        None => text,
     }
 }
 

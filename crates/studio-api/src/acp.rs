@@ -29,7 +29,10 @@
 //!   `cancelled` — отмена сессии, `max_tokens`/`max_turn_requests` не выдаются.
 //! - `session/cancel` — УВЕДОМЛЕНИЕ (не запрос): отменяет последнюю задачу сессии
 //!   (`POST /api/queue/cancel`) и помечает сессию отменённой — ход, который начнётся или
-//!   ещё не ответил, закроется `stopReason: "cancelled"`, а не ошибкой.
+//!   ещё не ответил, закроется `stopReason: "cancelled"`, а не ошибкой. Если ход в этот
+//!   момент ждёт разрешения (`session/request_permission`), ожидание прерывается
+//!   немедленно (поллинг флага отмены): исход — тот же fail-closed `refusal`, что и по
+//!   таймауту, но без ожидания капа (аудит: `permission_cancelled`).
 //!
 //! Ошибки: `-32700` битый JSON, `-32600` не объект/неизвестное состояние (до
 //! `initialize`), `-32601` неизвестный метод, `-32602` параметры (cwd, prompt, sessionId),
@@ -38,7 +41,16 @@
 //! Охрана вызовов (задача 7.9, общая с MCP/HTTP — [`crate::guard`]):
 //!
 //! - `session/prompt` защищён watchdog'ом: тот же текст задачи `N` раз за окно (`Settings::watchdog_repeat_limit`/`watchdog_window_sec`) → `refusal` с объяснением (зациклевший клиент очереди не засыпает).
-//! - Политика `ToolPolicy`: `ask` (по умолчанию) — перед постановкой задачи агент спрашивает клиента `session/request_permission` (`allow_once`/`allow_always`/`reject_once`/`reject_always`), нет ответа за `Settings::acp_permission_timeout_sec` — отказ (fail-closed); `allow_always` — на всю сессию; `never` — без вопросов; `deny` — отказ без вопроса.
+//! - Политика `ToolPolicy`: `ask` (по умолчанию) — перед постановкой задачи агент спрашивает клиента `session/request_permission` (`allow_once`/`allow_always`/`reject_once`/`reject_always`), нет ответа за `Settings::acp_permission_timeout_sec` — отказ (fail-closed); `never` — без вопросов; `deny` — отказ без вопроса.
+//! - `allow_always` ПЕРСИСТЕНТЕН (TODO 7.9): ключ решения сегодня — [`Session::allowed`]
+//!   (bool без привязки к тексту задачи, рецепту или id сессии), ровно он и пишется в
+//!   `<AiRoot>/logs/acp-permissions.json` записью `{channel:"acp", action:"prompt",
+//!   scope:"always"}`. Место консистентно с журналом охраны: `guard` уже держит
+//!   `audit.jsonl`/`incidents.jsonl` в `<AiRoot>/logs` (путь — `crate::guard::logs_dir`
+//!   от `AiRoot` из настроек, не хардкод) — правила лежат рядом, владелец видит и может
+//!   удалить их тем же способом. Загрузка — при создании [`AcpServer`]; запись — в момент
+//!   ответа `allow_always`, атомарно (`.tmp` → rename, как `wishlist` в этом крейте).
+//!   Невалидный файл → пустой набор правил + строка в аудите, адаптер не падает.
 //! - Побочные запросы агента (этот — единственный) идут с СОБСТВЕННЫМИ id (счётчик [`AcpServer`]); ответы клиента (сообщение без `method`) доставляются ожидающему ходу по id, а не считаются запросами.
 //! - Каждое решение и исход — строка в `<AiRoot>/logs/audit.jsonl` (кто = id сессии, когда, действие, исход).
 //!
@@ -47,14 +59,17 @@
 //! Отклонение от спецификации (зафиксировано в отчёте 7.6): `session/cancel` обрабатывается
 //! в потоке чтения, запросы — в своих потоках (так отмена приходит во время хода), но сам
 //! ход — постановка в очередь без ожидания движка, поэтому окно «отмена во время хода»
-//! короткое. Длинный ход (ожидание результата) — вариант 2, отложен (TODO.md).
+//! короткое — КРОМЕ ожидания разрешения: оно длинное (кап из настроек) и прерывается
+//! отменой немедленно (см. выше). Длинный ход (ожидание результата) — вариант 2, отложен (TODO.md).
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use studio_core::Settings;
 
@@ -72,6 +87,63 @@ const DEFAULT_RECIPE: &str = "photo";
 
 /// Расширения файлов, которые уходят в payload как `image` (правка/оживление кадра).
 const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+/// Файл персистентных правил `allow_always` (TODO 7.9) — рядом с журналом охраны
+/// (`audit.jsonl`/`incidents.jsonl` в `<AiRoot>/logs`, [`crate::guard::logs_dir`]).
+const PERMISSIONS_FILE: &str = "acp-permissions.json";
+
+/// Канал/действие единственного вопроса разрешений ACP (вызовы `guard.note`/`check`
+/// в `session_prompt`/`permission_refusal`) и scope персистентного правила: ровно
+/// тот ключ, который сегодня несёт `Session.allowed` (действие `prompt` без
+/// привязки к тексту, рецепту или сессии).
+const PERMISSION_CHANNEL: &str = "acp";
+const PERMISSION_ACTION: &str = "prompt";
+const PERMISSION_SCOPE_ALWAYS: &str = "always";
+
+/// Шаг поллинга ожидания разрешения: ожидание — не настройка студии, а внутренний
+/// цикл опроса канала ответа + флага отмены сессии. Семантику не меняет (кап —
+/// `Settings::acp_permission_timeout_sec`), только латентность отмены (≤ шаг).
+const PERMISSION_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Одно персистентное правило разрешения (`allow_always`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PermissionRule {
+    /// Канал входа (`acp`).
+    channel: String,
+    /// Действие (`prompt` — постановка задачи).
+    action: String,
+    /// Область действия правила (`always`).
+    scope: String,
+}
+
+impl PermissionRule {
+    /// Правило, которое пишет ответ `allow_always` (ровно ключ `Session.allowed`).
+    fn always_prompt() -> Self {
+        Self {
+            channel: PERMISSION_CHANNEL.to_string(),
+            action: PERMISSION_ACTION.to_string(),
+            scope: PERMISSION_SCOPE_ALWAYS.to_string(),
+        }
+    }
+}
+
+/// Файл правил на диске: `{"rules": [ {channel, action, scope}, … ]}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct PermissionRulesFile {
+    #[serde(default)]
+    rules: Vec<PermissionRule>,
+}
+
+/// Исход ожидания разрешения: ответ клиента, таймаут или отмена сессии.
+#[derive(Debug)]
+enum PermissionAnswer {
+    /// Клиент ответил (`allow_once`/`allow_always`/`reject_*`/`error`/пусто).
+    Answered(String),
+    /// Нет ответа за кап из настроек (fail-closed: отказ).
+    TimedOut,
+    /// Пришёл `session/cancel` этой сессии, пока ждали (немедленный отказ).
+    Cancelled,
+}
 
 /// Ошибка JSON-RPC (код + сообщение).
 #[derive(Debug)]
@@ -99,6 +171,7 @@ struct Session {
     /// id последней задачи — отмена по `session/cancel`.
     last_job: Option<String>,
     /// `allow_always` в разрешениях (7.9): следующие ходы сессии не спрашивают.
+    /// Тот же ключ персистится в [`PermissionRule::always_prompt`] (TODO 7.9).
     allowed: bool,
 }
 
@@ -122,29 +195,51 @@ pub struct AcpServer {
     next_request: AtomicU64,
     /// Ожидание ответа на разрешение — `Settings::acp_permission_timeout_sec`.
     permission_timeout: std::time::Duration,
+    /// Файл персистентных `allow_always` (`<AiRoot>/logs/acp-permissions.json`).
+    permissions_file: PathBuf,
+    /// Правила из файла, загруженные при создании сервера (переживают сессии и
+    /// перезапуск агента; `allow_always` дописывает их атомарно на диск).
+    permission_rules: Mutex<Vec<PermissionRule>>,
 }
 
 impl AcpServer {
     /// Сервер по настройкам студии: порт/таймаут и корень песочницы — из конфига.
     #[must_use]
     pub fn new(settings: &Settings) -> Self {
-        Self {
+        // Путь — от `AiRoot` из настроек через `guard::logs_dir` (рядом с аудитом
+        // охраны), не хардкод: корень студии может быть не `D:\AI`.
+        let permissions_file = permissions_path(&settings.ai_root);
+        let (rules, load_warning) = load_permission_rules(&permissions_file);
+        let guard = crate::guard::Guard::new(settings);
+        let server = Self {
             api: Client::new(settings),
             ai_root: settings.ai_root.clone(),
             exe: std::env::current_exe().ok(),
             sessions: Mutex::new(HashMap::new()),
             ids: AtomicU64::new(0),
             initialized: AtomicBool::new(false),
-            guard: crate::guard::Guard::new(settings),
+            guard,
             pending: Mutex::new(HashMap::new()),
             next_request: AtomicU64::new(0),
             // Число — из конфига; неположительное значение не станет «ждать вечно».
-            permission_timeout: std::time::Duration::from_secs(
+            permission_timeout: Duration::from_secs(
                 u64::try_from(settings.acp_permission_timeout_sec)
                     .unwrap_or(0)
                     .max(1),
             ),
+            permissions_file,
+            permission_rules: Mutex::new(rules),
+        };
+        // Невалидный файл правил — пустой набор (не падаем), но след в аудите есть.
+        if let Some(warning) = load_warning {
+            server.guard.note(
+                PERMISSION_CHANNEL,
+                PERMISSION_CHANNEL,
+                PERMISSION_ACTION,
+                &format!("permission_rules_invalid:{warning}"),
+            );
         }
+        server
     }
 
     /// Без автозапуска — для тестов с уже поднятым демоном.
@@ -453,36 +548,51 @@ impl AcpServer {
             return Ok(None);
         }
         let refusal = json!({ "stopReason": "refusal" });
-        match self.ask_permission(out, session_id)?.as_deref() {
-            Some("allow_once") => {
+        match self.ask_permission(out, session_id)? {
+            PermissionAnswer::Answered(ref option) if option == "allow_once" => {
                 self.guard
                     .note("acp", session_id, "prompt", "permission_allow_once");
                 Ok(None)
             }
-            Some("allow_always") => {
+            PermissionAnswer::Answered(ref option) if option == "allow_always" => {
                 self.guard
                     .note("acp", session_id, "prompt", "permission_allow_always");
                 self.remember_allow(session_id);
                 Ok(None)
             }
-            Some(other) => {
+            PermissionAnswer::Answered(option) => {
                 self.guard.note(
                     "acp",
                     session_id,
                     "prompt",
-                    &format!("permission_rejected:{other}"),
+                    &format!("permission_rejected:{option}"),
                 );
                 send_chunk(
                     out,
                     session_id,
-                    &format!("Клиент не разрешил действие ({other}) — задача не поставлена."),
+                    &format!("Клиент не разрешил действие ({option}) — задача не поставлена."),
                 );
                 Ok(Some(refusal))
             }
-            None => {
+            PermissionAnswer::TimedOut => {
                 self.guard
                     .note("acp", session_id, "prompt", "permission_timeout");
                 send_chunk(out, session_id, &crate::guard::Block::NoAnswer.to_string());
+                Ok(Some(refusal))
+            }
+            PermissionAnswer::Cancelled => {
+                // `session/cancel` посреди ожидания: ТОТ ЖЕ refusal-путь, что при
+                // таймауте (fail-closed), но немедленный. Флаг отмены израсходован
+                // этим ходом (`take_cancel`) — иначе следующий ход ложно закроется
+                // `cancelled`; отличает исход только запись в аудите.
+                self.take_cancel(session_id);
+                self.guard
+                    .note("acp", session_id, "prompt", "permission_cancelled");
+                send_chunk(
+                    out,
+                    session_id,
+                    "Ожидание разрешения отменено — задача не поставлена.",
+                );
                 Ok(Some(refusal))
             }
         }
@@ -490,13 +600,17 @@ impl AcpServer {
 
     /// Спросить клиента (`session/request_permission`, ACP v1).
     ///
-    /// `Some(optionId)` — ответ клиента (включая `"error"` — клиент вернул ошибку RPC),
-    /// `None` — не ответил за [`Settings::acp_permission_timeout_sec`] (fail-closed: отказ).
+    /// [`PermissionAnswer::Answered`] — ответ клиента (включая `"error"` — клиент вернул
+    /// ошибку RPC); [`PermissionAnswer::TimedOut`] — не ответил за
+    /// [`Settings::acp_permission_timeout_sec`] (fail-closed: отказ);
+    /// [`PermissionAnswer::Cancelled`] — `session/cancel` этой сессии пришёл во время
+    /// ожидания: цикл поллит флаг отмены каждые [`PERMISSION_POLL_INTERVAL`] и выходит
+    /// сразу, не дожидаясь капа.
     fn ask_permission<W: Write>(
         &self,
         out: &Mutex<W>,
         session_id: &str,
-    ) -> Result<Option<String>, RpcError> {
+    ) -> Result<PermissionAnswer, RpcError> {
         let id = self.next_request.fetch_add(1, Ordering::SeqCst) + 1;
         let tool_call = json!({
             "toolCallId": format!("prompt-{id}"),
@@ -521,22 +635,46 @@ impl AcpServer {
                 ]
             }
         });
-        write_msg(out, &request).map_err(|err| RpcError::new(-32603, err.to_string()))?;
-        let Ok(response) = receiver.recv_timeout(self.permission_timeout) else {
+        if let Err(err) = write_msg(out, &request) {
             lock(&self.pending).remove(&id);
-            return Ok(None);
-        };
-        if response.get("error").is_some() {
-            return Ok(Some("error".to_string()));
+            return Err(RpcError::new(-32603, err.to_string()));
         }
-        let option = response
-            .get("result")
-            .and_then(|result| result.get("outcome"))
-            .and_then(|outcome| outcome.get("optionId"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        Ok(Some(option))
+        // Поллинг короткими шагами до дедлайна из настроек: между шагами проверяем
+        // флаг отмены сессии — `session/cancel` приходит в потоке чтения во время
+        // этого ожидания и должен прерывать его сразу, а не по истечении капа.
+        let deadline = Instant::now() + self.permission_timeout;
+        loop {
+            if self.session_cancelled(session_id) {
+                lock(&self.pending).remove(&id);
+                return Ok(PermissionAnswer::Cancelled);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                lock(&self.pending).remove(&id);
+                return Ok(PermissionAnswer::TimedOut);
+            }
+            let step = remaining.min(PERMISSION_POLL_INTERVAL);
+            match receiver.recv_timeout(step) {
+                Ok(response) => {
+                    if response.get("error").is_some() {
+                        return Ok(PermissionAnswer::Answered("error".to_string()));
+                    }
+                    let option = response
+                        .get("result")
+                        .and_then(|result| result.get("outcome"))
+                        .and_then(|outcome| outcome.get("optionId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    return Ok(PermissionAnswer::Answered(option));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    lock(&self.pending).remove(&id);
+                    return Ok(PermissionAnswer::TimedOut);
+                }
+            }
+        }
     }
 
     /// Доставить ответ клиента на наш запрос (`session/request_permission`) по id.
@@ -549,18 +687,45 @@ impl AcpServer {
         }
     }
 
-    /// `allow_always` уже дан для сессии: спрашивать больше не надо.
+    /// Разрешение уже есть: `allow_always` этой сессии ИЛИ персистентное правило
+    /// `acp/prompt/always` (загружено при создании сервера — переживает перезапуск).
     fn session_allows(&self, session_id: &str) -> bool {
-        lock(&self.sessions)
+        let in_session = lock(&self.sessions)
             .get(session_id)
-            .is_some_and(|session| session.allowed)
+            .is_some_and(|session| session.allowed);
+        in_session || lock(&self.permission_rules).contains(&PermissionRule::always_prompt())
     }
 
-    /// Запомнить `allow_always` на всю сессию.
+    /// Запомнить `allow_always`: в сессию (быстрый путь) и в персистентные правила
+    /// с атомарной записью на диск. Сбой диска ход не ломает: правило остаётся в
+    /// памяти до перезапуска, провал виден только строкой в аудите.
     fn remember_allow(&self, session_id: &str) {
         if let Some(session) = lock(&self.sessions).get_mut(session_id) {
             session.allowed = true;
         }
+        let rule = PermissionRule::always_prompt();
+        let snapshot = {
+            let mut rules = lock(&self.permission_rules);
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
+            rules.clone()
+        };
+        if let Err(err) = save_permission_rules(&self.permissions_file, &snapshot) {
+            self.guard.note(
+                PERMISSION_CHANNEL,
+                session_id,
+                PERMISSION_ACTION,
+                &format!("permission_rules_save_failed:{err}"),
+            );
+        }
+    }
+
+    /// Пришёл ли `session/cancel` этой сессии (флаг ставит поток чтения в `notification`).
+    fn session_cancelled(&self, session_id: &str) -> bool {
+        lock(&self.sessions)
+            .get(session_id)
+            .is_some_and(|session| session.cancelled)
     }
 
     /// Запомнить задачу сессии; `true` — отмена пришла, пока шёл POST.
@@ -758,6 +923,45 @@ fn error_value(id: &Value, err: &RpcError) -> Value {
     })
 }
 
+/// Путь файла правил: `<AiRoot>/logs/acp-permissions.json` — каталог берётся из
+/// `crate::guard::logs_dir` (тот же, где журнал охраны), корень — `AiRoot` из
+/// настроек студии; абсолютного хардкода нет.
+fn permissions_path(ai_root: &str) -> PathBuf {
+    crate::guard::logs_dir(ai_root).join(PERMISSIONS_FILE)
+}
+
+/// Загрузить правила разрешений: файла нет — пустой набор без предупреждения;
+/// невалидный/нечитаемый — пустой набор + причина (вызывающий пишет её в аудит).
+/// Адаптер из-за файла правил не падает никогда (fail-closed: спрашивать снова).
+fn load_permission_rules(path: &Path) -> (Vec<PermissionRule>, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let body = text.strip_prefix('\u{FEFF}').unwrap_or(text.as_str());
+            match serde_json::from_str::<PermissionRulesFile>(body) {
+                Ok(file) => (file.rules, None),
+                Err(err) => (Vec::new(), Some(format!("{}: {err}", path.display()))),
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
+        Err(err) => (Vec::new(), Some(format!("{}: {err}", path.display()))),
+    }
+}
+
+/// Атомарная запись правил: tmp-файл рядом, затем rename (как `wishlist` в этом
+/// крейте: частичный файл никогда не виден читателю).
+fn save_permission_rules(path: &Path, rules: &[PermissionRule]) -> Result<(), String> {
+    let file = PermissionRulesFile {
+        rules: rules.to_vec(),
+    };
+    let text = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(|err| err.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|err| err.to_string())
+}
+
 /// Мьютекс без паники: отравленный замок (упавший поток-обработчик) не роняет адаптер.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -839,12 +1043,31 @@ mod tests {
         }
 
         /// Сервер с политикой разрешений, таймаутом ответа и порогом watchdog.
+        /// Правила `allow_always` грузятся с диска тем же путём, что в проде
+        /// (`AcpServer::new`), — иначе тест «переживает пересоздание» ничего бы
+        /// не проверял; аудит пишется в настоящий `<AiRoot>/logs`, как у `Guard::new`.
         fn server_with(
             &self,
             policy: &str,
             permission_timeout_sec: u64,
             repeat_limit: usize,
         ) -> Arc<AcpServer> {
+            let permissions_file = permissions_path(&self.settings.ai_root);
+            let (rules, load_warning) = load_permission_rules(&permissions_file);
+            let guard = crate::guard::Guard::with(
+                crate::guard::Policy::parse(policy),
+                repeat_limit,
+                Duration::from_secs(60),
+                Some(crate::guard::logs_dir(&self.settings.ai_root)),
+            );
+            if let Some(warning) = load_warning {
+                guard.note(
+                    PERMISSION_CHANNEL,
+                    PERMISSION_CHANNEL,
+                    PERMISSION_ACTION,
+                    &format!("permission_rules_invalid:{warning}"),
+                );
+            }
             Arc::new(AcpServer {
                 api: Client::at(self.addr, &self.settings),
                 ai_root: self.settings.ai_root.clone(),
@@ -852,15 +1075,12 @@ mod tests {
                 sessions: Mutex::new(HashMap::new()),
                 ids: AtomicU64::new(0),
                 initialized: AtomicBool::new(false),
-                guard: crate::guard::Guard::with(
-                    crate::guard::Policy::parse(policy),
-                    repeat_limit,
-                    std::time::Duration::from_secs(60),
-                    None,
-                ),
+                guard,
                 pending: Mutex::new(HashMap::new()),
                 next_request: AtomicU64::new(0),
-                permission_timeout: std::time::Duration::from_secs(permission_timeout_sec),
+                permission_timeout: Duration::from_secs(permission_timeout_sec),
+                permissions_file,
+                permission_rules: Mutex::new(rules),
             })
         }
 
@@ -1262,6 +1482,11 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
         let client = std::net::TcpStream::connect(addr).expect("connect");
+        // Без таймаута чтения сломанный сценарий (например, неотменённое ожидание)
+        // вешал бы тест до капа всего прогона вместо красного assertion'а.
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("read timeout");
         let (server_side, _) = listener.accept().expect("accept");
         let reader = std::io::BufReader::new(server_side.try_clone().expect("clone"));
         let writer = server_side;
@@ -1431,6 +1656,166 @@ mod tests {
         drop(reader);
         drop(writer);
         let _ = handle.join();
+    }
+
+    /// TODO 7.9: `session/cancel` во время ожидания разрешения прерывает его
+    /// немедленно (тот же refusal-путь, что у таймаута, но не ждёт полный кап),
+    /// а флаг отмены израсходован этим ходом — следующий ход спрашивает снова.
+    #[test]
+    fn cancel_during_permission_wait_refuses_immediately() {
+        let env = Env::new("perm-cancel");
+        let cwd = env.cwd();
+        // Кап 5 с — отмена обязана вернуть ход заметно раньше.
+        let (mut reader, mut writer, handle) = spawn_duplex(env.server_with("ask", 5, 100));
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        );
+        assert_eq!(read_msg(&mut reader)["result"]["sessionId"], "acp-000001");
+        let turn = |id: u64| {
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                "params": { "sessionId": "acp-000001", "prompt": [
+                    { "type": "text", "text": "нормальный текст задачи" } ] } })
+        };
+        send(&mut writer, &turn(3));
+        // Дождаться запроса разрешения — ход теперь висит в ожидании ответа.
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+                break;
+            }
+        }
+        let started = Instant::now();
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                "params": { "sessionId": "acp-000001" } }),
+        );
+        // На запрос разрешения НЕ отвечаем: ход обязан закрыться сам, быстро.
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("id").and_then(Value::as_u64) == Some(3) {
+                assert_eq!(msg["result"]["stopReason"], "refusal", "{msg:?}");
+                break;
+            }
+        }
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "отмена прервала ожидание, а не дождалась капа 5 с: {elapsed:?}"
+        );
+        assert!(env.items().is_empty(), "отменённый ход задачу не ставит");
+        // Флаг отмены израсходован отменённым ходом: следующий ход спрашивает
+        // разрешение обычным путём, а не закрывается ложным `cancelled`.
+        send(&mut writer, &turn(4));
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+                send(
+                    &mut writer,
+                    &json!({ "jsonrpc": "2.0", "id": msg["id"].clone(),
+                        "result": { "outcome": { "outcome": "selected", "optionId": "allow_once" } } }),
+                );
+                continue;
+            }
+            if msg.get("id").and_then(Value::as_u64) == Some(4) {
+                assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg:?}");
+                break;
+            }
+        }
+        assert_eq!(env.items().len(), 1, "второй ход дошёл до очереди");
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+    }
+
+    /// TODO 7.9: `allow_always` персистентен — новый `AcpServer` на том же
+    /// `AiRoot` применяет правило без повторного вопроса клиенту.
+    #[test]
+    fn allow_always_survives_server_recreation() {
+        let env = Env::new("perm-persist");
+        let cwd = env.cwd();
+        // Первый сервер: клиент разрешает навсегда.
+        let reply = prompt_with_permission(
+            env.server_with("ask", 5, 100),
+            &cwd,
+            Some(&json!({ "outcome": { "outcome": "selected", "optionId": "allow_always" } })),
+        );
+        assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply:?}");
+        assert_eq!(env.items().len(), 1);
+        let file = permissions_path(&env.settings.ai_root);
+        let text = std::fs::read_to_string(&file).expect("файл правил записан");
+        assert!(text.contains("\"action\": \"prompt\""), "{text}");
+        assert!(text.contains("\"scope\": \"always\""), "{text}");
+
+        // Второй сервер на том же AiRoot: ход проходит БЕЗ запроса разрешения.
+        let (mut reader, mut writer, handle) = spawn_duplex(env.server_with("ask", 5, 100));
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        );
+        assert_eq!(read_msg(&mut reader)["result"]["sessionId"], "acp-000001");
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                "params": { "sessionId": "acp-000001", "prompt": [
+                    { "type": "text", "text": "нормальный текст задачи" } ] } }),
+        );
+        loop {
+            let msg = read_msg(&mut reader);
+            assert_ne!(
+                msg.get("method").and_then(Value::as_str),
+                Some("session/request_permission"),
+                "allow_always пережил пересоздание сервера: {msg:?}"
+            );
+            if msg.get("id").and_then(Value::as_u64) == Some(3) {
+                assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg:?}");
+                break;
+            }
+        }
+        assert_eq!(env.items().len(), 2, "оба хода в очереди");
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+    }
+
+    /// Невалидный файл правил → пустой набор (спрашивать снова), не падение;
+    /// причина — строкой в аудите охраны.
+    #[test]
+    fn invalid_permissions_file_starts_empty_and_audits() {
+        let env = Env::new("perm-invalid");
+        let cwd = env.cwd();
+        let file = permissions_path(&env.settings.ai_root);
+        std::fs::create_dir_all(file.parent().expect("каталог logs")).expect("logs");
+        std::fs::write(&file, "{ это не json").expect("битый файл правил");
+        let reply = prompt_with_permission(
+            env.server_with("ask", 5, 100),
+            &cwd,
+            Some(&json!({ "outcome": { "outcome": "selected", "optionId": "allow_once" } })),
+        );
+        assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply:?}");
+        assert_eq!(env.items().len(), 1, "спросили заново — задача в очереди");
+        let audit = std::fs::read_to_string(
+            crate::guard::logs_dir(&env.settings.ai_root).join("audit.jsonl"),
+        )
+        .expect("аудит");
+        assert!(audit.contains("permission_rules_invalid"), "{audit}");
     }
 
     #[test]
