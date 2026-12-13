@@ -145,6 +145,8 @@ C#-эталону прежде чем чинить (урок сессии: ча�
   `self.save()` — ветка load без мутации памяти (откатывать нечего). Найдено ревью волны 4 (MINOR). |
   `crates/studio-queue/src/queue.rs` | закрыто — см. исход выше |
   классификация: закрыт; владелец studio-queue
+- [Open] Прогоны verify/selftest студии пересоздают untracked `D:\AI\settings.json` в замороженном корне (воспроизведено 13.12.2026 дважды за сессию; удалён руками) — `default_settings_path` (read.rs:4871, «exe → родитель») при dev-раскладке `target\release\` + `Settings::load` переписывает settings.json; точный путь перезаписи при AiRoot=D:\AI не трассирован до конца, но мусор в корне — факт. |
+  `crates/studio-api/src/read.rs` default_settings_path, `crates/studio-core/src/settings.rs` load | лечение-варианты: dev-путь не пишет в корень / selftest не переписывает settings при load / гигиенический скрипт чистки; выбор — при срезе cli/selftest | классификация: гигиена корня (MINOR); владелец studio-cli/api; триггер — следующий срез cli или чистка корня по слову владельца
 - [Closed] ~~`sandbox::under` (studio-core): корень-диск («D:\») как root песочницы никогда не
   совпадает (C# TrimEnd-семантика, Program.cs:220)~~ — **исход 12.12.2026 (волна 4):** TrimEnd
   корня + граница-разделитель по C#-канону PathCheck.cs:12; корень диска и UNC-шара покрыты

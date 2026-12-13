@@ -191,8 +191,15 @@ if (Want 'kb-gate') {
             $nt = @($ev.should_trigger).Count; $nf = @($ev.should_not_trigger).Count
             if ($nt -lt 8 -or $nf -lt 4) { $kbBad += "eval-набор $sk.json: should=$nt (надо >=8), should_not=$nf (надо >=4)" } else { $kbEvalOk++ }
         }
-        if ($kbBad.Count) { Write-Host "FAIL kb-gate ($($kbBad.Count) проблем: индекс ссылок $kbChecked, eval-наборов ок $kbEvalOk)"; foreach ($p in $kbBad) { Write-Host "  - $p" }; $fail++ }
-        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок, все существуют; eval-наборов: $kbEvalOk)" }
+        # Свежесть generated-снапшота (J2): repo_snapshot старше 14 дней — FAIL с инструкцией hydrate.
+        $kbSnapAge = -1
+        $kbSnap = Join-Path $root 'harness\repo_snapshot.md'
+        if (Test-Path -LiteralPath $kbSnap) {
+            $kbSnapAge = [int]((Get-Date) - (Get-Item -LiteralPath $kbSnap).LastWriteTime).TotalDays
+            if ($kbSnapAge -gt 14) { $kbBad += "repo_snapshot.md устарел ($kbSnapAge дн > 14) — перегенерируй: pwsh harness/hydrate.ps1" }
+        }
+        if ($kbBad.Count) { Write-Host "FAIL kb-gate ($($kbBad.Count) проблем: индекс ссылок $kbChecked, eval-наборов ок $kbEvalOk, снапшот ${kbSnapAge} дн)"; foreach ($p in $kbBad) { Write-Host "  - $p" }; $fail++ }
+        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок, все существуют; eval-наборов: $kbEvalOk; снапшот: $kbSnapAge дн)" }
     } else { Write-Host "SKIP kb-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\ + docs\README.md)"; $skip++ }
 }
 # deny-gate (план восстановления docs/TODO_PATH.md, P1.1, 09.12.2026): cargo-deny —
