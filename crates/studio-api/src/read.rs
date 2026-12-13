@@ -6340,7 +6340,12 @@ impl ReadFacade {
         } else {
             PROMPT_SYSTEM_TASK
         };
-        let settings = self.settings();
+        let mut settings = self.settings();
+        // Модель переписчика - по роли из реестра (H3): реестр пуст - прежний LlmModel.
+        // Провайдер и адрес остаются общими (`LlmBackend`/`LlmBaseUrl`) - отдельный шаг.
+        if let Some(model) = settings.model_for_role("rewrite").map(|m| m.id.clone()) {
+            settings.llm_model = model;
+        }
         let idea = idea.to_string();
         let system = system.to_string();
         // Синхронный фасад зовёт асинхронный адаптер на выделенном потоке со своим

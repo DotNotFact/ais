@@ -118,6 +118,10 @@ pub struct Settings {
     /// добавляет клиент `/v1/chat/completions`). Пустое при `openai` означает
     /// `http://127.0.0.1:8091` (локальный llama.cpp владельца). Rust-расширение.
     pub llm_base_url: String,
+    /// Реестр моделей по ролям (Rust-расширение, формат AIS): переписчик, интервью и
+    /// другие берут модель по роли ([`Settings::model_for_role`]); пусто — прежние
+    /// поля `LlmModel`/`ClaudeModel`. Неизвестные ключи записи переживают Load→Save.
+    pub models: Vec<ModelEntry>,
     /// Путь к ffmpeg (C# Settings.cs:15).
     pub ffmpeg: String,
     /// Сколько секунд ждать холодный старт `ComfyUI` (бывает 4–5 мин при занятом диске;
@@ -266,6 +270,38 @@ pub struct Settings {
     unknown_keys: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
+impl Settings {
+    /// Модель на роль (`rewrite`, `interview`, `judge`, …): первая запись реестра
+    /// [`Settings::models`], у которой роль объявлена; `None` — реестр её не знает,
+    /// и вызывающий берёт прежние поля `Llm*`/`Claude*` (обратная совместимость).
+    #[must_use]
+    pub fn model_for_role(&self, role: &str) -> Option<&ModelEntry> {
+        self.models
+            .iter()
+            .find(|m| m.roles.iter().any(|r| r == role))
+    }
+}
+
+/// Модель в реестре [`Settings::models`] (Rust-расширение): одна запись на модель,
+/// роли решают, кого звать.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ModelEntry {
+    /// Имя модели для провайдера (`gemma4:12b`, `qwen4-35b-a3b`…).
+    pub id: String,
+    /// Как её звать: `ollama` | `llama-server` | `openai-compatible` | `claude` | `gemini`.
+    /// Неизвестное значение не отвергается при загрузке — решает вызывающий.
+    pub provider: String,
+    /// Адрес сервера; пусто/нет — умолчание провайдера.
+    pub endpoint: Option<String>,
+    /// Окно контекста в токенах (справка для выбора).
+    pub ctx: Option<u32>,
+    /// Свободные метки: `fast`, `smart`, `local`, `paid`…
+    pub tags: Vec<String>,
+    /// Роли, которые модель может исполнять: `rewrite`, `interview`, `judge`…
+    pub roles: Vec<String>,
+}
+
 impl Default for Settings {
     /// Дефолты — дословно инициализаторы C# Settings.cs:9–42, плюс числа, которые C#
     /// хардкодит вне Settings (см. комментарии полей и отчёт 3.4).
@@ -278,6 +314,7 @@ impl Default for Settings {
             llm_temperature: 0.4,
             llm_backend: "ollama".to_string(),
             llm_base_url: String::new(),
+            models: Vec::new(),
             ffmpeg: r"C:\Program Files\ShareX\ffmpeg.exe".to_string(),
             comfy_start_timeout_sec: 600,
             rewrite_mode: "auto".to_string(),
@@ -731,6 +768,29 @@ mod tests {
 
     fn parse(text: &str) -> Settings {
         json5::from_str(text).expect("валидный settings.json")
+    }
+
+    #[test]
+    fn models_registry_picks_by_role_and_tolerates_unknown_provider() {
+        let s = parse(
+            r#"{ AiRoot: "D:/AI", Models: [
+                { Id: "fast", Provider: "ollama", Roles: ["rewrite"], Tags: ["fast"] },
+                { Id: "smart", Provider: "llama-server", Ctx: 131072, Roles: ["interview", "rewrite"] }
+            ] }"#,
+        );
+        assert_eq!(
+            s.model_for_role("interview").map(|m| m.id.as_str()),
+            Some("smart")
+        );
+        assert_eq!(
+            s.model_for_role("rewrite").map(|m| m.id.as_str()),
+            Some("fast"),
+            "первая подходящая запись выигрывает"
+        );
+        assert_eq!(s.model_for_role("judge"), None);
+        // Пустой реестр (по умолчанию) - роль не найдена, работают прежние поля.
+        assert!(Settings::default().model_for_role("rewrite").is_none());
+        assert_eq!(Settings::default().llm_model, "gemma4:12b");
     }
 
     #[test]
