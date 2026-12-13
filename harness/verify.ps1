@@ -11,6 +11,8 @@ try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $root = Split-Path $PSScriptRoot -Parent; Set-Location $root
 if (!(Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 $fail = 0; $skip = 0
+# Длительности гейтов (шаг 0 эскиза GIT-FAST-TESTS): замер только для отчёта, поведение гейтов не меняет.
+$gateDurations = [ordered]@{}
 # Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
 $knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
                 'skills-gate','hygiene-gate','paths-gate','status-gate','kb-gate','deny-gate','routes-gate','e2e-phase7')
@@ -29,7 +31,9 @@ function Run($name, $prereq, [scriptblock]$sb) {
     if (-not (Test-Path $prereq)) { Write-Host "SKIP $name (нет $($prereq) — фаза не достигнута)"; $script:skip++; return }
     Write-Host "== $name"
     $global:LASTEXITCODE = $null   # сброс: если команда не найдена, $LASTEXITCODE останется null → FAIL, а не протухший PASS
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     & $sb 2>&1 | Tee-Object -Append logs\verify.log
+    $sw.Stop(); $script:gateDurations[$name] = [math]::Round($sw.Elapsed.TotalSeconds, 2)
     if ($LASTEXITCODE -ne 0) { Write-Host "FAIL $name (exit $LASTEXITCODE)"; $script:fail++ } else { Write-Host "PASS $name" }
 }
 # Лок «один verify разом» (задача 7.8): MCP-инструмент `verify` (harness/e2e вызывает скрипт),
@@ -58,6 +62,10 @@ if (-not (Test-Path Cargo.toml)) { Write-Host 'SKIP selftest (workspace — ск
 elseif (Test-Path .\target\release\aistudio-rs.exe) { Run 'selftest' 'target\release\aistudio-rs.exe' { & ".\target\release\aistudio-rs.exe" selftest } }
 else { Write-Host 'FAIL selftest (workspace есть, exe нет — сборка или имя крейта неверны)'; $fail++ }
 }
+# Inline-блоки ниже (orphans…routes-gate) меряются суммарно одним Stopwatch; Run-гейты внутри
+# окна (deny-gate) вычитаются при записи, иначе их время посчитается дважды.
+$inlineSw = [System.Diagnostics.Stopwatch]::StartNew()
+$inlineRunBase = [double](($gateDurations.Values | Measure-Object -Sum).Sum)
 # 0 сирот: живой только тот, что в service.pid (пустой pid-файл → пустая строка, без падения)
 if (Want 'orphans') {
 $svc = if (Test-Path harness\service.pid) { (Get-Content harness\service.pid -ErrorAction SilentlyContinue | Select-Object -First 1) } else { '' }
@@ -302,6 +310,8 @@ else {
     else { Write-Host "PASS routes-gate ($($rgCodeSet.Count) маршрутов = план: $(@($rgCodeSet | Where-Object { $_ -like 'GET *' }).Count) GET + $(@($rgCodeSet | Where-Object { $_ -like 'POST *' }).Count) POST; запрещённых нет)" }
 }
 }
+$inlineSw.Stop()
+$gateDurations['inline'] = [math]::Round([math]::Max(0, $inlineSw.Elapsed.TotalSeconds - ([double](($gateDurations.Values | Measure-Object -Sum).Sum) - $inlineRunBase)), 2)
 # e2e-гейт фазы 7 (7.7): HTTP + MCP + ACP в одном прогоне на живом демоне — свой временный AiRoot,
 # свой порт, свой exe (очередь и порт 8191 владельца не трогаются). Скрипт — harness\e2e-phase7.ps1.
 if (Want 'e2e-phase7') {
@@ -313,6 +323,11 @@ else { Run 'e2e-phase7' 'harness\e2e-phase7.ps1' { pwsh -NoProfile -ExecutionPol
     # Лок снимается на любом выходе из гейтов (успех/красный/исключение).
     Remove-Item $lockPath -Force -ErrorAction SilentlyContinue
 }
+# Итог длительностей (шаг 0): только реально выполнявшиеся гейты, в порядке $knownGates + inline;
+# формат F2 инвариантный — запятая локали не должна ломать вид «1.23s» для парсеров/глаза по логу.
+$durParts = foreach ($g in @($knownGates) + @('inline')) { if ($gateDurations.Contains($g)) { "$g=$($gateDurations[$g].ToString('F2', [System.Globalization.CultureInfo]::InvariantCulture))s" } }
+$durLine = "gate durations: $($durParts -join ' ')"
+Write-Host $durLine; $durLine | Out-File -Append -Encoding utf8 logs\verify.log
 # Счётчик красных прогонов подряд (review_loops п.8): считает машина в logs\red_streak.json, а не память агента между свежими Ralph-процессами.
 $streak = 0
 if (Test-Path logs\red_streak.json) { try { $streak = [int]((Get-Content logs\red_streak.json -Raw | ConvertFrom-Json).streak) } catch { $streak = 0 } }

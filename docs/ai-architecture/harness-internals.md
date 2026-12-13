@@ -141,6 +141,43 @@ agentskills.io), а Claude Code ищет их только в `.claude/skills`. 
 чтение самого файла. Сравнение деревьев — SHA256 по относительным путям; выполняется только в
 ветке `-Force`, то есть редко.
 
+### 2.9 harness/fast.ps1 — быстрый путь T1 (эскиз GIT-FAST-TESTS, шаги 0–1)
+
+Агентская самопроверка перед коммитом — **не замена verify.ps1**: полного приёма здесь нет
+(release-сборки, selftest, deny-gate, e2e-phase7 и PowerShell-гейтов нет в принципе; зелёный
+fast = «тронутые крейты собираются и тестируются», а не «готово»). По тирам эскиза это T1
+(T0 там — только fmt+check); шаги эскиза 2–6 (дубль ui-headless, общий кэш по умолчанию,
+разрезание proc-тестов, merge-очередь, ночной T3) этим скриптом не реализованы.
+
+Запуск: `pwsh harness\fast.ps1 [-ChangedFrom <ref>=HEAD] [-SharedTarget $true|$false]`.
+
+- **Affected из графа, не хардкод.** Граф внутренних зависимостей читается на каждом запуске из
+  `crates\*\Cargo.toml` (строки `studio-x = { path = "../studio-x" }`); affected = изменённые
+  крейты + обратное замыкание (все потребители транзитивно). Файлы вне крейтов (docs, harness)
+  на affected не влияют и перечисляются отдельно; неотслеживаемые файлы учитываются только под
+  `crates/`. Fail-safe на весь workspace: корневые `Cargo.toml`/`Cargo.lock`/`.cargo/`, `.rs`
+  вне `crates/`, неизвестный крейт в пути — и правка `studio-core` (правило таблицы эскиза 3.2:
+  корню — все 8; чистое замыкание без `studio-theme`, от core не зависящего, дало бы 7).
+  Факт графа на 13.12.2026: core/theme — без внутренних зависимостей; queue/proc/media → core;
+  api → core+queue+media; ui → api+core+theme; cli → core+queue+media+proc+api+ui. (Расхождение
+  с AGENTS.md «media → core+proc»: в Cargo.toml у media только core — скрипт верит Cargo.toml.)
+- **Шаги:** `cargo fmt --check` (только если в диффе есть `.rs`, весь workspace — как в verify) →
+  `cargo clippy -p <affected…> --all-targets -- -D warnings` → `cargo test -p <affected…>`.
+  Красный fmt не останавливает прогон, красный clippy останавливает перед test.
+  Итог: `fast durations: fmt=..s clippy=..s test=..s total=..s` + строка `affected: …`.
+- **Коды:** 0 — зелёно; 1 — красный шаг; 2 — пустой дифф / дифф только вне крейтов / неверный ref
+  (подсказка использования; на главной ветке с непустым диффом скрипт работает — останавливает
+  только отсутствие проверяемого).
+- **`-SharedTarget $true`** ставит `CARGO_TARGET_DIR` на target главного дерева (в worktree —
+  через `git rev-parse --git-common-dir`; в главном дереве это его же локальный `target`).
+  Дефолт `$false` — окружение не трогается. Отдельного `env-target.ps1` нет: эскиз его не
+  предусматривал, `.cargo/config.toml` сознательно не заведён (менял бы дефолтное поведение
+  verify). Ограничение общего target: cargo-lock компиляции параллельных агентов не снимает.
+  Параметр — строковый (`'$true'`/`'$false'`): `[bool]` не биндится при `pwsh -File` (проверено).
+- **Шаг 0 в verify.ps1:** `Run`-гейты меряются Stopwatch внутри `Run`, inline-блоки — суммарно
+  ключом `inline` (Run внутри окна, deny-gate, вычитается — без двойного счёта); итоговая строка
+  `gate durations: fmt=..s …` — в консоль и в `logs\verify.log`. Поведение/коды гейтов не изменены.
+
 ## 3. Отброшенные ИИ-техники и отказы
 
 Каждая строка проверена по диску (файл:строка; зачёркивание — конвенция decisions.md:3).

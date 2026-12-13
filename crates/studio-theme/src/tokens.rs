@@ -24,7 +24,7 @@ pub const SCHEMA_VERSION: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Theme {
     /// «tessl»: почти-чёрный нейтрал `#0a0a0c/#131316/#1a1a1e` +
-    /// rust-акцент `#f5531d` (дизайн `studio-rs-design-v6` v4.3, DESIGN.md
+    /// rust-акцент `#f5531d` (дизайн `docs/reviews/design-v6` v4.3, DESIGN.md
     /// «Палитра»: только пара владельца).
     #[default]
     Dark,

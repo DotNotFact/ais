@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="STUDIO.RS — дизайн-система окна студии локальной генерации: каркас sidebar workspace, семь экранов, дизер Байера, две темы">
+<title>STUDIO.RS · DESIGN SYSTEM v4.3</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="templates.css">
+<link rel="icon" href="assets/favicon.svg">
+<link rel="icon" href="assets/favicon.png" sizes="any">
+</head>
+<body>
+
+<!-- ═══ SCREEN-LOADER: обои-диаграмма → титул → кот+z... → бар → «Далее» ═══ -->
+<section id="loader" class="loader" aria-label="Загрузка студии" role="region">
+  <div class="loader-wall" id="loaderWall" aria-hidden="true"></div>
+  <div class="loader-inner">
+    <div class="loader-kicker">
+      <span class="lk-text">STUDIO-RS</span>
+      <span class="lk-dash lk-dash-grow" aria-hidden="true"></span>
+    </div>
+    <h1 class="loader-title">DESIGN SYSTEM <span class="lt-ver">· v4.3</span></h1>
+    <p class="loader-text">Оркестратор локальной генерации — движки, рецепты и плагины</p>
+    <div class="loader-cat" id="loaderCat">
+      <img id="loaderCatImg" src="assets/sleep_cat-dark.svg"
+           alt="Спящий кот-слизь — маскот студии" draggable="false">
+      <div class="loader-zz" aria-hidden="true"><b>z…</b><b>z…</b><b>z…</b></div>
+    </div>
+    <div class="loader-actions" id="loaderActions">
+      <button class="lp-next" id="lpNext" hidden>Далее →</button>
+      <div class="lp-bar" id="lpBar" role="progressbar" aria-label="Загрузка студии"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="lp-fill" id="lpFill"></div>
+      </div>
+      <div class="lp-pct" id="lpPct">0 %</div>
+    </div>
+  </div>
+</section>
+
+<div class="app" id="app" hidden>
+  <!-- ═══ ШАПКА 48 ═══ -->
+  <header class="hdr">
+    <button class="logo-btn" id="logoBtn" title="Показать лоадер студии"
+            aria-label="Лого: показать анимацию лоадера">
+      <span class="px" data-px="logo" aria-hidden="true"></span>
+      <span class="brand">AI STUDIO</span>
+    </button>
+    <button class="btn sm proj-btn" id="projBtn" aria-haspopup="dialog"
+            title="Переключить проект: папки, голос, бренд">Общий ▾</button>
+    <span class="kicker">NO. 04 · RUST GPUI</span>
+    <div class="grow"></div>
+    <button class="btn sm" id="cmdkBtn" aria-haspopup="dialog"
+            aria-label="Палитра команд (Ctrl K)">Команды <kbd>Ctrl K</kbd></button>
+    <button class="icon-btn tip" id="inspBtn" data-tip="инспектор" aria-pressed="true"
+            aria-label="Инспектор: показать/скрыть">
+      <span class="px" data-px="results" aria-hidden="true"></span>
+    </button>
+    <button class="icon-btn tip" id="railBtn" data-tip="рейл" aria-pressed="false"
+            aria-label="Навигация: свернуть в рейл">
+      <span class="px" data-px="compare" aria-hidden="true"></span>
+    </button>
+    <button class="pill" id="themePill" role="switch" aria-checked="false"
+            aria-label="Тема: светлая" title="Переключить тему (Space)">
+      <span class="pill-track" aria-hidden="true"><span class="pill-cube"></span></span>
+      <span class="pill-txt" id="pillTxt">тёмная</span>
+    </button>
+  </header>
+
+  <!-- ═══ НАВИГАЦИЯ ═══ -->
+  <nav class="nav" id="nav" aria-label="Разделы"></nav>
+
+  <!-- ═══ РАБОЧАЯ ОБЛАСТЬ (тянется на весь экран) ═══ -->
+  <main class="main" id="main"></main>
+
+  <!-- ═══ ИНСПЕКТОР (сворачивается) ═══ -->
+  <aside class="insp" id="insp" aria-label="Что будет использовано"></aside>
+
+  <!-- ═══ СТАТУС 28 ═══ -->
+  <footer class="status" id="status"></footer>
+
+  <!-- нижняя навигация 375 -->
+  <nav class="navbar" id="navbar" aria-label="Разделы"></nav>
+</div>
+
+<!-- амбиент-мишура -->
+<canvas id="deco" class="deco" aria-hidden="true"></canvas>
+
+<!-- вуаль смены темы -->
+<div id="veil" class="veil" aria-hidden="true"></div>
+
+<!-- палитра команд Ctrl+K -->
+<div class="cmdk-back" id="cmdkBack" hidden></div>
+<div class="cmdk" id="cmdk" role="dialog" aria-modal="true" aria-label="Команды" hidden>
+  <input id="cmdkInput" type="text" placeholder="Куда идём? Начни печатать" autocomplete="off"
+    aria-controls="cmdkList" aria-autocomplete="list">
+  <div id="cmdkList" role="listbox" aria-label="Список команд"></div>
+  <div class="empty" id="cmdkEmpty" hidden>Ничего не найдено — измени запрос</div>
+  <div class="cmdk__foot"><span>Esc — закрыть</span><span>↑ ↓ — выбор</span><span>Enter — перейти</span></div>
+</div>
+
+<!-- просмотр результата -->
+<div class="viewer-back" id="viewerBack" hidden></div>
+<section class="viewer" id="viewer" role="dialog" aria-modal="true" aria-label="Просмотр результата" hidden>
+  <header class="viewer-hdr">
+    <button class="btn icon" id="vPrev" title="Предыдущий (←)" aria-label="Предыдущий">◄</button>
+    <button class="btn icon" id="vNextB" title="Следующий (→)" aria-label="Следующий">►</button>
+    <span class="viewer-name" id="vName">имя.png</span>
+    <button class="btn icon" id="vClose" title="Закрыть (Esc)" aria-label="Закрыть">✕</button>
+  </header>
+  <div class="viewer-body">
+    <div class="viewer-stage" id="vStage">
+      <img id="vImg" alt="" draggable="false">
+      <span class="scanline" aria-hidden="true"></span>
+    </div>
+    <aside class="viewer-side">
+      <div class="readout"><span>путь</span><span class="v mono copyable" id="vPath" role="button" tabindex="0" title="Клик — копировать путь">D:\AI\app\runs\…</span></div>
+      <div class="btnrow">
+        <button class="btn sm" id="vFolder">В папке</button>
+        <button class="btn sm" id="vCopy">Копировать путь</button>
+      </div>
+      <div class="btnrow">
+        <button class="btn sm" id="vStar">☆ Избранное</button>
+        <button class="btn sm danger" id="vTrash">В корзину</button>
+      </div>
+      <h3>Промпт</h3>
+      <p class="mono sub" id="vPrompt">…</p>
+      <h3>Комментарий</h3>
+      <textarea id="vComment" rows="3" placeholder="Заметка к результату"></textarea>
+    </aside>
+  </div>
+</section>
+
+<div id="toasts" role="status" aria-live="polite" aria-label="Уведомления"></div>
+
+<script src="diagrams.js"></script>
+<script src="deco.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

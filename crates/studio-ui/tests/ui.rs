@@ -1482,7 +1482,7 @@ fn wishlist_add_toggle_remove(cx: &mut TestAppContext) {
     });
 }
 
-// ── Дизайн v6 (studio-rs-design-v6): каркас и палитра ──
+// ── Дизайн v6 (docs/reviews/design-v6): каркас и палитра ──
 
 /// Кнопка рейла в шапке (v6 `#railBtn`): Wide 200px → рейл 56px → обратно.
 #[gpui_kit::test]

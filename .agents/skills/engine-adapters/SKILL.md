@@ -1,6 +1,6 @@
 ---
 name: engine-adapters
-description: Адаптеры движков studio-rs: ComfyUI /prompt, TTS-воркеры, Blender, Ollama, VRAM-мутекс, генерационная матрица. Применяется при порте рецептов и интеграции studio-media. Не использовать, когда нужна сверка статусов порта с C# — для этого parity-map; подключение клиента к студии по MCP/ACP/HTTP — studio-access.
+description: Адаптеры движков studio-rs — ComfyUI /prompt, TTS-воркеры, Blender, Ollama, VRAM-мутекс, генерационная матрица. Применяется при порте рецептов и интеграции studio-media. Не использовать, когда нужна сверка статусов порта с C# — для этого parity-map; подключение клиента к студии по MCP/ACP/HTTP — studio-access.
 ---
 
 # Engine adapters — studio-rs
