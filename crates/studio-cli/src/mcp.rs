@@ -29,9 +29,10 @@ pub fn run(settings_path: &Path) -> anyhow::Result<()> {
         eprintln!("каталоги студии: {err}");
     }
     let server = McpServer::new(&settings);
-    let stdin = io::stdin();
     let stdout = io::stdout();
+    // BufReader<Stdin> вместо StdinLock: elicitation читает stdin из reader-потока,
+    // а MutexGuard<StdinRaw> — не Send.
     server
-        .serve(stdin.lock(), stdout.lock())
+        .serve(io::BufReader::new(io::stdin()), stdout.lock())
         .context("MCP: stdio-цикл оборвался")
 }

@@ -35,11 +35,13 @@
 //! `promptFile`, `project` в обход UI). `text_file`/`extra_file` песочничит `BuildJob`
 //! на сервере (Р29, Mcp.cs:191); `prompt_file` в MCP НЕТ (parity-map:48).
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -75,12 +77,11 @@ const GENERATE_ARGS: [&str; 14] = [
 
 /// Гейты `harness/verify.ps1` — WHITELIST инструмента `verify`. Источник имён — `$knownGates`
 /// в самом скрипте: переименование гейта синхронизируется с этим списком.
-const VERIFY_GATES: [&str; 17] = [
+const VERIFY_GATES: [&str; 16] = [
     "fmt",
     "clippy",
     "build",
     "test",
-    "ui-headless",
     "selftest",
     "orphans",
     "hex-gate",
@@ -168,6 +169,14 @@ pub struct McpServer {
     guard: Guard,
     /// Имя клиента из `initialize` (`clientInfo.name`) — столбец «кто» в аудите.
     client: Mutex<String>,
+    /// Capability elicitation клиента (`params.capabilities.elicitation` из initialize):
+    /// без неё при политике ask вопроса нет (прежнее поведение `ask_without_channel`).
+    client_elicitation: Mutex<bool>,
+    /// Счётчик server→client запросов elicitation (id `elicit-N`).
+    elicit_seq: AtomicU64,
+    /// Таймаут ответа на elicitation — тот же ключ конфига, что у ACP permission
+    /// (`acp_permission_timeout_sec`); неположительное не станет «ждать вечно».
+    elicitation_timeout: Duration,
 }
 
 impl McpServer {
@@ -199,6 +208,13 @@ impl McpServer {
             harness_timeout: Duration::from_secs(secs),
             guard: Guard::new(settings),
             client: Mutex::new("mcp".to_string()),
+            client_elicitation: Mutex::new(false),
+            elicit_seq: AtomicU64::new(0),
+            elicitation_timeout: Duration::from_secs(
+                u64::try_from(settings.acp_permission_timeout_sec)
+                    .unwrap_or(0)
+                    .max(1),
+            ),
         }
     }
 
@@ -215,15 +231,93 @@ impl McpServer {
     /// # Errors
     ///
     /// Ошибка чтения stdin или записи stdout (клиент закрыл канал — штатный конец).
-    pub fn serve<R: BufRead, W: Write>(&self, input: R, mut output: W) -> io::Result<()> {
-        for line in input.lines() {
-            let line = line?;
-            let line = line.trim();
+    pub fn serve<R: BufRead + Send + 'static, W: Write>(
+        &self,
+        input: R,
+        mut output: W,
+    ) -> io::Result<()> {
+        // Elicitation (7.9 волна 2): чтение stdin — отдельным потоком, потому что ответ
+        // на server→client запрос приходит той же входящей линией, пока идёт handle.
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let mut input = input;
+            let mut buf = String::new();
+            loop {
+                buf.clear();
+                match input.read_line(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if tx.send(buf.clone()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        // Сообщения, пришедшие во время ожидания elicitation, — сюда (обрабатываются после текущего вызова).
+        let mut pending: VecDeque<String> = VecDeque::new();
+        loop {
+            let raw = if let Some(l) = pending.pop_front() {
+                l
+            } else {
+                match rx.recv() {
+                    Ok(l) => l,
+                    Err(_) => break,
+                }
+            };
+            let line = raw.trim().to_owned();
             if line.is_empty() {
                 continue;
             }
-            let reply = match serde_json::from_str::<Value>(line) {
-                Ok(msg) => self.handle(&msg),
+            // Замыкание elicitation: запрос клиенту + ожидание ответа с совпадающим id
+            // (чужие запросы в это время копятся в pending). None = отказ/таймаут/ошибка.
+            let mut elicit = |message: &str, schema: &Value| -> Option<Value> {
+                let n = self.elicit_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                let req_id = format!("elicit-{n}");
+                let req = json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "elicitation/create",
+                    "params": { "message": message, "requestedSchema": schema },
+                });
+                if writeln!(output, "{req}").is_err() || output.flush().is_err() {
+                    return None;
+                }
+                let deadline = Instant::now() + self.elicitation_timeout;
+                loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return None;
+                    }
+                    match rx.recv_timeout(remaining) {
+                        Ok(resp_line) => {
+                            let Ok(v) = serde_json::from_str::<Value>(&resp_line) else {
+                                continue;
+                            };
+                            let is_ours = v.get("method").is_none()
+                                && v.get("id").and_then(Value::as_str) == Some(req_id.as_str());
+                            if is_ours {
+                                if v.get("error").is_some() {
+                                    return None;
+                                }
+                                let action = v
+                                    .get("result")
+                                    .and_then(|r| r.get("action"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                if action != "accept" {
+                                    return None;
+                                }
+                                return v.get("result").and_then(|r| r.get("content")).cloned();
+                            }
+                            pending.push_back(resp_line);
+                        }
+                        Err(_) => return None,
+                    }
+                }
+            };
+            let reply = match serde_json::from_str::<Value>(&line) {
+                Ok(msg) => self.handle_with(&msg, &mut elicit),
                 // JSON-RPC 2.0: parse error → -32700 (C# пропускал строку молча — Mcp.cs:136).
                 Err(_) => Some(error_response(
                     &Value::Null,
@@ -238,8 +332,13 @@ impl McpServer {
         Ok(())
     }
 
-    /// Одно сообщение → строка ответа (`None` — уведомление).
-    fn handle(&self, msg: &Value) -> Option<String> {
+    /// Одно сообщение → строка ответа (`None` — уведомление), с каналом elicitation
+    /// (serve-цикл передаёт реальный дуплекс; без него ask идёт прежним путём).
+    fn handle_with(
+        &self,
+        msg: &Value,
+        elicit: &mut dyn FnMut(&str, &Value) -> Option<Value>,
+    ) -> Option<String> {
         // Mcp.cs:144: `id` нет (уведомление) — ответа не ждём; явный null — тоже.
         let id = msg.get("id").filter(|v| !v.is_null())?.clone();
         let Some(obj) = msg.as_object() else {
@@ -257,6 +356,17 @@ impl McpServer {
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
         // Имя клиента — для аудита («кто вызвал инструмент»).
         if method == "initialize" {
+            // Capability elicitation клиента (7.9 волна 2): только с ней спрашиваем при ask.
+            if params
+                .get("capabilities")
+                .and_then(|caps| caps.get("elicitation"))
+                .is_some()
+            {
+                *self
+                    .client_elicitation
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            }
             if let Some(name) = params
                 .get("clientInfo")
                 .and_then(|info| info.get("name"))
@@ -275,13 +385,13 @@ impl McpServer {
                     .get("protocolVersion")
                     .and_then(Value::as_str)
                     .unwrap_or(DEFAULT_PROTOCOL),
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": {}, "elicitation": {} },
                 "serverInfo": { "name": "ai-studio", "version": "1.0" },
                 "instructions": INSTRUCTIONS,
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": self.tools() })),
-            "tools/call" => self.call(&params),
+            "tools/call" => self.call(&params, elicit),
             _ => Err(RpcError::new(-32601, "Method not found")),
         };
         Some(match reply {
@@ -291,7 +401,11 @@ impl McpServer {
     }
 
     /// `tools/call`: имя инструмента + аргументы → [`ToolResult`].
-    fn call(&self, params: &Value) -> Result<Value, RpcError> {
+    fn call(
+        &self,
+        params: &Value,
+        elicit: &mut dyn FnMut(&str, &Value) -> Option<Value>,
+    ) -> Result<Value, RpcError> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return Err(RpcError::new(-32602, "Invalid params: name"));
         };
@@ -315,9 +429,44 @@ impl McpServer {
             return Ok(ToolResult::error(block.to_string()).json());
         }
         if self.guard.needs_ask(protected) {
-            // У MCP нет запроса сервер → клиент (7.9): политика ask здесь работает как never —
-            // в аудите видно, что разрешение не спрашивалось (TODO волны 2 — elicitation).
-            self.guard.note("mcp", &actor, name, "ask_without_channel");
+            let capable = *self
+                .client_elicitation
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if capable {
+                // Elicitation (7.9 волна 2): спрашиваем клиента действительно; без accept — не выполняем.
+                let schema = json!({
+                    "type": "object",
+                    "properties": {
+                        "allowed": {
+                            "type": "boolean",
+                            "title": "Разрешить выполнение",
+                            "description": "true — выполнить действие, false — отклонить"
+                        }
+                    },
+                    "required": ["allowed"]
+                });
+                let message = format!(
+                    "Инструмент «{name}» требует разрешения (политика ask). Разрешить выполнение?"
+                );
+                match elicit(&message, &schema) {
+                    Some(content)
+                        if content.get("allowed").and_then(Value::as_bool) == Some(true) =>
+                    {
+                        self.guard.note("mcp", &actor, name, "elicitation_accept");
+                    }
+                    _ => {
+                        self.guard.note("mcp", &actor, name, "elicitation_declined");
+                        return Ok(ToolResult::error(
+                            "Выполнение отклонено клиентом (elicitation)".to_string(),
+                        )
+                        .json());
+                    }
+                }
+            } else {
+                // Клиент без elicitation-capability: как раньше — не спрашиваем, аудит видит пропуск.
+                self.guard.note("mcp", &actor, name, "ask_without_channel");
+            }
         }
         // Харнес-инструменты демон НЕ нужны: очередь не трогается. Генерация/очередь — нужен.
         let result = match name {
@@ -1502,6 +1651,25 @@ mod tests {
                 harness_timeout: Duration::from_secs(5),
                 guard: Guard::with(guard::Policy::Never, 100, Duration::from_secs(60), None),
                 client: Mutex::new("test".to_string()),
+                client_elicitation: Mutex::new(false),
+                elicit_seq: AtomicU64::new(0),
+                elicitation_timeout: Duration::from_secs(5),
+            }
+        }
+
+        /// Тот же мост с политикой ask — для elicitation-тестов (дуплекс по `TcpStream::pair`-аналогу на listener).
+        fn ask_server(&self) -> McpServer {
+            McpServer {
+                api: Client::at(self.addr, &self.settings),
+                recipes: vec![("photo".to_string(), "Фото".to_string())],
+                exe: None,
+                harness: None,
+                harness_timeout: Duration::from_secs(5),
+                guard: Guard::with(guard::Policy::Ask, 100, Duration::from_secs(60), None),
+                client: Mutex::new("test".to_string()),
+                client_elicitation: Mutex::new(false),
+                elicit_seq: AtomicU64::new(0),
+                elicitation_timeout: Duration::from_secs(5),
             }
         }
 
@@ -1516,6 +1684,9 @@ mod tests {
                 harness_timeout: Duration::from_secs(timeout_sec),
                 guard: Guard::with(guard::Policy::Never, 100, Duration::from_secs(60), None),
                 client: Mutex::new("test".to_string()),
+                client_elicitation: Mutex::new(false),
+                elicit_seq: AtomicU64::new(0),
+                elicitation_timeout: Duration::from_secs(5),
             }
         }
 
@@ -1925,6 +2096,95 @@ mod tests {
         let text = result["content"][0]["text"].as_str().expect("текст");
         assert!(text.contains("вне песочницы"), "текст: {text}");
         assert!(env.items().is_empty(), "отказ до постановки в очередь");
+    }
+
+    /// Дуплекс elicitation: serve в потоке по паре сокетов, клиент — второй конец.
+    /// Возвращает (isError результата tools/call, число задач в очереди).
+    fn elicitation_scenario(tag: &str, accept: bool) -> (bool, usize) {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let env = Env::new(tag);
+        let server = env.ask_server();
+        // TcpStream::pair — unix-only; Windows-паттерн как в acp spawn_duplex.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let client = std::net::TcpStream::connect(addr).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("таймаут чтения");
+        let (stream, _) = listener.accept().expect("accept");
+        let writer = stream.try_clone().expect("клон сокета");
+        std::thread::spawn(move || {
+            let _ = server.serve(BufReader::new(writer), stream);
+        });
+        let mut reader = BufReader::new(client.try_clone().expect("клон клиента"));
+        let write_line = |value: &Value| {
+            let mut w = client.try_clone().expect("клон для записи");
+            writeln!(w, "{value}").expect("запись");
+            w.flush().expect("флаш");
+        };
+        let read_json = |reader: &mut BufReader<std::net::TcpStream>| -> Value {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("строка ответа");
+            assert!(!line.trim().is_empty(), "пустой ответ");
+            serde_json::from_str(line.trim()).expect("json ответа")
+        };
+        write_line(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": { "elicitation": {} },
+                "clientInfo": { "name": "elicit-test" }
+            }
+        }));
+        let init = read_json(&mut reader);
+        assert!(
+            init["result"]["capabilities"]["elicitation"].is_object(),
+            "elicitation в capabilities: {init}"
+        );
+        write_line(&json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {
+                "name": "generate",
+                "arguments": { "recipe": "photo", "group": "Коты", "text": "нормальный текст задачи" }
+            }
+        }));
+        let ask = read_json(&mut reader);
+        assert_eq!(
+            ask["method"], "elicitation/create",
+            "запрос elicitation: {ask}"
+        );
+        assert_eq!(ask["id"], "elicit-1");
+        assert!(
+            ask["params"]["requestedSchema"]["properties"]["allowed"].is_object(),
+            "схема с allowed: {ask}"
+        );
+        write_line(&json!({
+            "jsonrpc": "2.0", "id": "elicit-1",
+            "result": if accept {
+                json!({ "action": "accept", "content": { "allowed": true } })
+            } else {
+                json!({ "action": "decline" })
+            }
+        }));
+        let reply = read_json(&mut reader);
+        let is_error = reply["result"]["isError"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("нет isError: {reply}"));
+        (is_error, env.items().len())
+    }
+
+    #[test]
+    fn elicitation_accept_proceeds_generate() {
+        let (is_error, queued) = elicitation_scenario("elicit-accept", true);
+        assert!(!is_error, "accept → выполнение");
+        assert_eq!(queued, 1, "задача в очереди после accept");
+    }
+
+    #[test]
+    fn elicitation_decline_blocks_generate() {
+        let (is_error, queued) = elicitation_scenario("elicit-decline", false);
+        assert!(is_error, "decline → отказ");
+        assert_eq!(queued, 0, "очередь пуста после decline");
     }
 
     #[test]

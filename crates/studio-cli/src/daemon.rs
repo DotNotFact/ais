@@ -81,7 +81,7 @@ fn seed_projects_file(settings: &Settings) {
 ///
 /// `ensure_dirs` (logs/runs) и `queue.load` (запись нормализованного `queue.json`) —
 /// старт без каталогов/очереди не имеет смысла.
-pub(crate) fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
+pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
     let settings = Settings::load(settings_path);
     if let Some(warning) = settings.load_warning() {
         // C# Program.cs:21: владелец должен знать о проблеме settings.json.

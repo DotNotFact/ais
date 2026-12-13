@@ -142,7 +142,7 @@ fn sync_post_json(base_url: &str, path: &str, body: &serde_json::Value) -> std::
 }
 
 /// `http://host[:port][/…]` → (host, port|default).
-pub(crate) fn parse_host_port(url: &str, default_port: u16) -> (String, u16) {
+pub fn parse_host_port(url: &str, default_port: u16) -> (String, u16) {
     let rest = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))

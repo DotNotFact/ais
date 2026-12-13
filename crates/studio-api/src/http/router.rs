@@ -95,7 +95,7 @@ impl Router {
 ///    (дефолт 500, Dashboard.cs:396–398);
 /// 4. остальное → 404 (неизвестный `/api/*` POST — Dashboard.cs:387–389; путь вне
 ///    `/api/` — в C# это index.html окна, в Rust веб-UI нет — открытый вопрос G4).
-pub(crate) fn dispatch(
+pub fn dispatch(
     req: Request,
     router: &Router,
     allowed_origins: &[String],

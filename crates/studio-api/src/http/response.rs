@@ -104,7 +104,7 @@ impl Response {
 
 /// Error-ответ из [`HttpError`]: статус — [`HttpError::status`], тело — `{"error": "..."}`
 /// (паритет C#: Dashboard.cs:389,398).
-pub(crate) fn error_response(err: &HttpError) -> Response {
+pub fn error_response(err: &HttpError) -> Response {
     Response::error(err.status(), &err.to_string())
 }
 

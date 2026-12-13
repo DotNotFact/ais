@@ -44,7 +44,7 @@ OEM-кодировке читался мусором.
 | clippy | `cargo clippy --all-targets -- -D warnings` | линты как ошибки; предупреждение = красное |
 | build | `cargo build --release` | компиляция релизного профиля |
 | test | `cargo test --workspace` | юнит/интеграционные тесты всех крейтов |
-| ui-headless | `cargo test -p studio-ui` | headless UI: ввод → state → focus → layout → AccessKit (`verify.ps1:17`); prereq — crates\studio-ui |
+| ui-headless | **удалён 13.12.2026** (шаг 2 GIT-FAST-TESTS) | был дублем: headless UI-тесты (ввод → state → focus → layout → AccessKit) идут в гейте `test` (workspace включает studio-ui); отдельный прогон снят ради ~18 с на прогон. История гейта — в CHANGELOG |
 | selftest | `target\release\aistudio-rs.exe selftest` | три ветки: нет Cargo.toml → SKIP (скелет); exe есть → прогон; workspace есть, exe нет → FAIL (сборка/имя крейта неверны) (`verify.ps1:18–20`) |
 | orphans | Get-CimInstance Win32_Process | 0 сирот: жив только процесс из `harness\service.pid`; пустой pid-файл → пустая строка, без падения (`verify.ps1:21–25`) |
 | hex-gate | Select-String по crates\studio-ui\*.rs | в studio-ui только токены темы; паттерн `"#[0-9a-fA-F]{3,8}` с кавычкой-якорем — `#123` в комментарии не ложное срабатывание (`verify.ps1:26–30`) |

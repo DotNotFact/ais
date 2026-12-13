@@ -35,6 +35,7 @@ redundant_clone = "warn"
 use_self = "warn"
 derive_partial_eq_without_eq = "warn"
 or_fun_call = "warn"
+redundant_pub_crate = "warn"
 
 # Портативный exe: размер важнее пиковой скорости (windows11_contract мастер-промта).
 [profile.release]

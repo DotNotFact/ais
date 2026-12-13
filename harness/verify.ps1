@@ -14,7 +14,7 @@ $fail = 0; $skip = 0
 # Длительности гейтов (шаг 0 эскиза GIT-FAST-TESTS): замер только для отчёта, поведение гейтов не меняет.
 $gateDurations = [ordered]@{}
 # Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
-$knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
+$knownGates = @('fmt','clippy','build','test','selftest','orphans','hex-gate','size-gate',
                 'skills-gate','hygiene-gate','paths-gate','status-gate','kb-gate','deny-gate','routes-gate','e2e-phase7')
 if ($Only) {
     foreach ($o in $Only) {
@@ -56,7 +56,7 @@ Run 'fmt'         'Cargo.toml'       { cargo fmt --check }
 Run 'clippy'      'Cargo.toml'       { cargo clippy --all-targets -- -D warnings }
 Run 'build'       'Cargo.toml'       { cargo build --release }
 Run 'test'        'Cargo.toml'       { cargo test --workspace }
-Run 'ui-headless' 'crates\studio-ui' { cargo test -p studio-ui }   # ввод → state → focus → layout → AccessKit
+# ui-headless дубль убран (шаг 2 GIT-FAST-TESTS, 13.12.2026): studio-ui тесты идут в гейте test (workspace).
 if (Want 'selftest') {
 if (-not (Test-Path Cargo.toml)) { Write-Host 'SKIP selftest (workspace — скелет)'; $skip++ }
 elseif (Test-Path .\target\release\aistudio-rs.exe) { Run 'selftest' 'target\release\aistudio-rs.exe' { & ".\target\release\aistudio-rs.exe" selftest } }

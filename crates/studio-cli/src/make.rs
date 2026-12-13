@@ -182,7 +182,7 @@ fn usage_outcome(recipes: &[Recipe]) -> MakeOutcome {
 /// broken-запись (старт не роняет). Общий код CLI `make` и демона (7.4): оба читают
 /// один файл с одинаковым BOM-обходом (ревью 3.7 MINOR-3).
 #[must_use]
-pub(crate) fn load_recipes_from_disk(s: &Settings) -> (Vec<Recipe>, Vec<BrokenEntry>) {
+pub fn load_recipes_from_disk(s: &Settings) -> (Vec<Recipe>, Vec<BrokenEntry>) {
     let path = s.app_dir().join("recipes.json");
     match std::fs::read_to_string(&path) {
         Ok(text) => {
@@ -507,7 +507,7 @@ fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<bool> {
 
 /// Восстановление Job из payload при `JobQueue.Load` (Queue.cs:73/89 builder — C# передаёт
 /// `BuildJob`). Err → error-карточка (Queue.cs:106; parity-map:38,50).
-pub(crate) fn restore_job(v: &Value, s: &Settings, recipes: &[Recipe]) -> RestoreResult {
+pub fn restore_job(v: &Value, s: &Settings, recipes: &[Recipe]) -> RestoreResult {
     let Some(obj) = v.as_object() else {
         return Err("payload — не объект".to_string());
     };

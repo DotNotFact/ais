@@ -28,7 +28,7 @@ use crate::http::error::HttpError;
 /// Несмысленные значения (≤ 0) — дефолты [`Settings::default`] (страховка: лимит всегда
 /// положительный, числа из конфига не теряются).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Limits {
+pub struct Limits {
     /// Таймаут сокета + дедлайн разбора + пауза keep-alive (`Settings::api_timeout_sec`).
     pub io_timeout: Duration,
     /// Бюджет выполнения обработчика (`Settings::api_handler_timeout_sec`).
@@ -234,7 +234,7 @@ impl Request {
 /// переполнение заголовков; [`HttpError::BodyTooLarge`] (413) — тело больше лимита (не читается);
 /// [`HttpError::Timeout`] (408) — дедлайн/socket-таймаут; [`HttpError::ChunkedUnsupported`]
 /// (501); [`HttpError::Io`] — сокет.
-pub(crate) fn parse_request(
+pub fn parse_request(
     reader: &mut impl BufRead,
     deadline: Instant,
     limits: &Limits,
