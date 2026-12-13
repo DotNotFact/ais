@@ -6123,6 +6123,22 @@ fn harness_commands(kind: &str) -> &'static str {
     }
 }
 
+/// Политика гейтов/хуков манифеста (решение интегратора, 13.12.2026; B3):
+/// гейты обязательны (имена — дословно из `$knownGates` в `harness/verify.ps1`
+/// студии, не выдумывать), хуки `build-check` рекомендованы и по умолчанию
+/// выключены до первого зелёного verify.
+const fn harness_gates_policy_md() -> &'static str {
+    "## Политика гейтов и хуков\n\n\
+     - Гейты — ОБЯЗАТЕЛЬНЫ: `fmt`, `clippy` (`cargo clippy --all-targets -- -D warnings`), \
+     `build`, `test`, `selftest`, `orphans`, `hex-gate`, `size-gate`, `skills-gate`, \
+     `hygiene-gate`, `paths-gate`, `status-gate`, `kb-gate`, `deny-gate`, `routes-gate`, \
+     `e2e-phase7`. Имена гейтов — дословно из `$knownGates` в `harness/verify.ps1` студии \
+     (туда входят verify-гейты `skills-gate`, `kb-gate`, `routes-gate`); свой `verify.ps1` \
+     обязан покрывать обязательные проверки под тип проекта, SKIP ≠ PASS.\n\
+     - Хуки (`build-check`) — РЕКОМЕНДОВАНЫ, по умолчанию ВЫКЛЮЧЕНЫ. \
+     TODO владельцу: включить `.claude/hooks/build-check.ps1` после первого зелёного verify.\n\n"
+}
+
 /// Шаблон `AGENTS.md` манифеста под тип проекта.
 fn harness_agents_md(kind: &str, skills: &[String]) -> String {
     let kind_label = match kind {
@@ -6148,6 +6164,7 @@ fn harness_agents_md(kind: &str, skills: &[String]) -> String {
          - Тип проекта: {kind_label} — TODO владельцу: одной строкой, что это за проект.\n\n\
          ## Команды\n\n\
          {}\n\n\
+         {}\
          ## Запреты студии (не обсуждаются)\n\n\
          - Генерация — только через очередь AI Studio; запуск ▶ — только владелец.\n\
          - Движки (ComfyUI, TTS, Blender, Ollama) напрямую не запускать.\n\
@@ -6160,7 +6177,8 @@ fn harness_agents_md(kind: &str, skills: &[String]) -> String {
          - `verify.ps1` — локальная проверка (заполни TODO под свой проект).\n\
          - `skills/<имя>/SKILL.md` — выбранные скиллы; канон — `studio-rs/.agents/skills`, \
          копии обновляются пересборкой манифеста.\n",
-        harness_commands(kind)
+        harness_commands(kind),
+        harness_gates_policy_md()
     )
 }
 
@@ -6378,6 +6396,16 @@ impl ReadFacade {
     ) -> Result<Vec<(String, String)>, ApiError> {
         let canon = skills_canon_dir(&self.settings());
         harness_manifest_from(&canon, project_kind, skills)
+    }
+
+    /// Скиллы канона для панели харнеса (те же имена, что принимает
+    /// [`Self::harness_manifest`]); отсортированы. Ошибка — канон не найден.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — канон скиллов не найден.
+    pub fn harness_skills(&self) -> Result<Vec<String>, ApiError> {
+        available_skills(&skills_canon_dir(&self.settings()))
     }
 
     /// Применение манифеста харнеса на диск (MVP): пишет ТОЛЬКО внутри `AiRoot`
@@ -8625,6 +8653,61 @@ mod tests {
         assert!(
             matches!(&err, ApiError::Harness(m) if m.contains("nope") && m.contains("alpha")),
             "ошибка называет скилл и доступных: {err}"
+        );
+    }
+
+    /// B3 (13.12.2026): политика манифеста — гейты обязательны (имена дословно из
+    /// `$knownGates` в `harness/verify.ps1`), хуки `build-check` рекомендованы и
+    /// по умолчанию выключены до первого зелёного verify.
+    #[test]
+    fn harness_manifest_agents_md_carries_gates_policy() {
+        let canon = harness_canon_fixture();
+        let files =
+            harness_manifest_from(&canon, "rust", &["alpha".to_string()]).expect("манифест");
+        let agents = &files
+            .iter()
+            .find(|(p, _)| p == "AGENTS.md")
+            .expect("AGENTS.md")
+            .1;
+        assert!(
+            agents.contains("ОБЯЗАТЕЛЬНЫ"),
+            "гейты обязательны: {agents}"
+        );
+        for gate in [
+            "fmt",
+            "clippy",
+            "build",
+            "test",
+            "selftest",
+            "orphans",
+            "hex-gate",
+            "size-gate",
+            "skills-gate",
+            "hygiene-gate",
+            "paths-gate",
+            "status-gate",
+            "kb-gate",
+            "deny-gate",
+            "routes-gate",
+            "e2e-phase7",
+        ] {
+            assert!(
+                agents.contains(gate),
+                "гейт {gate} из $knownGates в AGENTS.md"
+            );
+        }
+        assert!(
+            agents.contains("-D warnings"),
+            "clippy с -D warnings назван в политике"
+        );
+        assert!(agents.contains("build-check"), "хук build-check назван");
+        assert!(
+            agents.contains("РЕКОМЕНДОВАНЫ") && agents.contains("ВЫКЛЮЧЕНЫ"),
+            "хуки рекомендованы и по умолчанию выключены: {agents}"
+        );
+        assert!(
+            agents.contains("первого зелёного verify"),
+            "TODO включить хуки после первого зелёного verify"
         );
     }
 

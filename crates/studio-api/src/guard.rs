@@ -25,8 +25,10 @@
 //! ([`Guard::create_pending`]/[`Guard::pending_ask`]/[`Guard::resolve_pending`]):
 //! запрос с хешем+превью аргументов, срок — `acp_permission_timeout_sec`, по истечении —
 //! `expired` (fail-closed), кап [`MAX_PENDING_ASKS`]. HTTP-ручки — в `endpoints`
-//! (`/api/ask` + `/api/ask/resolve`); UI-промпт/CLI-poll и гейт конкретных действий —
-//! отдельная волна интегратора (здесь только канал, действия он не выполняет).
+//! (`/api/ask` + `/api/ask/resolve`); UI-промпт/CLI-poll — отдельная волна интегратора.
+//! Гейт конкретных действий встроен в `endpoints` (`/api/run`, `/api/free`):
+//! одобренный запрос одноразово «съедается» ([`Guard::consume_approved_match`] →
+//! [`AskStatus::Consumed`]) только под то же действие и те же аргументы (хеш).
 //!
 //! Запись журнала — best-effort: сбой диска не должен ломать вызов (ошибка не
 //! возвращается — аудит вспомогателен, ответ клиенту важнее).
@@ -123,6 +125,9 @@ pub enum AskStatus {
     Denied,
     /// Срок вышел без ответа — fail-closed (действие НЕ разрешено).
     Expired,
+    /// Одобрение использовано гейтом защищённого действия (одноразово: повторно
+    /// тот же id не принимается — A2-гейтинг `/api/run`/`/api/free`).
+    Consumed,
 }
 
 impl AskStatus {
@@ -134,6 +139,7 @@ impl AskStatus {
             Self::Approved => "approved",
             Self::Denied => "denied",
             Self::Expired => "expired",
+            Self::Consumed => "consumed",
         }
     }
 }
@@ -194,6 +200,59 @@ impl fmt::Display for PendingError {
             Self::Expired => {
                 f.write_str("срок ожидания разрешения истёк — действие отклонено (fail-closed)")
             }
+        }
+    }
+}
+
+/// Почему гейт не принял одобренный ask-запрос ([`Guard::consume_approved_match`]).
+/// Действие не выполняется; несовпадение действия/аргументов одобрение НЕ тратит.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsumeError {
+    /// Запроса с таким id нет (не было или уже вычищен после истечения).
+    NotFound,
+    /// Статус — не `approved` (`pending` — ещё не решён; `denied`/`consumed` —
+    /// терминальные: одобрение не оживает и не используется дважды).
+    NotApproved(AskStatus),
+    /// Срок одобрения вышел без использования — fail-closed (статус → `expired`).
+    Expired,
+    /// Одобрено другое действие, чем пытается выполнить гейт.
+    ActionMismatch,
+    /// Аргументы не совпадают с одобренными (хеш вызова другой).
+    ArgsMismatch,
+}
+
+impl ConsumeError {
+    /// Строка статуса для JSON гейта (клиент видит причину тем же полем `status`).
+    #[must_use]
+    pub const fn status_str(&self) -> &'static str {
+        match self {
+            Self::NotFound => "not_found",
+            Self::NotApproved(status) => status.as_str(),
+            Self::Expired => "expired",
+            Self::ActionMismatch => "action_mismatch",
+            Self::ArgsMismatch => "args_mismatch",
+        }
+    }
+}
+
+impl fmt::Display for ConsumeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("запроса разрешения с таким id нет"),
+            Self::NotApproved(status) => write!(
+                f,
+                "разрешение не одобрено (статус: {}) — действие не выполняется",
+                status.as_str()
+            ),
+            Self::Expired => f.write_str(
+                "срок одобрения истёк — действие отклонено (fail-closed); повторите запрос без заголовка X-Ask-Id",
+            ),
+            Self::ActionMismatch => {
+                f.write_str("одобрение выдано на другое действие — действие не выполняется")
+            }
+            Self::ArgsMismatch => f.write_str(
+                "аргументы не совпадают с одобренными — действие не выполняется; повторите с теми же аргументами",
+            ),
         }
     }
 }
@@ -468,6 +527,59 @@ impl Guard {
                 }
             }
             Err(_) => {}
+        }
+        outcome
+    }
+
+    /// Одноразово использовать одобренный владельцем ask-запрос гейтом защищённого
+    /// действия (A2-гейтинг в `endpoints`): id должен быть в статусе `approved`,
+    /// не истёк, `action` и хеш `args` совпадают с одобренными. Успех → статус
+    /// `consumed` (повторно тот же id не принимается), снимок возвращается.
+    /// Несовпадение действия/аргументов одобрение НЕ тратит (клиент мог ошибиться
+    /// телом — повтор с верными аргументами ещё пройдёт до срока).
+    ///
+    /// # Errors
+    ///
+    /// [`ConsumeError::NotFound`] / [`ConsumeError::NotApproved`] /
+    /// [`ConsumeError::Expired`] / [`ConsumeError::ActionMismatch`] /
+    /// [`ConsumeError::ArgsMismatch`].
+    pub fn consume_approved_match(
+        &self,
+        channel: &str,
+        id: &str,
+        action: &str,
+        args: &Value,
+    ) -> Result<PendingAsk, ConsumeError> {
+        let now = Instant::now();
+        let outcome = {
+            let mut pending = lock(&self.pending);
+            Self::sweep(&mut pending, now, self.ask_timeout);
+            let Some(record) = pending.get_mut(id) else {
+                return Err(ConsumeError::NotFound);
+            };
+            match record.ask.status {
+                AskStatus::Approved => {
+                    if now >= record.deadline {
+                        // Одобрен, но вовремя не использован: срок вышел —
+                        // fail-closed, статус фиксируется expired (sweep approved
+                        // не переводит — только pending).
+                        record.ask.status = AskStatus::Expired;
+                        Err(ConsumeError::Expired)
+                    } else if record.ask.action != action {
+                        Err(ConsumeError::ActionMismatch)
+                    } else if record.ask.args_hash != format!("{:016x}", call_hash(action, args)) {
+                        Err(ConsumeError::ArgsMismatch)
+                    } else {
+                        record.ask.status = AskStatus::Consumed;
+                        Ok(record.ask.clone())
+                    }
+                }
+                AskStatus::Expired => Err(ConsumeError::Expired),
+                status => Err(ConsumeError::NotApproved(status)),
+            }
+        };
+        if let Ok(ask) = &outcome {
+            self.note(channel, &ask.actor, &ask.action, "ask_consumed");
         }
         outcome
     }
@@ -882,6 +994,93 @@ mod tests {
         assert_eq!(
             guard.resolve_pending("http", "ask-нет-такого", true),
             Err(PendingError::NotFound)
+        );
+    }
+
+    #[test]
+    fn ask_consume_approved_match_once_expires_and_mismatch_keeps_approval() {
+        // A2-гейт: approved+совпадение → consumed (повторно — отказ); pending/denied
+        // не проходят; несовпадение аргументов одобрение не тратит; протухший
+        // approved → expired (fail-closed).
+        let guard = Guard::with_pending(
+            Policy::Ask,
+            100,
+            Duration::from_secs(60),
+            None,
+            Duration::from_millis(300),
+            32,
+        );
+        let args = json!({ "text": "задача" });
+        let ask = guard
+            .create_pending("http", "http", "run", &args)
+            .expect("pending");
+        // Ещё не одобрен — гейт не пропускает.
+        assert_eq!(
+            guard.consume_approved_match("http", &ask.id, "run", &args),
+            Err(ConsumeError::NotApproved(AskStatus::Pending)),
+            "pending не одобрен"
+        );
+        guard
+            .resolve_pending("http", &ask.id, true)
+            .expect("confirm");
+        // Чужие аргументы — мимо, одобрение не потрачено.
+        assert_eq!(
+            guard.consume_approved_match("http", &ask.id, "run", &json!({ "text": "другая" })),
+            Err(ConsumeError::ArgsMismatch),
+            "хеш аргументов другой"
+        );
+        // Чужое действие — мимо, одобрение не потрачено.
+        assert_eq!(
+            guard.consume_approved_match("http", &ask.id, "free_pc", &args),
+            Err(ConsumeError::ActionMismatch),
+            "действие другое"
+        );
+        // Верная пара — consumed; повторно тот же id не принимается.
+        let used = guard
+            .consume_approved_match("http", &ask.id, "run", &args)
+            .expect("consume");
+        assert_eq!(used.status, AskStatus::Consumed);
+        assert_eq!(
+            guard.consume_approved_match("http", &ask.id, "run", &args),
+            Err(ConsumeError::NotApproved(AskStatus::Consumed)),
+            "одноразовость: второй раз — отказ"
+        );
+
+        // Denied не оживает одобрением по гейту.
+        let denied = guard
+            .create_pending("http", "http", "run", &args)
+            .expect("pending 2");
+        guard
+            .resolve_pending("http", &denied.id, false)
+            .expect("deny");
+        assert_eq!(
+            guard.consume_approved_match("http", &denied.id, "run", &args),
+            Err(ConsumeError::NotApproved(AskStatus::Denied)),
+            "denied не проходит"
+        );
+
+        // Протухший approved: срок вышел до использования → Expired, статус expired.
+        let stale = guard
+            .create_pending("http", "http", "run", &args)
+            .expect("pending 3");
+        guard
+            .resolve_pending("http", &stale.id, true)
+            .expect("confirm");
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            guard.consume_approved_match("http", &stale.id, "run", &args),
+            Err(ConsumeError::Expired),
+            "протухший approved не проходит (fail-closed)"
+        );
+        assert_eq!(
+            guard.pending_ask(&stale.id).expect("статус").status,
+            AskStatus::Expired,
+            "статус зафиксирован expired"
+        );
+        assert_eq!(
+            guard.consume_approved_match("http", "ask-нет-такого", "run", &args),
+            Err(ConsumeError::NotFound),
+            "неизвестный id"
         );
     }
 

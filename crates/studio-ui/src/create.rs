@@ -130,6 +130,36 @@ pub fn status_text(result: &Result<QueueItem, ApiError>) -> String {
     }
 }
 
+// ── Генератор промптов (A1-UI) ──
+
+/// `kind` для [`studio_api::ReadFacade::generate_prompt`] по виду рецепта.
+///
+/// Фасад знает только `"image"` (шаблон генерации изображения) и всё остальное
+/// (обычная задача) — `Images` → `"image"`, прочие виды → `"task"`.
+#[must_use]
+pub const fn generate_kind(kind: studio_core::Kind) -> &'static str {
+    match kind {
+        studio_core::Kind::Images => "image",
+        _ => "task",
+    }
+}
+
+/// Применить результат генератора к брифу.
+///
+/// Успех — бриф заменён сгенерированным промптом (поле остаётся редактируемым
+/// владельцем — это просто текст в поле); ошибка — бриф не тронут, а текст
+/// ошибки возвращается дословно в статус.
+#[must_use]
+pub fn apply_generated_prompt(brief: &mut String, result: &Result<String, ApiError>) -> String {
+    match result {
+        Ok(prompt) => {
+            brief.clone_from(prompt);
+            "Промпт сгенерирован: бриф заменён — проверь и поправь перед постановкой".to_string()
+        }
+        Err(err) => err.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +251,44 @@ mod tests {
             assert!(!option_label(key).is_empty(), "подпись для {key}");
         }
         assert_eq!(option_label("нет-такой"), "");
+    }
+
+    #[test]
+    fn generate_kind_maps_recipe_kind_to_facade_kind() {
+        // Фасад знает только "image" и «всё остальное — задача».
+        assert_eq!(generate_kind(studio_core::Kind::Images), "image");
+        assert_eq!(generate_kind(studio_core::Kind::Videos), "task");
+        assert_eq!(generate_kind(studio_core::Kind::Audio), "task");
+        assert_eq!(generate_kind(studio_core::Kind::ThreeD), "task");
+        assert_eq!(generate_kind(studio_core::Kind::Text), "task");
+    }
+
+    #[test]
+    fn generated_prompt_substitutes_brief_and_keeps_it_editable_text() {
+        let mut brief = "кот".to_string();
+        let status = apply_generated_prompt(
+            &mut brief,
+            &Ok("Кот на подоконнике в тумане, мягкий свет".to_string()),
+        );
+        assert_eq!(
+            brief, "Кот на подоконнике в тумане, мягкий свет",
+            "бриф заменён сгенерированным промптом (поле остаётся обычным текстом)"
+        );
+        assert!(
+            status.contains("Сгенерирован") || status.contains("сгенерирован"),
+            "статус успеха: {status}"
+        );
+    }
+
+    #[test]
+    fn generate_error_is_verbatim_and_brief_untouched() {
+        let mut brief = "кот".to_string();
+        let err = ApiError::Harness("пустая идея: генератор промптов ждёт текст идеи".to_string());
+        let status = apply_generated_prompt(&mut brief, &Err(err));
+        assert_eq!(brief, "кот", "при ошибке бриф не меняется");
+        assert_eq!(
+            status, "пустая идея: генератор промптов ждёт текст идеи",
+            "ошибка дословна в статусе"
+        );
     }
 }

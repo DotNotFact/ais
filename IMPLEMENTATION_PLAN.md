@@ -450,7 +450,7 @@ known-bugs:44–49 — Settings::load стирает неизвестные кл
       serde_json::Map (read.rs:9–10). Сверку «Router ↔ список ниже» делает routes-gate в
       harness/verify.ps1: маркеры и строки GET/POST/FORBID машиночитаемы — не переставлять.
       <!-- routes-gate:begin -->
-      GET /api/state, /api/recipes, /api/settings, /api/queue, /api/queue/state, /api/projects, /api/version, /api/health, /api/services, /api/reviews, /api/voices, /api/dict, /api/history, /api/library, /api/keep/info, /api/cleanup, /api/meta, /api/refine/info, /api/file, /api/thumb, /api/ask
+      GET /api/state, /api/recipes, /api/settings, /api/queue, /api/queue/state, /api/projects, /api/version, /api/health, /api/services, /api/reviews, /api/voices, /api/dict, /api/history, /api/library, /api/keep/info, /api/cleanup, /api/meta, /api/refine/info, /api/file, /api/thumb, /api/ask, /api/harness-skills
       POST /api/run, /api/queue/cancel, /api/bye, /api/queue/bulk, /api/reviews/create, /api/reviews/pair, /api/reviews/item, /api/reviews/match, /api/reviews/decide, /api/reviews/reopen, /api/voices/add, /api/voices/update, /api/voices/delete, /api/dict/set, /api/dict/delete, /api/dict/prepare, /api/settings, /api/projects/add, /api/projects/update, /api/projects/activate, /api/projects/delete, /api/upload, /api/open, /api/keep, /api/trash, /api/cleanup/apply, /api/refine, /api/free, /api/prompt-generate, /api/harness-manifest, /api/harness-apply, /api/ask, /api/ask/resolve
       FORBID /api/queue/{start,pause,stopnow,retry,remove,move}, /api/webtask, /api/launch, /api/action
       <!-- routes-gate:end -->

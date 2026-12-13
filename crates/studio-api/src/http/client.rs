@@ -151,6 +151,24 @@ impl Client {
         self.request("POST", path, Some(&bytes))
     }
 
+    /// `POST path` с одним дополнительным заголовком (мосты — `X-Ask-Id` после
+    /// подтверждения pending ask-канала демона, см. endpoints `ask_gate`).
+    ///
+    /// # Errors
+    ///
+    /// См. [`Self::post_json`].
+    pub fn post_json_with_header(
+        &self,
+        path: &str,
+        body: &Value,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, Value), ClientError> {
+        let bytes =
+            serde_json::to_vec(body).map_err(|err| ClientError::Protocol(err.to_string()))?;
+        self.request_with_header("POST", path, Some(&bytes), Some((name, value)))
+    }
+
     /// Один запрос: `Connection: close` (ответ читается до Content-Length, без keep-alive —
     /// мосты шлют запросы по одному, переиспользование соединения не нужно).
     fn request(
@@ -158,6 +176,16 @@ impl Client {
         method: &str,
         path: &str,
         body: Option<&[u8]>,
+    ) -> Result<(u16, Value), ClientError> {
+        self.request_with_header(method, path, body, None)
+    }
+
+    fn request_with_header(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        extra_header: Option<(&str, &str)>,
     ) -> Result<(u16, Value), ClientError> {
         let mut stream = TcpStream::connect_timeout(&self.addr, self.timeout).map_err(|err| {
             match err.kind() {
@@ -184,6 +212,10 @@ impl Client {
         );
         if method != "GET" {
             head.push_str("Content-Type: application/json\r\n");
+        }
+        if let Some((name, value)) = extra_header {
+            // write! в String не падает (fmt::Write) — как Content-Length ниже.
+            let _ = write!(head, "{name}: {value}\r\n");
         }
         if let Some(body) = body {
             // write! в String не падает (fmt::Write); ошибка невозможна — не Result.

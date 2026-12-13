@@ -240,6 +240,13 @@ fn post_run(api: &Client, payload: &Map<String, Value>, wait: bool) -> Result<St
             ClientError::NotRunning => "окно AI Studio закрылось".to_string(),
             other => other.to_string(),
         })?;
+    if status == 202 {
+        // Ask-гейт демона: задача НЕ встала; владелец разрешает в окне/CLI, затем lab повторяется.
+        let ask_id = node_text(resp.get("askId")).if_empty("?");
+        return Err(format!(
+            "демон ждёт разрешения ask {ask_id}: разрешите в окне или `aistudio-rs ask resolve {ask_id} allow`, затем повторите lab"
+        ));
+    }
     if status == 409 {
         return Err(node_text(resp.get("error")).if_empty("задача отклонена (BuildJob)"));
     }
@@ -512,6 +519,9 @@ mod tests {
                     serde_json::json!({
                         "AiRoot": root.to_string_lossy().replace('\\', "/"),
                         "DaemonPort": port,
+                        // never: lab ab-тест проверяет путь A/B без A2-гейта ask
+                        // (под ask демон вернёт 202 pending — отдельный контур).
+                        "ToolPolicy": "never",
                     })
                     .to_string(),
                 )

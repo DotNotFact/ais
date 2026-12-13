@@ -308,3 +308,28 @@
 - 2026-12-12 | Дизайн v6 принят как эталон GPUI: палитра tessl+rust вместо «dusk» (индиго/coral) — токены только в studio-theme (pixel.json → tokens.rs), акцент per-theme в Palette; PillSwitch-треугольник 999px витрины НЕ перенесён (бан радиусов >4px) — квадратный куб; rem-масштаб окна, лоадер-кот, конвейер, 3D и deco не переносятся без отдельной задачи (нужны API картинок/ассеты). Источник: HTML-витрина D:\AI\studio-rs\docs\reviews\design-v6 (v4.3). | владелец (новый HTML UIX) + тимлид | crates/studio-theme/theme/pixel.json, crates/studio-ui/src/lib.rs, DESIGN.md
 
 - 2026-12-12 | Правка настроек (6.4b) узким срезом: только default_count (1–100) и rewrite_mode (auto|local|web|raw) — валидация в core (validate_editable), фасад держит Mutex<Settings> и пишет атомарно ДО замены в памяти; остальные поля read-only (пути производны от ai_root, порт демона занят). Граница ui→api→core(save) не нарушена; api→proc по-прежнему запрещён — живой health отложен инъекцией через cli. | тимлид (разведка recon-next) | crates/studio-core/src/settings.rs, crates/studio-api/src/read.rs, crates/studio-ui/src/lib.rs (settings_screen)
+
+- 2026-12-13 | `random_key` в studio-media принят как есть, без крипто-RNG: реализация
+  (crates/studio-media/src/ws.rs:66-79) — `nanos ^ pid` + LCG, crate `rand` не добавляется.
+  Контекст: ключи — нонсы протокола на loopback (Sec-WebSocket-Key рукопожатия ws.rs:104,
+  маска pong-кадра ws.rs:208, источник энтропии client_id-hex8 в comfy.rs:999-1005), не
+  секреты и не токены доступа; C# на тех же местах использует RNG ClientWebSocket —
+  отклонение уже помечено UNKNOWN в ws.rs. Последствие: при первом же использовании
+  random_key вне loopback/протокольных нонсов (авторизация, подписи, внешние WS) —
+  обязателен переход на OS-CSPRNG/`rand` отдельным решением, текущее принятие на такие
+  места не распространяется | тимлид (приёмка A7, 13.12.2026) |
+  crates/studio-media/src/ws.rs:58-79,104,208; crates/studio-media/src/comfy.rs:997-1005;
+  TODO.md (studio-media deferred)
+- 2026-12-13 | Формат имён `put_input` принят как есть (паритет C#), параллелизм не
+  выделяется отдельным локом: имя `aistudio_{len:x}_{ticks:x}{ext}`
+  (crates/studio-media/src/comfy.rs:248-287, Comfy.cs PutInput), тики — 100нс Windows
+  (фикс 10.12.2026: subsec_nanos, без секундной потери). Контекст: коллизия возможна
+  только при одинаковых длине и mtime в 100нс — в проде конкурентных копирований нет
+  (sink под VRAM-шлюзом, одна задача зараз; crates/studio-api/src/engine.rs:99), а
+  параллельный put_input с разными mtime покрыт тестом
+  put_input_parallel_distinct_mtimes_distinct_names (tests/comfy_client.rs:709).
+  Последствие: смена формата имени = отклонение от C# — только новым решением; если
+  появится конкурентное копирование из нескольких задач, нужен уникальный суффикс/лок
+  в put_input (совпадающее имя при тех же len+ticks = тот же вход, перезапись безвредна) |
+  тимлид (приёмка A7, 13.12.2026) | crates/studio-media/src/comfy.rs:241-287;
+  crates/studio-media/tests/comfy_client.rs:678-736; CHANGELOG.md (фикс тиков put_input, 10.12.2026)

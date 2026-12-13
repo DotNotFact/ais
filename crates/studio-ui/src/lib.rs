@@ -18,6 +18,7 @@
 
 mod app;
 
+pub mod ask;
 pub mod chrome;
 pub mod command;
 pub mod create;
@@ -171,6 +172,16 @@ pub fn gpui_color(color: studio_theme::Color) -> gpui_kit::Rgba {
     rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
 }
 
+/// Текущее время мс от эпохи — для срока pending-ask (`expires_at_ms` guard).
+#[must_use]
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 /// Оболочка окна: шапка, навигация, рабочая область, инспектор, статус-строка.
 /// Флаги — состояния слоёв окна (форма, лист, палитра, меню); один enum на четыре
 /// независимых слоя был бы ложной связью.
@@ -189,6 +200,15 @@ pub struct Shell {
     selected_project: SharedString,
     selected_recipe: SharedString,
     create_status: SharedString,
+    /// Статус последнего решения по pending-ask (A2-UI).
+    ask_status: SharedString,
+    /// Панель манифеста харнеса (чужой `harness_block`): скиллы канона,
+    /// выбранный набор, собранные файлы и статус.
+    harness_skills: Vec<String>,
+    harness_selected: Vec<String>,
+    harness_files: Vec<(String, String)>,
+    harness_dir_input: Entity<InputState>,
+    harness_status: SharedString,
     queue_status: SharedString,
     /// Статус экрана «Результаты» (reveal/open папки файла; ошибка — дословно).
     results_status: SharedString,
@@ -286,6 +306,7 @@ impl Shell {
                 std::time::Instant::now(),
             )
         });
+        let harness_skills = facade.harness_skills().unwrap_or_default();
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
@@ -296,6 +317,12 @@ impl Shell {
             selected_project: SharedString::from(selected_project),
             selected_recipe: SharedString::from(selected_recipe),
             create_status: SharedString::new(""),
+            ask_status: SharedString::new(""),
+            harness_skills,
+            harness_selected: Vec::new(),
+            harness_files: Vec::new(),
+            harness_dir_input: cx.new(|cx| InputState::new(window, cx)),
+            harness_status: SharedString::new(""),
             queue_status: SharedString::new(""),
             results_status: SharedString::new(""),
             selected_row: None,
@@ -1172,7 +1199,105 @@ impl Shell {
                 },
             )));
         }
+        // Pending-ask баннер (A2-UI): список guard читается в рендере — тот же
+        // ритм, что у снимков фасада (секундный цикл окна), без своего поллинга.
+        area = area.child(self.pending_banner(palette, cx));
         area.child(self.screen(palette, bp, cx))
+    }
+
+    /// Баннер висящих запросов разрешения: актор, действие, превью и срок
+    /// по каждому + «Разрешить»/«Отклонить» (решение — `resolve_pending`
+    /// guard фасада, канал `"ui"`). Нет pending и статуса — пуст.
+    fn pending_banner(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let asks = self.facade.guard().list_pending_asks();
+        let mut col = div().flex().flex_col().gap(step(2));
+        if ask::banner_visible(&asks) {
+            col = col.child(
+                div()
+                    .id("pending-ask-title")
+                    .test_support()
+                    .aria_label("Запросы разрешения владельца ожидают решения")
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.accent))
+                    .child("Запросы разрешения — ждут решения владельца"),
+            );
+            let now = now_ms();
+            for ask_item in &asks {
+                let row = ask::pending_row_text(ask_item, now);
+                let allow_id = format!("pending-ask-allow-{}", ask_item.id);
+                let deny_id = format!("pending-ask-deny-{}", ask_item.id);
+                let resolve_id = ask_item.id.clone();
+                col = col.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .p(step(2))
+                        .border_1()
+                        .border_color(gpui_color(palette.accent))
+                        .child(
+                            div()
+                                .id(format!("pending-ask-{}", ask_item.id))
+                                .test_support()
+                                .aria_label(row.clone())
+                                .text_size(font(1))
+                                .child(row),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(step(2))
+                                .child(button(
+                                    allow_id.clone(),
+                                    "Разрешить",
+                                    palette,
+                                    false,
+                                    false,
+                                    &self.alloc_focus(cx, &allow_id),
+                                    cx,
+                                    {
+                                        let resolve_id = resolve_id.clone();
+                                        move |this, _, cx| {
+                                            this.resolve_ask(&resolve_id, true, cx);
+                                        }
+                                    },
+                                ))
+                                .child(button(
+                                    deny_id.clone(),
+                                    "Отклонить",
+                                    palette,
+                                    false,
+                                    false,
+                                    &self.alloc_focus(cx, &deny_id),
+                                    cx,
+                                    move |this, _, cx| {
+                                        this.resolve_ask(&resolve_id, false, cx);
+                                    },
+                                )),
+                        ),
+                );
+            }
+        }
+        if !self.ask_status.is_empty() {
+            col = col.child(
+                div()
+                    .id("pending-ask-status")
+                    .role(gpui_kit::Role::Status)
+                    .test_support()
+                    .aria_label(self.ask_status.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(self.ask_status.clone()),
+            );
+        }
+        col
+    }
+
+    /// Решение владельца по одному pending-ask через guard фасада.
+    fn resolve_ask(&mut self, id: &str, allow: bool, cx: &mut Context<Self>) {
+        let result = self.facade.guard().resolve_pending("ui", id, allow);
+        self.ask_status = SharedString::from(ask::resolve_status_text(&result));
+        cx.notify();
     }
 
     /// Экран текущего раздела.
@@ -1249,12 +1374,42 @@ impl Shell {
                 &self.topic_input,
                 palette,
             ))
-            .child(Self::text_field(
-                "Бриф",
-                "create-brief",
-                &self.brief_input,
-                palette,
-            ))
+            // Бриф + генератор (A1-UI) одной строкой: кнопка рядом с полем,
+            // высота экрана не растёт (submit остаётся в кадре). Идея из брифа →
+            // фасадный `generate_prompt` (kind по рецепту) → результат
+            // подставляется в бриф (поле остаётся редактируемым); ошибка —
+            // дословно в create-status ниже.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(step(1))
+                    .child(div().text_size(font(1)).child("Бриф"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(step(2))
+                            .child(div().flex_1().min_w(px(0.)).child(field(
+                                &self.brief_input,
+                                "create-brief",
+                                "Бриф",
+                                palette,
+                            )))
+                            .child(button(
+                                "create-generate",
+                                "Сгенерировать промпт",
+                                palette,
+                                false,
+                                false,
+                                &self.alloc_focus(cx, "create-generate"),
+                                cx,
+                                |this, window, cx| {
+                                    this.generate_prompt(window, cx);
+                                },
+                            )),
+                    ),
+            )
             .child(
                 div()
                     .text_size(font(0))
@@ -1296,6 +1451,28 @@ impl Shell {
                     .text_color(gpui_color(palette.muted))
                     .child(self.create_status.clone()),
             )
+            // Панель манифеста харнеса — чужая harness_block (решение
+            // интегратора): после статуса формы, чтобы submit оставалась
+            // видна без скролла; внутренности блока — не мои, не трогаю.
+            .child(self.harness_block(palette, cx))
+    }
+    /// Генерация промпта по текущему брифу через фасад; результат — в бриф
+    /// (поле остаётся редактируемым), ошибка — дословно в `create_status`.
+    fn generate_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let brief = self.brief_input.read(cx).value().to_string();
+        let kind = self
+            .selected_recipe_info()
+            .map_or("task", |recipe| create::generate_kind(recipe.kind));
+        let result = self.facade.generate_prompt(&brief, kind);
+        let mut brief = brief;
+        let status = create::apply_generated_prompt(&mut brief, &result);
+        if result.is_ok() {
+            self.brief_input.update(cx, |input, cx| {
+                input.set_value(brief, window, cx);
+            });
+        }
+        self.create_status = SharedString::from(status);
+        cx.notify();
     }
 
     /// Текстовое поле: подпись над полем (подсказка — в подписи, не внутри).
@@ -1311,6 +1488,136 @@ impl Shell {
             .gap(step(1))
             .child(div().text_size(font(1)).child(label))
             .child(field(input, id, label, palette))
+    }
+
+    /// Панель harness (H5–H6 MVP): чекбоксы скиллов канона, каталог записи,
+    /// «Собрать» (манифест) и «Записать» (apply внутри `AiRoot`). Логика — в фасаде;
+    /// здесь только показ и клики.
+    fn harness_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap(step(1));
+        for skill in &self.harness_skills {
+            let on = self.harness_selected.iter().any(|s| s == skill);
+            let mark = if on { "☑" } else { "☐" };
+            let id = format!("harness-skill-{skill}");
+            let focus = self.alloc_focus(cx, &id);
+            let skill_for_click = skill.clone();
+            list = list.child(button(
+                id,
+                format!("{mark} {skill}"),
+                palette,
+                false,
+                false,
+                &focus,
+                cx,
+                move |this, _, cx| this.toggle_harness_skill(&skill_for_click, cx),
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("HARNESS · набор для проекта"),
+            )
+            .child(list)
+            .child(Self::text_field(
+                "Куда записать (от корня студии)",
+                "harness-dir",
+                &self.harness_dir_input,
+                palette,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(step(2))
+                    .child(button(
+                        "harness-build",
+                        "Собрать",
+                        palette,
+                        false,
+                        false,
+                        &self.alloc_focus(cx, "harness-build"),
+                        cx,
+                        |this, _, cx| this.build_harness(cx),
+                    ))
+                    .child(button(
+                        "harness-apply",
+                        "Записать",
+                        palette,
+                        false,
+                        false,
+                        &self.alloc_focus(cx, "harness-apply"),
+                        cx,
+                        |this, _, cx| this.apply_harness(cx),
+                    )),
+            )
+            .child(
+                div()
+                    .id("harness-status")
+                    .role(gpui_kit::Role::Status)
+                    .test_support()
+                    .aria_label(self.harness_status.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(self.harness_status.clone()),
+            )
+    }
+
+    /// Переключает скилл в наборе harness; список держится отсортированным.
+    fn toggle_harness_skill(&mut self, skill: &str, cx: &mut Context<Self>) {
+        if let Some(pos) = self.harness_selected.iter().position(|s| s == skill) {
+            self.harness_selected.remove(pos);
+        } else {
+            self.harness_selected.push(skill.to_owned());
+            self.harness_selected.sort();
+        }
+        cx.notify();
+    }
+
+    /// Собирает манифест harness (ничего не пишет); результат держится до «Записать».
+    fn build_harness(&mut self, cx: &mut Context<Self>) {
+        match self
+            .facade
+            .harness_manifest("generic", &self.harness_selected)
+        {
+            Ok(files) => {
+                self.harness_status =
+                    SharedString::from(format!("Собрано файлов: {}", files.len()));
+                self.harness_files = files;
+            }
+            Err(err) => {
+                self.harness_status = SharedString::from(err.to_string());
+                self.harness_files.clear();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Записывает собранный манифест в каталог (внутри корня студии; песочница фасада).
+    fn apply_harness(&mut self, cx: &mut Context<Self>) {
+        if self.harness_files.is_empty() {
+            self.harness_status = SharedString::from("Сначала нажми «Собрать»");
+            cx.notify();
+            return;
+        }
+        let typed = self.harness_dir_input.read(cx).value().to_string();
+        let dir = if typed.trim().is_empty() {
+            "harness".to_string()
+        } else {
+            typed.trim().to_string()
+        };
+        match self.facade.apply_harness(&dir, &self.harness_files, false) {
+            Ok(written) => {
+                self.harness_status =
+                    SharedString::from(format!("Записано файлов: {} → {dir}", written.len()));
+            }
+            Err(err) => self.harness_status = SharedString::from(err.to_string()),
+        }
+        cx.notify();
     }
 
     /// Список рецептов: строки 44 px с моделью и временем (не сетка плиток).

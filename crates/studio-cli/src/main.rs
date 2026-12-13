@@ -18,6 +18,7 @@
 //! Правила крейта — `AGENTS.md` рядом.
 
 mod acp;
+mod ask;
 mod client;
 mod daemon;
 mod health;
@@ -40,6 +41,7 @@ aistudio-rs <команда>
   free|stop   освободить ПК: выгрузить модели, закрыть ComfyUI/Озвучку (C# `FreeAll`)
   plugins     список плагинов с проверкой (C# `Plugins.Report`)
   lab         песочница промптов: list|ab|promote|rollback (C# `Lab`)
+  ask         запросы разрешения (политика ask): list|resolve|wait
   mcp         MCP-мост через stdio (фаза 7)
   acp         ACP-адаптер через stdio (фаза 7)
   ui          запуск окна интерфейса (фаза 6)
@@ -75,6 +77,8 @@ enum Invocation {
     Plugins,
     /// `lab <подкоманда> …`: песочница промптов (C# `LabCommand`, Program.cs:1372).
     Lab(Vec<String>),
+    /// `ask <подкоманда> …`: запросы разрешения HTTP-ask-канала (политика ask).
+    Ask(Vec<String>),
     Unknown(String),
     Usage,
 }
@@ -105,6 +109,7 @@ fn parse_invocation(args: &[String]) -> Invocation {
         Some("free" | "stop") => Invocation::Free,
         Some("plugins") => Invocation::Plugins,
         Some("lab") => Invocation::Lab(args.iter().skip(1).cloned().collect()),
+        Some("ask") => Invocation::Ask(args.iter().skip(1).cloned().collect()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
 }
@@ -194,6 +199,7 @@ fn main() -> ExitCode {
             ExitCode::from(u8::try_from(plugins_cmd::run(&default_settings_path())).unwrap_or(1))
         }
         Invocation::Lab(args) => ExitCode::from(lab::run(&args, &default_settings_path())),
+        Invocation::Ask(args) => ExitCode::from(ask::run(&args, &default_settings_path())),
         Invocation::Make(args) => {
             // Задача 3.7/7.4: `make` → POST /api/run → «QUEUED {id}» (parity-map:59–63).
             let out = make::run(&args, &default_settings_path());
@@ -269,6 +275,19 @@ mod tests {
         assert_eq!(
             parse_invocation(&argv(&["lab"])),
             Invocation::Lab(Vec::new())
+        );
+        // Ask: своя ветка с подкомандой и аргументами (list/resolve/wait).
+        assert_eq!(
+            parse_invocation(&argv(&["ask", "list"])),
+            Invocation::Ask(argv(&["list"]))
+        );
+        assert_eq!(
+            parse_invocation(&argv(&["ask", "resolve", "ask-1", "allow"])),
+            Invocation::Ask(argv(&["resolve", "ask-1", "allow"]))
+        );
+        assert_eq!(
+            parse_invocation(&argv(&["ask"])),
+            Invocation::Ask(Vec::new())
         );
         // Задача 6.1a: `ui` — своя ветка (окно оболочки), а не «появится позже».
         assert_eq!(parse_invocation(&argv(&["ui"])), Invocation::Ui);

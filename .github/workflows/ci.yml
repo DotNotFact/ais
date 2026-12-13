@@ -16,10 +16,15 @@ on:
   push:
     branches: [master]
   pull_request:
+  merge_group: # GitHub merge queue (решение 13.12.2026): очередь проверяет checks_requested
+    types: [checks_requested]
   workflow_dispatch: # ручной запуск — проверка «спящего» актива после появления remote
 
 permissions:
   contents: read # минимум прав; секреты не нужны
+
+env:
+  SCCACHE_GHA_ENABLED: "true" # sccache через GitHub Actions cache (решение 13.12.2026)
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -44,6 +49,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-windows
+
+      # sccache (решение 13.12.2026, B5): удалённый кэш компиляции поверх rust-cache;
+      # версия закреплена. RUSTC_WRAPPER ставит action сам.
+      - name: sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: v0.8.2
 
       - name: Format check
         run: cargo fmt --check

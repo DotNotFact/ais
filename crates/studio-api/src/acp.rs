@@ -636,6 +636,35 @@ impl AcpServer {
         result
     }
 
+    /// `POST /api/run` с объездом ask-гейта демона: при политике ask демон отвечает
+    /// 202 + askId. Разрешение клиента уже получено выше по ходу (permission пройден) —
+    /// подтверждаем pending и повторяем с `X-Ask-Id` (интеграция 13.12.2026, как MCP-мост).
+    fn post_run_ask_retry(&self, payload: &Value) -> Result<(u16, Value), RpcError> {
+        let (status, resp) = self
+            .api
+            .post_json("/api/run", payload)
+            .map_err(|err| RpcError::new(-32603, err.to_string()))?;
+        if status != 202 {
+            return Ok((status, resp));
+        }
+        let Some(ask_id) = resp.get("askId").and_then(Value::as_str).map(str::to_owned) else {
+            return Ok((status, resp));
+        };
+        let (rstatus, _) = self
+            .api
+            .post_json(
+                "/api/ask/resolve",
+                &json!({ "id": ask_id, "decision": "allow" }),
+            )
+            .map_err(|err| RpcError::new(-32603, err.to_string()))?;
+        if rstatus != 200 {
+            return Ok((status, resp));
+        }
+        self.api
+            .post_json_with_header("/api/run", payload, "X-Ask-Id", &ask_id)
+            .map_err(|err| RpcError::new(-32603, err.to_string()))
+    }
+
     fn session_prompt_inner<W: Write>(
         &self,
         params: &Value,
@@ -679,10 +708,7 @@ impl AcpServer {
             return Err(RpcError::new(-32603, why));
         }
         let payload = job_payload(&recipe, &text, image, params.get("_meta"));
-        let (status, resp) = self
-            .api
-            .post_json("/api/run", &payload)
-            .map_err(|err| RpcError::new(-32603, err.to_string()))?;
+        let (status, resp) = self.post_run_ask_retry(&payload)?;
         let daemon_error = resp
             .get("error")
             .and_then(Value::as_str)

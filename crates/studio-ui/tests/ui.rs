@@ -177,6 +177,41 @@ fn shell_starts_on_first_tab_and_dark_theme(cx: &mut TestAppContext) {
     });
 }
 
+/// Harness-панель (MVP, H5–H6): «Собрать» без выбранных скиллов даёт три шаблонных
+/// файла, «Записать» пишет их в каталог фикстуры (внутри `AiRoot`).
+#[gpui_kit::test]
+fn harness_panel_builds_and_applies(cx: &mut TestAppContext) {
+    // Панель стоит ПОСЛЕ create-status (решение интегратора — submit видна
+    // без скролла в стандартном окне); здесь окно выше, чтобы клики по
+    // «Собрать»/«Записать» дотянулись без скролла рабочей области.
+    let handle = open_shell_sized(cx, "harness-panel", 1280., 2200.);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("harness-build").is_empty(),
+            "панель harness видна на «Создать»"
+        );
+        window.click("harness-build", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("harness-status").label(),
+            Some("Собрано файлов: 3"),
+            "манифест без скиллов — три шаблонных файла"
+        );
+        window.click("harness-apply", cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("harness-status")
+                .label()
+                .unwrap_or_default()
+                .starts_with("Записано файлов: 3"),
+            "apply пишет три файла: {:?}",
+            window.find("harness-status").label()
+        );
+    });
+}
+
 /// Переключения темы и вкладки меняют палитру и строку статуса (перенесено из юнит-тестов 6.0).
 #[gpui_kit::test]
 fn select_and_toggle_change_state(cx: &mut TestAppContext) {
@@ -2184,10 +2219,11 @@ fn recipe_card_activates_with_enter_key(cx: &mut TestAppContext) {
         window.click("create-topic", cx);
         window.press("tab", cx);
         window.press("tab", cx);
+        window.press("tab", cx);
         assert_eq!(
             window.find("recipe-0").focused(),
             Some(true),
-            "Tab из брифа — на первую карточку рецепта"
+            "Tab: тема → бриф → «Сгенерировать промпт» → первая карточка рецепта"
         );
         assert!(
             !window.find_all("create-param-aspect").is_empty(),
@@ -2272,4 +2308,125 @@ fn focus_stays_bound_after_roaming_selection_change(cx: &mut TestAppContext) {
             row1.label().unwrap_or_default()
         );
     });
+}
+
+// ── Генератор промптов, манифест харнеса и pending-ask (A1/A2-UI) ──
+
+/// Кнопка «Сгенерировать промпт» при пустом брифе: фасад отказывает до LLM —
+/// ошибка дословно в create-status, бриф не тронут (успешная подстановка —
+/// модельный тест `create::apply_generated_prompt_substitutes_brief_*`).
+#[gpui_kit::test]
+fn generate_with_empty_brief_shows_verbatim_error(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "generate-empty");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("create-generate").is_empty(),
+            "кнопка генератора у поля брифа"
+        );
+        window.click("create-generate", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("create-status").label(),
+            Some("пустая идея: генератор промптов ждёт текст идеи"),
+            "ошибка генератора дословно в статусе"
+        );
+    });
+}
+
+/// Панель манифеста оставленного `harness_block` (решение интегратора):
+/// чекбоксы скиллов канона + «Собрать» → статус фасада (собранные файлы или
+/// дословная ошибка канона). Моей дублирующей preview-панели в окне нет.
+#[gpui_kit::test]
+fn harness_block_build_reports_facade_status(cx: &mut TestAppContext) {
+    // Панель — под статусом формы, список скиллов длинный: окно выше
+    // стандартного, чтобы клик по «Собрать» дотянулся без скролла.
+    let handle = open_shell_sized(cx, "harness-panel", 1280., 2200.);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("harness-build").is_empty(),
+            "кнопка «Собрать» оставленного harness_block на месте"
+        );
+        assert!(
+            window.find_all("harness-show").is_empty()
+                && window.find_all("harness-preview").is_empty(),
+            "моя дублирующая preview-панель удалена (решение интегратора)"
+        );
+        window.click("harness-build", cx);
+        window.render_frame(cx);
+        let snapshot = window.find("harness-status");
+        let status = snapshot.label().unwrap_or_default();
+        assert!(
+            !status.trim().is_empty(),
+            "статус после «Собрать»: собрано файлов или дословная ошибка фасада"
+        );
+    });
+}
+
+/// Pending-ask (A2-UI): висящий запрос в guard фасада — баннер виден в окне
+/// (актор/действие/превью/срок); «Отклонить» решает через guard, баннер уходит.
+#[gpui_kit::test]
+fn pending_ask_banner_visible_and_deny_resolves(cx: &mut TestAppContext) {
+    let facade = fixture_facade("pending-ask");
+    let handle = open_shell_with(cx, facade.clone());
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find_all("pending-ask-title").is_empty(),
+            "нет pending — баннера нет"
+        );
+    });
+
+    // Внешний канал ставит запрос в тот же guard, что читает окно.
+    let pending = facade
+        .guard()
+        .create_pending(
+            "http",
+            "mcp",
+            "generate",
+            &serde_json::json!({ "text": "Кот на подоконнике" }),
+        )
+        .expect("pending ставится в guard фикстуры");
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("pending-ask-title").is_empty(),
+            "висящий pending — баннер виден"
+        );
+        let row_id = format!("pending-ask-{}", pending.id);
+        let row = window.find(row_id);
+        let text = row.label().unwrap_or_default().to_string();
+        assert!(text.contains("mcp"), "актор в строке: {text}");
+        assert!(text.contains("generate"), "действие в строке: {text}");
+        assert!(
+            text.contains("Кот на подоконнике"),
+            "превью аргументов в строке: {text}"
+        );
+        assert!(text.contains("срок:"), "срок в строке: {text}");
+
+        let deny_id = format!("pending-ask-deny-{}", pending.id);
+        window.click(deny_id, cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("pending-ask-title").is_empty(),
+            "после решения баннер уходит"
+        );
+        assert_eq!(
+            window.find("pending-ask-status").label(),
+            Some("Отклонено: generate (mcp)"),
+            "статус решения в окне"
+        );
+    });
+
+    let resolved = facade
+        .guard()
+        .pending_ask(&pending.id)
+        .expect("запрос остался в guard после решения");
+    assert_eq!(
+        resolved.status,
+        studio_api::guard::AskStatus::Denied,
+        "guard зафиксировал отказ владельца"
+    );
 }

@@ -290,6 +290,16 @@ mod tests {
         // Демон собран как в проде (prepare), но на ephemeral-порту: 8191 не трогаем.
         let root = temp_root("serve");
         let settings_path = root.join("settings.json");
+        // Тест предмета — форма ответа /api/run, не ask-гейт: политика never
+        // (как фикстуры make/lab), иначе демон отвечает 202 pending.
+        std::fs::write(
+            &settings_path,
+            serde_json::json!({
+                "AiRoot": root.to_string_lossy(),
+                "ToolPolicy": "never"
+            })
+            .to_string(),
+        )?;
         let ctx = prepare(&settings_path)?;
         let probe = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         let port = probe.local_addr()?.port();

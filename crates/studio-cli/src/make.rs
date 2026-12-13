@@ -307,9 +307,22 @@ fn enqueue(
     if autostart {
         ensure_daemon(&api).map_err(anyhow::Error::msg)?;
     }
-    let (status, resp) = api
-        .post_json("/api/run", &Value::Object(payload))
-        .map_err(|err| anyhow::Error::msg(api_message(&err)))?;
+    // Ask-гейт демона (политика ToolPolicy=ask): повтор с --ask-id после resolve
+    // в окне/CLI идёт с заголовком X-Ask-Id; без него демон отвечает 202 pending.
+    let ask_id = opt_val(args, "--ask-id", "");
+    let body = Value::Object(payload);
+    let (status, resp) = if ask_id.is_empty() {
+        api.post_json("/api/run", &body)
+    } else {
+        api.post_json_with_header("/api/run", &body, "X-Ask-Id", ask_id)
+    }
+    .map_err(|err| anyhow::Error::msg(api_message(&err)))?;
+    if status == 202 {
+        let id = resp.get("askId").and_then(Value::as_str).unwrap_or("?");
+        bail!(
+            "демон ждёт разрешения ask {id}: разрешите в окне или `aistudio-rs ask resolve {id} allow`, затем повторите с --ask-id {id}"
+        );
+    }
     // Отказ `BuildJob` → 409 `{error, id: null, group: null}` (Dashboard.cs:302–306):
     // текст дословно C# — построчный вывод остаётся «ERROR {текст}» + exit 1.
     if status == 409 {
@@ -587,7 +600,10 @@ mod tests {
             std::fs::create_dir_all(root.join("app")).expect("временный каталог создаётся");
             let settings = root.join("settings.json");
             // AiRoot — временный корень: песочница живая, только здесь и в папках проектов.
-            let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
+            // ToolPolicy never: тесты make проверяют путь постановки без A2-гейта ask
+            // (гейт живьём — studio-api endpoints ask_gate_* + cli ask-тесты).
+            let json =
+                serde_json::json!({ "AiRoot": root.to_string_lossy(), "ToolPolicy": "never" });
             std::fs::write(
                 &settings,
                 serde_json::to_string_pretty(&json).expect("json"),

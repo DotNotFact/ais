@@ -41,8 +41,17 @@
 //! [`Guard`] (только [`is_protected`](crate::guard::is_protected); срок — из Settings,
 //! кап pending; 202 — без poll-wait), `GET /api/ask[?id=]` — опрос/список,
 //! `POST /api/ask/resolve` — решение владельца (Origin-гейт Router, как все POST).
-//! Канал НЕ выполняет действие и пока не гейтит `/api/run` и др. (гейт + UI/CLI-poll —
-//! волна интегратора); политика deny → 403, never → 200 approved без pending.
+//! Политика deny → 403, never → 200 approved без pending.
+//!
+//! A2-гейтинг защищённых действий (`/api/run` — действие `run`, `/api/free` —
+//! `free_pc`): при политике `ask` без валидного заголовка `X-Ask-Id` (id в статусе
+//! `approved`, не истёк, хеш аргументов = телу) действие НЕ выполняется — ставится
+//! pending (`actor=http`) и возвращается 202 `{askId, status:"pending", expiresAtMs}`.
+//! С валидным заголовком одобрение одноразово consumed
+//! ([`Guard::consume_approved_match`]) и действие выполняется как раньше;
+//! невалидный/просроченный/отказанный id — 403 без создания нового pending.
+//! Политика `never` — без гейта; `deny` — прежний отказ guard check (429).
+//! MCP/ACP-мосты гейт не трогает (у них свои ask-пути: elicitation/permission).
 //!
 //! Демон-интеграция (`run_daemon` studio-cli) — задача 7.4; [`router`] принимает готовый
 //! [`Arc`] фасада и годится для теста на ephemeral-порту ([`crate::http::HttpServer::bind`]).
@@ -272,10 +281,15 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
         // путь инструмента free_pc (Mcp.cs:295–297), НЕ запуск. Origin — гейт Router.
         .post("/api/free", {
             let f = Arc::clone(facade);
-            move |req| Ok(handle_free(&f, req))
+            let g = Arc::clone(&guard);
+            move |req| handle_free(&f, &g, req)
         })
         // ── Генератор харнеса (MVP, без C#-аналога): промпт по идее, манифест,
         // запись только apply-вызовом внутри AiRoot. Origin-гейт — Router (D-P7-2).
+        .get("/api/harness-skills", {
+            let f = Arc::clone(facade);
+            move |_req| harness_result(f.harness_skills(), |skills| json!({ "skills": skills }))
+        })
         .post("/api/prompt-generate", {
             let f = Arc::clone(facade);
             move |req| handle_prompt_generate(&f, req)
@@ -874,8 +888,8 @@ fn handle_thumb(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
 
 // ─────────────────────────────── HTTP-ask-канал (A2-минимум) ───────────────────────────────
 //
-// Схема (бэкенд; UI-промпт/CLI-poll — волна интегратора, гейт конкретных действий
-// политикой ask этот канал пока НЕ встраивает в /api/run и др.):
+// Схема (бэкенд; UI-промпт — волна интегратора; CLI-poll — studio-cli `ask`):
+// гейт ask встроен в защищённые действия `/api/run`/`/api/free` ([`ask_gate`]):
 //   POST /api/ask {actor?, action, args?}  → 202 {id, status:"pending", ...} (политика ask)
 //                                          → 200 {id:null, status:"approved"} (never)
 //                                          → 403 {error} (deny) / 400 (не protected) / 429 (кап)
@@ -888,6 +902,58 @@ fn handle_thumb(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
 /// Снимок ask-запроса → JSON (форма [`PendingAsk`]).
 fn ask_json(ask: &PendingAsk) -> Result<Value, HttpError> {
     serde_json::to_value(ask).map_err(|e| HttpError::Internal(format!("сериализация ask: {e}")))
+}
+
+/// Гейт политики `ask` для защищённого HTTP-действия (A2): `Ok(None)` — действие
+/// можно выполнять; `Ok(Some(resp))` — готовый ответ вместо выполнения.
+/// Политика `never` — пропуск; `deny` здесь не виден (отсечён прежним guard check
+/// вызывающего хендлера — 429, не ломаем). Заголовок `X-Ask-Id` пуст/отсутствует →
+/// новый pending (`actor=http`) + 202 `{askId, status:"pending", expiresAtMs}`;
+/// заголовок есть → одноразовая проверка одобрения
+/// [`Guard::consume_approved_match`] (approved + срок + действие + хеш аргументов):
+/// валиден — пропуск (одобрение consumed), нет — 403 `{error, askId, status}`
+/// без создания нового pending и без выполнения.
+fn ask_gate(
+    guard: &Guard,
+    req: &Request,
+    action: &str,
+    args: &Value,
+) -> Result<Option<Response>, HttpError> {
+    if !is_protected(action) || guard.policy() != Policy::Ask {
+        return Ok(None);
+    }
+    if let Some(id) = req
+        .header("x-ask-id")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return match guard.consume_approved_match("http", id, action, args) {
+            Ok(_) => Ok(None),
+            Err(err) => Ok(Some(Response::json(
+                403,
+                &json!({
+                    "error": err.to_string(),
+                    "askId": id,
+                    "status": err.status_str(),
+                }),
+            ))),
+        };
+    }
+    match guard.create_pending("http", "http", action, args) {
+        Ok(ask) => Ok(Some(Response::json(
+            202,
+            &json!({
+                "askId": ask.id,
+                "status": "pending",
+                "expiresAtMs": ask.expires_at_ms,
+            }),
+        ))),
+        Err(PendingError::Full) => Ok(Some(Response::json(
+            429,
+            &json!({ "error": PendingError::Full.to_string() }),
+        ))),
+        Err(err) => Err(HttpError::Internal(format!("ask: {err}"))),
+    }
 }
 
 /// `POST /api/ask` {actor?, action, args?} — поставить запрос разрешения (только
@@ -1169,6 +1235,10 @@ fn content_type_for(path: &Path) -> &'static str {
 ///
 /// Охрана 7.9: одинаковые тела `WatchdogRepeatLimit` раз за окно либо `ToolPolicy: deny` →
 /// 429 `{error}` (задача в очередь НЕ встаёт); каждое решение — строка в аудите.
+///
+/// A2-гейт ask ([`ask_gate`], после check — deny/watchdog прежние): без валидного
+/// `X-Ask-Id` при политике ask — 202 pending, задача НЕ ставится; с одобренным id —
+/// постановка как раньше.
 fn handle_run(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, HttpError> {
     let payload = req.json_object()?;
     let audit_args = Value::Object(payload.clone());
@@ -1181,6 +1251,9 @@ fn handle_run(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, 
                 "group": Value::Null,
             }),
         ));
+    }
+    if let Some(resp) = ask_gate(guard, req, "run", &audit_args)? {
+        return Ok(resp);
     }
     match f.enqueue(&payload) {
         Ok(item) => {
@@ -1232,20 +1305,33 @@ fn handle_bye(_f: &ReadFacade, _req: &Request) -> Response {
 
 /// `POST /api/free` — освободить ПК (C# Dashboard.cs:393: `Live.Cancel` + `FreeAll`;
 /// зовёт инструмент `free_pc`, Mcp.cs:295–297; задача 7.5 — осознанное исключение
-/// из FORBID правила 4, см. модуль-док). Тело НЕ разбирается (C# шлёт пустое).
-/// Ответ `{stopped, freed, killed}` — что реально сделано (богаче C# `{}`: MCP-мост
-/// показывает сводку дословно, а не фиксированную строку). Не `Result` (см. `handle_bye`:
-/// ошибок у хендлера нет — фасад сбои выгрузки глушит сам, сводка честна).
-fn handle_free(f: &ReadFacade, _req: &Request) -> Response {
+/// из FORBID правила 4, см. модуль-док). Ответ `{stopped, freed, killed}` — что
+/// реально сделано (богаче C# `{}`: MCP-мост показывает сводку дословно, а не
+/// фиксированную строку).
+///
+/// A2-гейт: действие `free_pc` защищено ([`is_protected`]) — та же схема, что
+/// `/api/run`: guard check (watchdog/`deny` → 429 `{error}`), затем [`ask_gate`]
+/// (202 pending без валидного `X-Ask-Id` при политике ask; `never` — пропуск).
+/// Тело (пустое/`{}` у MCP-моста) разбирается в аргументы для хеша одобрения:
+/// не-JSON-объект — прежний 400 [`Request::json_object`], как у прочих POST.
+fn handle_free(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, HttpError> {
+    let args = Value::Object(req.json_object()?);
+    if let Err(block) = guard.check("http", "dashboard", "free_pc", &args, true) {
+        return Ok(Response::json(429, &json!({ "error": block.to_string() })));
+    }
+    if let Some(resp) = ask_gate(guard, req, "free_pc", &args)? {
+        return Ok(resp);
+    }
     let summary = f.free_pc();
-    Response::json(
+    guard.record("http", "dashboard", "free_pc", &args, "ok");
+    Ok(Response::json(
         200,
         &json!({
             "stopped": summary.stopped,
             "freed": summary.freed,
             "killed": summary.killed,
         }),
-    )
+    ))
 }
 
 /// `/api/queue/bulk` — массовая правка не начатых задач (Dashboard.cs:182; QueueOps.cs:11–72):
@@ -1583,6 +1669,17 @@ mod tests {
         origin_header: Option<&str>,
         body: &[u8],
     ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        post_with_ask_id(addr, path, origin_header, None, body)
+    }
+
+    /// POST с необязательным заголовком `X-Ask-Id` (A2-гейт: повтор с одобренным id).
+    fn post_with_ask_id(
+        addr: SocketAddr,
+        path: &str,
+        origin_header: Option<&str>,
+        ask_id: Option<&str>,
+        body: &[u8],
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
         let mut stream = TcpStream::connect(addr).expect("соединение");
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -1591,6 +1688,9 @@ mod tests {
         let mut request = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n");
         if let Some(value) = origin_header {
             let _ = write!(request, "Origin: {value}\r\n");
+        }
+        if let Some(value) = ask_id {
+            let _ = write!(request, "X-Ask-Id: {value}\r\n");
         }
         let _ = write!(request, "Content-Length: {}\r\n\r\n", body.len());
         reader
@@ -1751,7 +1851,8 @@ mod tests {
     #[test]
     fn run_returns_id_and_group_or_409() {
         // /api/run: 200 {error:null, id, group} (Dashboard.cs:302–306) / 409 при отказе.
-        let f = Fixture::new("run", "");
+        // Политика never: форма ответа без A2-гейта ask (гейт — ask_gate_* тесты ниже).
+        let f = Fixture::new("run", "\"ToolPolicy\": \"never\"");
         let addr = f.spawn_server();
 
         // Успех: тело → Map → фасад.enqueue → очередь НА ДИСКЕ (реальный queue.json).
@@ -1804,7 +1905,11 @@ mod tests {
     #[test]
     fn guard_stops_run_spam_and_denied_policy() {
         // 7.9: одинаковые /api/run сверх порога → 429 (watchdog), политика deny — тоже 429.
-        let f = Fixture::new("guard", "\"WatchdogRepeatLimit\": 2");
+        // never: считаем выполненные вызовы (без A2-гейта ask первый был бы 202).
+        let f = Fixture::new(
+            "guard",
+            "\"ToolPolicy\": \"never\", \"WatchdogRepeatLimit\": 2",
+        );
         let addr = f.spawn_server();
         let payload = serde_json::to_vec(&valid_payload()).expect("json");
         let orig = origin(addr, "localhost");
@@ -2107,9 +2212,10 @@ mod tests {
         // сводка {stopped: null, freed: [], killed: []} — free/unload = no-op пути.
         // Отдельный фикстур с :9 обязателен: фикстур по умолчанию смотрит в живые
         // порты владельца — тест не должен выгружать его модели.
+        // never: сводка свободного пути без A2-гейта ask (гейт free_pc — ask_gate_* ниже).
         let f = Fixture::new(
             "free-pc",
-            "\"ComfyUrl\": \"http://127.0.0.1:9\", \"OllamaUrl\": \"http://127.0.0.1:9\"",
+            "\"ToolPolicy\": \"never\", \"ComfyUrl\": \"http://127.0.0.1:9\", \"OllamaUrl\": \"http://127.0.0.1:9\"",
         );
         let addr = f.spawn_server();
         assert_eq!(
@@ -2212,6 +2318,32 @@ mod tests {
             br#"{"project_kind":"generic","skills":[]}"#,
         );
         assert_eq!(status, 200, "манифест: {}", String::from_utf8_lossy(&body));
+        // GET списка скиллов канона для панели харнеса: канон фикстуры создаётся тут же.
+        std::fs::create_dir_all(
+            std::path::Path::new(&f.ai_root)
+                .join("studio-rs")
+                .join(".agents")
+                .join("skills")
+                .join("demo-skill"),
+        )
+        .expect("канон скиллов");
+        std::fs::write(
+            std::path::Path::new(&f.ai_root).join("studio-rs/.agents/skills/demo-skill/SKILL.md"),
+            "---\nname: demo-skill\ndescription: демо\n---\n",
+        )
+        .expect("SKILL.md");
+        let (hstatus, _, hbody) = get(addr, "/api/harness-skills");
+        assert_eq!(
+            hstatus,
+            200,
+            "скиллы канона: {}",
+            String::from_utf8_lossy(&hbody)
+        );
+        assert_eq!(
+            json_body(&hbody)["skills"][0],
+            "demo-skill",
+            "канон отдаётся списком имён"
+        );
         let manifest = json_body(&body);
         let files = manifest["files"].as_array().expect("files — массив");
         assert_eq!(files.len(), 3, "AGENTS/README/verify без скиллов");
@@ -2670,6 +2802,249 @@ mod tests {
         let v = json_body(&body);
         assert_eq!(v["status"], "approved");
         assert!(v["id"].is_null());
+    }
+
+    /// Число задач в реальном queue.json фикстуры (гейт не должен ставить без одобрения).
+    fn queued_count(f: &Fixture) -> usize {
+        let text = fs::read_to_string(f.settings.queue_file()).expect("queue.json читается");
+        let q: Value = serde_json::from_str(&text).expect("валидный JSON");
+        q["items"].as_array().map_or(0, Vec::len)
+    }
+
+    /// Решение владельца по ask-запросу одним POST (Origin — свой).
+    fn ask_resolve(addr: SocketAddr, orig: &str, id: &str, decision: &str) {
+        let body = format!(r#"{{"id":"{id}","decision":"{decision}"}}"#);
+        let (status, _, resp) = post(addr, "/api/ask/resolve", Some(orig), body.as_bytes());
+        assert_eq!(
+            status,
+            200,
+            "resolve {decision}: {}",
+            String::from_utf8_lossy(&resp)
+        );
+    }
+
+    #[test]
+    fn ask_gate_run_pending_allow_retry_consumed_deny() {
+        // A2-гейт живьём: /api/run под политикой ask без X-Ask-Id → 202 pending,
+        // задача НЕ в очереди; resolve allow → повтор с тем же телом и заголовком
+        // проходит (задача в очереди), одобрение consumed (повтор — 403);
+        // deny → повтор отклоняется. Mismatch/unknown/never — следующий тест;
+        // deny-политика — прежний 429 (guard_stops_* тест).
+        let f = Fixture::new("ask-gate-run", "");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let payload = serde_json::to_vec(&valid_payload()).expect("json");
+
+        // Без заголовка: 202 {askId, status:pending, expiresAtMs}, очередь пуста.
+        let (status, _, body) = post(addr, "/api/run", Some(&orig), &payload);
+        assert_eq!(
+            status,
+            202,
+            "без одобрения: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let created = json_body(&body);
+        assert_eq!(created["status"], "pending");
+        assert!(created["expiresAtMs"].as_u64().is_some_and(|v| v > 0));
+        let id_allow = created["askId"].as_str().expect("askId").to_owned();
+        assert_eq!(queued_count(&f), 0, "действие не выполнено до одобрения");
+
+        // Пока pending: повтор с заголовком (ещё не approved) — 403, не выполнено.
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id_allow), &payload);
+        assert_eq!(
+            status,
+            403,
+            "pending не одобрен: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(json_body(&body)["status"], "pending");
+        assert_eq!(queued_count(&f), 0);
+
+        // Одобрили → повтор с X-Ask-Id проходит: задача в очереди.
+        ask_resolve(addr, &orig, &id_allow, "allow");
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id_allow), &payload);
+        assert_eq!(
+            status,
+            200,
+            "одобренный повтор: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let done = json_body(&body);
+        assert!(done["error"].is_null(), "форма успеха run: {done}");
+        assert_eq!(
+            done["id"].as_str().map(str::len),
+            Some(8),
+            "id задачи 8 hex"
+        );
+        assert_eq!(queued_count(&f), 1, "задача поставлена");
+
+        // То же одобрение повторно — consumed, повторно не принимается.
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id_allow), &payload);
+        assert_eq!(status, 403, "consumed: {}", String::from_utf8_lossy(&body));
+        assert_eq!(json_body(&body)["status"], "consumed");
+        assert_eq!(queued_count(&f), 1, "дубль не поставлен");
+
+        // Deny: новый pending, отказ владельца → повтор отклоняется, очередь та же.
+        let (status, _, body) = post(addr, "/api/run", Some(&orig), &payload);
+        assert_eq!(status, 202);
+        let id_deny = json_body(&body)["askId"]
+            .as_str()
+            .expect("askId")
+            .to_owned();
+        ask_resolve(addr, &orig, &id_deny, "deny");
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id_deny), &payload);
+        assert_eq!(status, 403, "denied: {}", String::from_utf8_lossy(&body));
+        assert_eq!(json_body(&body)["status"], "denied");
+        assert_eq!(queued_count(&f), 1, "отказанное не выполнено");
+    }
+
+    #[test]
+    fn ask_gate_run_args_mismatch_keeps_approval_unknown_and_never() {
+        // Чужие аргументы под одобренный id — args_mismatch, одобрение не потрачено:
+        // с верным телом тот же id проходит после этого. Неизвестный id — 403
+        // not_found. Политика never: без заголовка задача ставится сразу (без гейта).
+        let f = Fixture::new("ask-gate-mismatch", "");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let payload = serde_json::to_vec(&valid_payload()).expect("json");
+
+        let (status, _, body) = post(addr, "/api/run", Some(&orig), &payload);
+        assert_eq!(status, 202);
+        let id_mismatch = json_body(&body)["askId"]
+            .as_str()
+            .expect("askId")
+            .to_owned();
+        ask_resolve(addr, &orig, &id_mismatch, "allow");
+        let mut other = valid_payload();
+        other.insert("topic".into(), Value::String("Другая Тема".into()));
+        let other = serde_json::to_vec(&other).expect("json");
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id_mismatch), &other);
+        assert_eq!(
+            status,
+            403,
+            "чужие аргументы: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(json_body(&body)["status"], "args_mismatch");
+        assert_eq!(queued_count(&f), 0, "чужое тело не поставлено");
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id_mismatch), &payload);
+        assert_eq!(
+            status,
+            200,
+            "верное тело проходит: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(queued_count(&f), 1);
+
+        // Неизвестный id — 403 not_found, без создания pending мимо владельца.
+        let (status, _, body) = post_with_ask_id(
+            addr,
+            "/api/run",
+            Some(&orig),
+            Some("ask-неттакого"),
+            &payload,
+        );
+        assert_eq!(status, 403, "unknown: {}", String::from_utf8_lossy(&body));
+        assert_eq!(json_body(&body)["status"], "not_found");
+        assert_eq!(queued_count(&f), 1);
+
+        // Политика never: без заголовка задача ставится сразу (без гейта).
+        let never = Fixture::new("ask-gate-never", "\"ToolPolicy\": \"never\"");
+        let addr = never.spawn_server();
+        let (status, _, body) = post(addr, "/api/run", Some(&origin(addr, "localhost")), &payload);
+        assert_eq!(
+            status,
+            200,
+            "never без гейта: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(queued_count(&never), 1);
+    }
+
+    #[test]
+    fn ask_gate_run_expired_approved_rejected() {
+        // Протухший approved не проходит (fail-closed): одобрили вовремя,
+        // использовали после срока (1 с из AcpPermissionTimeoutSec) — 403 expired.
+        let f = Fixture::new("ask-gate-expired", "\"AcpPermissionTimeoutSec\": 1");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let payload = serde_json::to_vec(&valid_payload()).expect("json");
+        let (status, _, body) = post(addr, "/api/run", Some(&orig), &payload);
+        assert_eq!(status, 202, "pending: {}", String::from_utf8_lossy(&body));
+        let id = json_body(&body)["askId"]
+            .as_str()
+            .expect("askId")
+            .to_owned();
+        ask_resolve(addr, &orig, &id, "allow");
+        std::thread::sleep(Duration::from_millis(1300));
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/run", Some(&orig), Some(&id), &payload);
+        assert_eq!(status, 403, "протухло: {}", String::from_utf8_lossy(&body));
+        assert_eq!(json_body(&body)["status"], "expired");
+        assert_eq!(
+            queued_count(&f),
+            0,
+            "действие не выполнено по протухшему одобрению"
+        );
+    }
+
+    #[test]
+    fn ask_gate_free_pending_allow_then_executes_and_deny_rejected() {
+        // Тот же гейт на /api/free (действие free_pc): без заголовка — 202 и сводки
+        // нет; allow → повтор с X-Ask-Id выполняет (пустая сводка на мёртвых :9);
+        // deny → повтор 403. Фикстура с мёртвыми движками — как free_pc тест 7.5.
+        let f = Fixture::new(
+            "ask-gate-free",
+            "\"ComfyUrl\": \"http://127.0.0.1:9\", \"OllamaUrl\": \"http://127.0.0.1:9\"",
+        );
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let (status, _, body) = post(addr, "/api/free", Some(&orig), b"{}");
+        assert_eq!(
+            status,
+            202,
+            "free без одобрения: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let id_allow = json_body(&body)["askId"]
+            .as_str()
+            .expect("askId")
+            .to_owned();
+        ask_resolve(addr, &orig, &id_allow, "allow");
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/free", Some(&orig), Some(&id_allow), b"{}");
+        assert_eq!(
+            status,
+            200,
+            "одобренный free: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let v = json_body(&body);
+        assert_eq!(v["stopped"], Value::Null, "сводка выполнена: {v}");
+        assert_eq!(v["freed"], json!([]));
+
+        let (status, _, body) = post(addr, "/api/free", Some(&orig), b"{}");
+        assert_eq!(status, 202);
+        let id_deny = json_body(&body)["askId"]
+            .as_str()
+            .expect("askId")
+            .to_owned();
+        ask_resolve(addr, &orig, &id_deny, "deny");
+        let (status, _, body) =
+            post_with_ask_id(addr, "/api/free", Some(&orig), Some(&id_deny), b"{}");
+        assert_eq!(
+            status,
+            403,
+            "denied free: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(json_body(&body)["status"], "denied");
     }
 
     #[test]
