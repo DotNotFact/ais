@@ -25,7 +25,7 @@
       "promptsDir": "",
       "brand": true,
       "brandBriefFile": "D:\\AI\\studio\\brand.md",
-      "brandGenFile": "D:\\AI\\app\\prompts\\brand_gen.md",
+      "brandGenFile": "D:\\AI\\data\\prompts\\brand_gen.md",
       "topicMatch": [
         "brand"
       ],

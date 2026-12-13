@@ -86,7 +86,7 @@ impl MediaEngineSink {
         .ok_or_else(|| format!("у рецепта «{}» нет графа — задача не выполнима", recipe.key))?;
         let base = match &recipe.plugin_dir {
             Some(dir) => PathBuf::from(dir),
-            None => self.settings.app_dir(),
+            None => self.settings.data_dir(),
         };
         let wf_path = studio_core::recipe::resolve_recipe_path(wf_rel, &base);
         let wf_text = std::fs::read_to_string(&wf_path)
@@ -750,7 +750,7 @@ impl MediaEngineSink {
         clean: bool,
     ) -> Result<String, String> {
         let seed = studio_core::projects::seed(&self.settings);
-        let registry = match std::fs::read_to_string(self.settings.app_dir().join("projects.json"))
+        let registry = match std::fs::read_to_string(self.settings.data_dir().join("projects.json"))
         {
             Ok(text) => match studio_core::projects::load_registry(Some(&text), &seed) {
                 studio_core::projects::RegistryLoad::FromFile(reg)
@@ -1043,9 +1043,9 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("studio-api-engine-{}-{nanos}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("app").join("workflows")).expect("каталоги");
+        std::fs::create_dir_all(dir.join("data").join("workflows")).expect("каталоги");
         std::fs::write(
-            dir.join("app").join("workflows").join("wf.json"),
+            dir.join("data").join("workflows").join("wf.json"),
             r#"{"1":{"class_type":"CLIPTextEncode","inputs":{"prompt":"x"}}}"#,
         )
         .expect("граф");

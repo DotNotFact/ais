@@ -969,7 +969,7 @@ mod tests {
         let mut c = Ctx::new("pf-in");
         let recipes = [recipe("photo", Engine::Comfy)];
         let inside = PathBuf::from(&c.ai_root)
-            .join("app")
+            .join("data")
             .join("prompts")
             .join("ab.md");
         fs::create_dir_all(inside.parent().expect("родитель")).expect("каталог");

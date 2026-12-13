@@ -169,7 +169,7 @@ pub fn seed(s: &Settings) -> ProjectRegistry {
                     .to_string_lossy()
                     .into_owned(),
                 brand_gen_file: s
-                    .app_dir()
+                    .data_dir()
                     .join("prompts")
                     .join("brand_gen.md")
                     .to_string_lossy()
@@ -433,7 +433,7 @@ pub fn prompt_path<F: FsFacts + ?Sized>(
         }
     }
     // C#: return Path.Combine(s.AppDir, "prompts", n);
-    s.app_dir().join("prompts").join(n)
+    s.data_dir().join("prompts").join(n)
 }
 
 /// C# `Roots` (Projects.cs:106–113): корни, внутри которых окно разрешает показывать и
@@ -762,7 +762,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// Снимок реального `D:\AI\app\projects.json` (06.12.2026): `camelCase`, три записи
+    /// Снимок реального `D:\AI\data\projects.json` (06.12.2026): `camelCase`, три записи
     /// (parity-map:153) — как `tests/data/settings.json` в 3.4.
     const REAL: &str = include_str!("../tests/data/projects.json");
 
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(i.folder, "");
         assert!(i.brand);
         assert_eq!(i.brand_brief_file, r"D:\AI\studio\brand.md");
-        assert_eq!(i.brand_gen_file, r"D:\AI\app\prompts\brand_gen.md");
+        assert_eq!(i.brand_gen_file, r"D:\AI\data\prompts\brand_gen.md");
         assert_eq!(i.topic_match, ["brand"]);
         assert_eq!(i.lesson_video_dir, "");
 
@@ -851,7 +851,7 @@ mod tests {
         );
         assert_eq!(
             reg.projects[1].brand_gen_file,
-            d.join("app")
+            d.join("data")
                 .join("prompts")
                 .join("brand_gen.md")
                 .to_string_lossy()
@@ -1204,7 +1204,7 @@ mod tests {
         let mut s = Settings::default();
         s.ai_root = d.to_string_lossy().into_owned();
         let facts = TmpFacts;
-        let app_prompts = s.app_dir().join("prompts");
+        let app_prompts = s.data_dir().join("prompts");
 
         // 1) Корень (IsPathRooted) — как есть, без I/O (кандидат labs/плагин — Projects.cs:100).
         assert_eq!(

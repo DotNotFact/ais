@@ -406,7 +406,7 @@ fn lab_test(_settings: &Settings) -> Result<String, String> {
         ),
     )
     .map_err(|e| e.to_string())?;
-    let app = dir.join("app");
+    let app = dir.join("data");
     let prompts = app.join("prompts");
     let cand_dir = app.join("labs").join("prompts");
     std::fs::create_dir_all(&prompts).map_err(|e| e.to_string())?;
@@ -1132,15 +1132,15 @@ fn bulk_test(settings: &Settings) -> Result<String, String> {
 }
 
 fn settings_path_of(settings: &Settings) -> PathBuf {
-    // settings.json живёт в app_dir (C#: exe в bin\ → ..\settings.json = app\settings.json).
+    // settings.json живёт в data_dir (C#: exe в bin\ → ..\settings.json = app\settings.json).
     // Раньше здесь был AiRoot — load переписывал мусорный D:\AI\settings.json в замороженном корне.
-    settings.app_dir().join("settings.json")
+    settings.data_dir().join("settings.json")
 }
 
 fn projects_test(settings: &Settings) -> Result<String, String> {
     use studio_core::projects::{self, ProjectBody};
     let loaded = Settings::load(&settings_path_of(settings));
-    let reg = match std::fs::read_to_string(loaded.app_dir().join("projects.json")) {
+    let reg = match std::fs::read_to_string(loaded.data_dir().join("projects.json")) {
         Ok(text) => match projects::load_registry(Some(&text), &projects::seed(&loaded)) {
             projects::RegistryLoad::FromFile(reg) | projects::RegistryLoad::Seed(reg) => reg,
         },
@@ -1481,7 +1481,7 @@ fn review_test(_settings: &Settings) -> Result<String, String> {
     )?;
     // #74 (SelfTest.cs:374): показной (resolve в detail) «file» не должен
     // попадать в сырой файл запроса — SetItem пишет документ как есть с диска.
-    let raw_path = dir.join("app").join("reviews").join(format!("{id}.json"));
+    let raw_path = dir.join("data").join("reviews").join(format!("{id}.json"));
     let raw_text = std::fs::read_to_string(&raw_path).map_err(|e| e.to_string())?;
     let raw: serde_json::Value = serde_json::from_str(&raw_text).map_err(|e| e.to_string())?;
     check(
@@ -1744,7 +1744,7 @@ fn mesh_test(settings: &Settings) -> Result<String, String> {
     )?;
     let base = match &recipe.plugin_dir {
         Some(dir) => PathBuf::from(dir),
-        None => settings.app_dir(),
+        None => settings.data_dir(),
     };
     let wf_path =
         studio_core::recipe::resolve_recipe_path(recipe.workflow.as_deref().expect("граф"), &base);
@@ -1901,10 +1901,10 @@ fn keep_test(_settings: &Settings) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())?;
     let settings = Settings::load(&settings_path);
-    let app_dir = settings.app_dir();
+    let data_dir = settings.data_dir();
     let output = settings.output_root();
-    std::fs::create_dir_all(&app_dir).map_err(|e| e.to_string())?;
-    let keep_path = app_dir.join("keep.json");
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    let keep_path = data_dir.join("keep.json");
     std::fs::write(
         &keep_path,
         serde_json::json!({ "since": studio_core::keep::format_iso(unix_secs_now() - 30 * 86_400) })
@@ -2096,7 +2096,7 @@ fn keep_test(_settings: &Settings) -> Result<String, String> {
     // Битый реестр — ничего не трогаем.
     let old2 = keep_fixture_file(&output, &mut ages, "Images/T/old2.png", 10)?;
     age_files(&[(old2.clone(), 10)])?;
-    let voices = app_dir.join("voices");
+    let voices = data_dir.join("voices");
     std::fs::create_dir_all(&voices).map_err(|e| e.to_string())?;
     std::fs::write(voices.join("broken.json"), "{ не json").map_err(|e| e.to_string())?;
     let bad = facade.keep_autoclean();
@@ -2138,9 +2138,9 @@ fn refine_test(settings: &Settings) -> Result<String, String> {
     .map_err(|e| e.to_string())?;
     // Фасад читает рецепты из temp app\recipes.json — кладём настоящий файл с диска,
     // иначе у temp-фасада нет рецепта 3D и refine_info честно вернёт отказ.
-    let temp_app = dir.join("app");
+    let temp_app = dir.join("data");
     std::fs::create_dir_all(&temp_app).map_err(|e| e.to_string())?;
-    let real_recipes = settings.app_dir().join("recipes.json");
+    let real_recipes = settings.data_dir().join("recipes.json");
     std::fs::copy(&real_recipes, temp_app.join("recipes.json"))
         .map_err(|e| format!("копия рецептов не удалась: {e}"))?;
     let temp_settings = Settings::load(&settings_path);
@@ -2259,8 +2259,8 @@ fn n6_target_test(_settings: &Settings) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())?;
     let settings = Settings::load(&settings_path);
-    let app_dir = settings.app_dir();
-    let common = app_dir.join("prompts");
+    let data_dir = settings.data_dir();
+    let common = data_dir.join("prompts");
     std::fs::create_dir_all(&common).map_err(|e| e.to_string())?;
     let common_file = common.join("image.md");
     std::fs::write(&common_file, "общий").map_err(|e| e.to_string())?;
@@ -2287,7 +2287,7 @@ fn n6_target_test(_settings: &Settings) -> Result<String, String> {
             })
             .collect();
         std::fs::write(
-            app_dir.join("projects.json"),
+            data_dir.join("projects.json"),
             serde_json::json!({ "active": active, "projects": projects }).to_string(),
         )
         .map_err(|e| e.to_string())
@@ -2363,8 +2363,8 @@ fn n6_promote_test(_settings: &Settings) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())?;
     let settings = Settings::load(&settings_path);
-    let app_dir = settings.app_dir();
-    let prompts = app_dir.join("prompts");
+    let data_dir = settings.data_dir();
+    let prompts = data_dir.join("prompts");
     std::fs::create_dir_all(&prompts).map_err(|e| e.to_string())?;
     let target = prompts.join("clean.md");
     std::fs::write(&target, "старый").map_err(|e| e.to_string())?;
@@ -2384,13 +2384,13 @@ fn n6_promote_test(_settings: &Settings) -> Result<String, String> {
             })
             .collect();
         std::fs::write(
-            app_dir.join("projects.json"),
+            data_dir.join("projects.json"),
             serde_json::json!({ "active": "general", "projects": projects }).to_string(),
         )
         .map_err(|e| e.to_string())
     };
     write_projects(&[("p1", &proj_dir)])?;
-    let cand_dir = app_dir.join("labs").join("prompts");
+    let cand_dir = data_dir.join("labs").join("prompts");
     std::fs::create_dir_all(&cand_dir).map_err(|e| e.to_string())?;
     let cand = cand_dir.join("clean.v2.md");
     std::fs::write(&cand, "новый").map_err(|e| e.to_string())?;
@@ -2432,7 +2432,7 @@ fn n6_promote_test(_settings: &Settings) -> Result<String, String> {
         std::fs::read_to_string(&target).map_err(|e| e.to_string())? == "старый",
         "общий app\\prompts не должен меняться, пока цель — копия проекта",
     )?;
-    let log_path = app_dir.join("labs").join("history").join("promote.log");
+    let log_path = data_dir.join("labs").join("history").join("promote.log");
     let log_text = std::fs::read_to_string(&log_path).map_err(|e| e.to_string())?;
     let rec: serde_json::Value = serde_json::from_str(log_text.lines().last().unwrap_or(""))
         .map_err(|e| format!("promote.log не json: {e}"))?;

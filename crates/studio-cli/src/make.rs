@@ -138,7 +138,7 @@ fn usage_outcome(recipes: &[Recipe]) -> MakeOutcome {
 /// один файл с одинаковым BOM-обходом (ревью 3.7 MINOR-3).
 #[must_use]
 pub fn load_recipes_from_disk(s: &Settings) -> (Vec<Recipe>, Vec<BrokenEntry>) {
-    let path = s.app_dir().join("recipes.json");
+    let path = s.data_dir().join("recipes.json");
     match std::fs::read_to_string(&path) {
         Ok(text) => {
             // C# File.ReadAllText (Recipes.cs:82) снимает BOM через StreamReader;
@@ -597,7 +597,7 @@ mod tests {
                 "studio-cli-37-{}-{nanos}-{tag}",
                 std::process::id()
             ));
-            std::fs::create_dir_all(root.join("app")).expect("временный каталог создаётся");
+            std::fs::create_dir_all(root.join("data")).expect("временный каталог создаётся");
             let settings = root.join("settings.json");
             // AiRoot — временный корень: песочница живая, только здесь и в папках проектов.
             // ToolPolicy never: тесты make проверяют путь постановки без A2-гейта ask
@@ -609,13 +609,13 @@ mod tests {
                 serde_json::to_string_pretty(&json).expect("json"),
             )
             .expect("settings.json");
-            std::fs::write(root.join("app").join("recipes.json"), recipes_json)
+            std::fs::write(root.join("data").join("recipes.json"), recipes_json)
                 .expect("recipes.json");
             Self { root, settings }
         }
 
         fn queue_file(&self) -> PathBuf {
-            self.root.join("app").join("queue").join("queue.json")
+            self.root.join("data").join("queue").join("queue.json")
         }
 
         /// Элементы queue.json с диска (реальный файл очереди).

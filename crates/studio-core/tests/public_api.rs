@@ -129,7 +129,7 @@ fn prompt_path_via_public_api() {
     );
     assert_eq!(
         prompt_path(&facts, &s, Some(&p), "no-such.md"),
-        s.app_dir().join("prompts").join("no-such.md")
+        s.data_dir().join("prompts").join("no-such.md")
     );
     assert_eq!(
         prompt_path(&facts, &s, None, r"D:\labs\c.md"),

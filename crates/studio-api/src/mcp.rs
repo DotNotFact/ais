@@ -186,7 +186,7 @@ impl McpServer {
     /// Сервер по настройкам студии: порт/таймаут — из конфига, рецепты — с диска.
     #[must_use]
     pub fn new(settings: &Settings) -> Self {
-        let path = settings.app_dir().join("recipes.json");
+        let path = settings.data_dir().join("recipes.json");
         let recipes = std::fs::read_to_string(&path).map_or_else(
             |_| Vec::new(),
             |text| {
@@ -1795,7 +1795,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("app")).expect("временный каталог");
+        std::fs::create_dir_all(dir.join("data")).expect("временный каталог");
         dir
     }
 
@@ -1822,7 +1822,7 @@ mod tests {
                 ),
             )
             .expect("settings.json");
-            std::fs::write(dir.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
+            std::fs::write(dir.join("data").join("recipes.json"), RECIPES).expect("recipes.json");
             let settings = Settings::load(&settings_path);
             let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
             let facade = Arc::new(ReadFacade::open(settings.clone(), Arc::clone(&queue)));
@@ -2197,7 +2197,7 @@ mod tests {
         assert!(text.contains("Пары: A 1, B 0"), "{text}");
 
         // Набор: готовый done-документ → форматтер items/summary/ranking (Mcp.cs:245-258).
-        let reviews_dir = env.settings.app_dir().join("reviews");
+        let reviews_dir = env.settings.data_dir().join("reviews");
         std::fs::create_dir_all(&reviews_dir).expect("reviews");
         let item_a = json!({
             "id": "01", "label": "Альфа", "rating": 5, "verdict": "take",

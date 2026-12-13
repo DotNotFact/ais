@@ -1344,7 +1344,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("app")).expect("временный каталог");
+        std::fs::create_dir_all(dir.join("data")).expect("временный каталог");
         dir
     }
 
@@ -1371,7 +1371,7 @@ mod tests {
                 ),
             )
             .expect("settings.json");
-            std::fs::write(dir.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
+            std::fs::write(dir.join("data").join("recipes.json"), RECIPES).expect("recipes.json");
             let settings = Settings::load(&settings_path);
             let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
             let facade = Arc::new(ReadFacade::open(settings.clone(), Arc::clone(&queue)));

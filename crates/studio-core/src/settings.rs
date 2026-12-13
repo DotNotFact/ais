@@ -98,7 +98,7 @@ pub const REWRITE_MODES: [&str; 4] = ["auto", "local", "web", "raw"];
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
     // ── Поля C# Settings.cs:9–42 (порядок объявления — как в C#: порядок записи на диск) ──
-    /// Корень студии (C# Settings.cs:9). Производные пути ([`Settings::app_dir`] и остальные)
+    /// Корень студии (C# Settings.cs:9). Производные пути ([`Settings::data_dir`] и остальные)
     /// считаются от него.
     pub ai_root: String,
     /// Адрес `ComfyUI` (C# Settings.cs:10).
@@ -372,10 +372,11 @@ impl Default for Settings {
 impl Settings {
     // ── Производные пути (C# [JsonIgnore]-свойства Settings.cs:44–55; дословно Path.Combine) ──
 
-    /// C#: `Path.Combine(AiRoot, "app")` (Settings.cs:44).
+    /// Данные студии: `<AiRoot>\data` (до 13.12.2026 — `app\`, где рядом жил
+    /// C#-проект; после его снятия данные отделены от кода).
     #[must_use]
-    pub fn app_dir(&self) -> PathBuf {
-        Path::new(&self.ai_root).join("app")
+    pub fn data_dir(&self) -> PathBuf {
+        Path::new(&self.ai_root).join("data")
     }
 
     /// C#: `Path.Combine(AiRoot, "ComfyUI")` (Settings.cs:45).
@@ -415,20 +416,20 @@ impl Settings {
     /// C#: `Path.Combine(AppDir, "logs")` (Settings.cs:50).
     #[must_use]
     pub fn log_dir(&self) -> PathBuf {
-        self.app_dir().join("logs")
+        self.data_dir().join("logs")
     }
 
     /// C#: `Path.Combine(AppDir, "runs")` (Settings.cs:51).
     #[must_use]
     pub fn runs_dir(&self) -> PathBuf {
-        self.app_dir().join("runs")
+        self.data_dir().join("runs")
     }
 
     /// Очередь окна на диске — переживает перезапуск и перезагрузку
     /// (C#: `Path.Combine(AppDir, "queue", "queue.json")`, Settings.cs:52–53).
     #[must_use]
     pub fn queue_file(&self) -> PathBuf {
-        self.app_dir().join("queue").join("queue.json")
+        self.data_dir().join("queue").join("queue.json")
     }
 
     /// Папка, которую `ComfyUI` показывает в боковой панели Workflows
@@ -748,7 +749,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// Снимок реального `D:\AI\app\settings.json` (06.12.2026): `PascalCase`; значения —
+    /// Снимок реального `D:\AI\data\settings.json` (06.12.2026): `PascalCase`; значения —
     /// дефолты C#, кроме `StressDictFile` (parity-map:155).
     const REAL: &str = include_str!("../tests/data/settings.json");
 
@@ -884,7 +885,7 @@ mod tests {
     fn derived_paths_verbatim_from_ai_root() {
         // Settings.cs:44–55 ([JsonIgnore]-свойства) — дословно Path.Combine.
         let s = Settings::default();
-        assert_eq!(s.app_dir(), PathBuf::from(r"D:\AI\app"));
+        assert_eq!(s.data_dir(), PathBuf::from(r"D:\AI\data"));
         assert_eq!(s.comfy_dir(), PathBuf::from(r"D:\AI\ComfyUI"));
         assert_eq!(s.comfy_root(), PathBuf::from(r"D:\AI\ComfyUI\ComfyUI"));
         assert_eq!(
@@ -896,9 +897,12 @@ mod tests {
             PathBuf::from(r"D:\AI\tts-venv\Scripts\python.exe")
         );
         assert_eq!(s.output_root(), PathBuf::from(r"D:\AI\output"));
-        assert_eq!(s.log_dir(), PathBuf::from(r"D:\AI\app\logs"));
-        assert_eq!(s.runs_dir(), PathBuf::from(r"D:\AI\app\runs"));
-        assert_eq!(s.queue_file(), PathBuf::from(r"D:\AI\app\queue\queue.json"));
+        assert_eq!(s.log_dir(), PathBuf::from(r"D:\AI\data\logs"));
+        assert_eq!(s.runs_dir(), PathBuf::from(r"D:\AI\data\runs"));
+        assert_eq!(
+            s.queue_file(),
+            PathBuf::from(r"D:\AI\data\queue\queue.json")
+        );
         assert_eq!(
             s.comfy_workflows_dir(),
             PathBuf::from(r"D:\AI\ComfyUI\ComfyUI\user\default\workflows\AI Studio")
@@ -913,12 +917,12 @@ mod tests {
             ai_root: root.to_string_lossy().into_owned(),
             ..Settings::default()
         };
-        assert_eq!(s.app_dir(), root.join("app"));
+        assert_eq!(s.data_dir(), root.join("data"));
         assert_eq!(s.comfy_root(), root.join("ComfyUI").join("ComfyUI"));
         assert_eq!(s.output_root(), root.join("output"));
         assert_eq!(
             s.queue_file(),
-            root.join("app").join("queue").join("queue.json")
+            root.join("data").join("queue").join("queue.json")
         );
         assert_eq!(
             s.comfy_workflows_dir(),
@@ -1407,8 +1411,8 @@ mod tests {
         s.ensure_dirs().expect("ensure_dirs");
         assert!(s.log_dir().is_dir());
         assert!(s.runs_dir().is_dir());
-        assert_eq!(s.log_dir(), root.join("app").join("logs"));
-        assert_eq!(s.runs_dir(), root.join("app").join("runs"));
+        assert_eq!(s.log_dir(), root.join("data").join("logs"));
+        assert_eq!(s.runs_dir(), root.join("data").join("runs"));
         // Идемпотентно (create_dir_all):
         s.ensure_dirs().expect("идемпотентно");
     }

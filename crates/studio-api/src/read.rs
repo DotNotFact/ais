@@ -328,7 +328,7 @@ pub struct RecipeInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingsView {
     pub ai_root: String,
-    pub app_dir: String,
+    pub data_dir: String,
     pub output_root: String,
     pub queue_file: String,
     pub comfy_url: String,
@@ -580,7 +580,7 @@ pub fn append_plugins(
     recipes: &mut Vec<studio_core::Recipe>,
     broken: &mut Vec<BrokenEntry>,
 ) {
-    let root = settings.app_dir().join("plugins");
+    let root = settings.data_dir().join("plugins");
     let Ok(entries) = std::fs::read_dir(&root) else {
         return;
     };
@@ -670,7 +670,7 @@ pub fn plugin_check<S: std::hash::BuildHasher>(
                 resolve_recipe_path(path, &recipe_base(recipe, settings))
             } else {
                 settings
-                    .app_dir()
+                    .data_dir()
                     .join("prompts")
                     .join(Path::new(path).file_name().unwrap_or_default())
             };
@@ -771,7 +771,7 @@ fn plugin_component_problems(settings: &Settings, recipe: &studio_core::Recipe) 
 fn recipe_base(recipe: &studio_core::Recipe, settings: &Settings) -> PathBuf {
     match &recipe.plugin_dir {
         Some(dir) => PathBuf::from(dir),
-        None => settings.app_dir(),
+        None => settings.data_dir(),
     }
 }
 
@@ -912,7 +912,7 @@ impl ReadFacade {
     /// (Projects.cs:41–43), но read-фасад 6.0b — только чтение (открытый вопрос — REPORT 6.0b).
     #[must_use]
     pub fn open(settings: Settings, queue: Arc<JobQueue>) -> Self {
-        let recipes_path = settings.app_dir().join("recipes.json");
+        let recipes_path = settings.data_dir().join("recipes.json");
         let (recipes, broken) = match std::fs::read_to_string(&recipes_path) {
             Ok(text) => {
                 // C# File.ReadAllText (Recipes.cs:82) снимает BOM через StreamReader;
@@ -930,7 +930,7 @@ impl ReadFacade {
         };
         // projects.json: чтение — вызывающая сторона (Projects.cs:40 catch → Seed).
         // BOM снимает load_registry → parse_registry (projects.rs:203, урок 3.4) — facade-strip избыточен.
-        let projects_path = settings.app_dir().join("projects.json");
+        let projects_path = settings.data_dir().join("projects.json");
         let text = std::fs::read_to_string(&projects_path).ok();
         let registry = match load_registry(text.as_deref(), &projects::seed(&settings)) {
             RegistryLoad::FromFile(reg) | RegistryLoad::Seed(reg) => reg,
@@ -938,7 +938,7 @@ impl ReadFacade {
         let mut recipes = recipes;
         let mut broken = broken;
         append_plugins(&settings, &mut recipes, &mut broken);
-        let wishlist = Wishlist::open(settings.app_dir().join("wishlist.json"));
+        let wishlist = Wishlist::open(settings.data_dir().join("wishlist.json"));
         let guard = Arc::new(crate::guard::Guard::new(&settings));
         Self {
             settings: std::sync::Mutex::new(settings),
@@ -1576,7 +1576,7 @@ impl ReadFacade {
         let settings = self.settings_lock();
         SettingsView {
             ai_root: settings.ai_root.clone(),
-            app_dir: settings.app_dir().to_string_lossy().into_owned(),
+            data_dir: settings.data_dir().to_string_lossy().into_owned(),
             output_root: settings.output_root().to_string_lossy().into_owned(),
             queue_file: settings.queue_file().to_string_lossy().into_owned(),
             comfy_url: settings.comfy_url.clone(),
@@ -1643,7 +1643,7 @@ impl ReadFacade {
         let settings = self.settings_lock().clone();
         let parsed: projects::ProjectBody =
             serde_json::from_value(body.clone()).map_err(|e| ApiError::Review(e.to_string()))?;
-        let path = settings.app_dir().join("projects.json");
+        let path = settings.data_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::add(&settings, &guard, &parsed) {
             Ok((new_reg, id)) => {
@@ -1664,7 +1664,7 @@ impl ReadFacade {
         let settings = self.settings_lock().clone();
         let parsed: projects::ProjectBody =
             serde_json::from_value(body.clone()).map_err(|e| ApiError::Review(e.to_string()))?;
-        let path = settings.app_dir().join("projects.json");
+        let path = settings.data_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::update(&settings, &guard, id, &parsed) {
             Ok(new_reg) => {
@@ -1682,7 +1682,7 @@ impl ReadFacade {
     ///
     /// [`ApiError::Queue`] — запись projects.json не удалась.
     pub fn project_activate(&self, id: &str) -> Result<Option<String>, ApiError> {
-        let path = self.settings_lock().app_dir().join("projects.json");
+        let path = self.settings_lock().data_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::activate(&guard, id) {
             Ok(new_reg) => {
@@ -1709,7 +1709,7 @@ impl ReadFacade {
                 })
             })
         };
-        let path = self.settings_lock().app_dir().join("projects.json");
+        let path = self.settings_lock().data_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::delete(&guard, id, in_use) {
             Ok(new_reg) => {
@@ -1872,7 +1872,7 @@ impl ReadFacade {
     // ── Keep: штампы «★ Важно» и автоуборка (Keep.cs) ──
 
     fn keep_file_path(&self) -> PathBuf {
-        self.settings_lock().app_dir().join("keep.json")
+        self.settings_lock().data_dir().join("keep.json")
     }
 
     fn keep_lock(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -2012,7 +2012,7 @@ impl ReadFacade {
         let root_str = output_root.to_string_lossy().into_owned();
         let mut registries: Vec<PathBuf> = Vec::new();
         for dir_name in ["voices", "reviews"] {
-            if let Ok(entries) = std::fs::read_dir(settings.app_dir().join(dir_name)) {
+            if let Ok(entries) = std::fs::read_dir(settings.data_dir().join(dir_name)) {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path
@@ -2025,12 +2025,12 @@ impl ReadFacade {
             }
         }
         registries.push(settings.queue_file());
-        registries.push(settings.app_dir().join("projects.json"));
+        registries.push(settings.data_dir().join("projects.json"));
         for path in registries.iter().filter(|p| p.exists()) {
             let text = read_shared_retry(path);
             let doc: Value = serde_json::from_str(&text).map_err(|e| {
                 let rel = path
-                    .strip_prefix(settings.app_dir())
+                    .strip_prefix(settings.data_dir())
                     .unwrap_or(path)
                     .display();
                 ApiError::Dict(format!(
@@ -3062,7 +3062,7 @@ impl ReadFacade {
     /// стартует без сравнений, Reviews.cs `Dir` создаёт каталог при первой записи).
     #[must_use]
     pub fn reviews(&self) -> Vec<ReviewCard> {
-        let dir = self.settings_lock().app_dir().join("reviews");
+        let dir = self.settings_lock().data_dir().join("reviews");
         let Ok(entries) = std::fs::read_dir(&dir) else {
             return Vec::new();
         };
@@ -3092,7 +3092,7 @@ impl ReadFacade {
     }
 
     fn reviews_dir(&self) -> PathBuf {
-        self.settings_lock().app_dir().join("reviews")
+        self.settings_lock().data_dir().join("reviews")
     }
 
     /// Путь карточки по id (Reviews.cs:143–147 `PathOf`): плохой id — отказ
@@ -3333,7 +3333,7 @@ impl ReadFacade {
     // ── Песочница Lab: кандидаты промптов, promote/rollback (Lab.cs) ──
 
     fn lab_root(&self) -> PathBuf {
-        self.settings_lock().app_dir().join("labs")
+        self.settings_lock().data_dir().join("labs")
     }
 
     /// Кандидаты в `labs\\prompts\\*.v*.md` (`Lab.Candidates`, Lab.cs:20–29):
@@ -3393,7 +3393,7 @@ impl ReadFacade {
                 return Some(found);
             }
         }
-        let direct = settings.app_dir().join("prompts").join(target);
+        let direct = settings.data_dir().join("prompts").join(target);
         if direct.exists() {
             return Some(direct);
         }
@@ -3619,7 +3619,7 @@ impl ReadFacade {
         let settings = self.settings_lock().clone();
         let target = self
             .lab_target_path(&target_name, None)
-            .unwrap_or_else(|| settings.app_dir().join("prompts").join(&target_name));
+            .unwrap_or_else(|| settings.data_dir().join("prompts").join(&target_name));
         // Песочница записи: цель — только app\\prompts или папка плагина (Lab.cs:242–250).
         let target_lossy = target.to_string_lossy();
         let full = studio_core::sandbox::full_path(&target_lossy);
@@ -3630,7 +3630,7 @@ impl ReadFacade {
                 && full_key.starts_with(&root_key)
                 && full_key.as_bytes()[root_key.len()] == b'\\'
         };
-        let in_prompts = under_root(&settings.app_dir().join("prompts"));
+        let in_prompts = under_root(&settings.data_dir().join("prompts"));
         let in_plugin = self
             .recipes
             .iter()
@@ -3700,7 +3700,7 @@ impl ReadFacade {
         }
         let dir = full
             .parent()
-            .map_or_else(|| settings.app_dir(), Path::to_path_buf);
+            .map_or_else(|| settings.data_dir(), Path::to_path_buf);
         let stem = full
             .file_stem()
             .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -4199,7 +4199,7 @@ impl ReadFacade {
     }
 
     fn voices_dir(&self) -> PathBuf {
-        self.settings_lock().app_dir().join("voices")
+        self.settings_lock().data_dir().join("voices")
     }
 
     fn voice_path(&self, id: &str) -> Result<PathBuf, ApiError> {
@@ -5078,7 +5078,7 @@ impl ReadFacade {
             output_root: &output_root,
         };
         let mut job = build_job(&ctx, &texts, req)?;
-        self.apply_voice(&mut job, voice_ref, &settings.app_dir())?;
+        self.apply_voice(&mut job, voice_ref, &settings.data_dir())?;
         Ok(job)
     }
 
@@ -5089,7 +5089,7 @@ impl ReadFacade {
         &self,
         job: &mut BuiltJob,
         voice_ref: Option<&str>,
-        app_dir: &Path,
+        data_dir: &Path,
     ) -> Result<(), BuildError> {
         let requested_key = job.recipe.key.clone();
         let effective = voice_ref
@@ -5110,7 +5110,7 @@ impl ReadFacade {
         let Some(vid) = effective else {
             return Ok(());
         };
-        let list = Self::voices_list_in(&app_dir.join("voices"));
+        let list = Self::voices_list_in(&data_dir.join("voices"));
         let Some((_, voice)) = studio_core::voices::find_voice(&list, &vid) else {
             return Err(BuildError::VoiceNotFound);
         };
@@ -6622,7 +6622,7 @@ mod tests {
     impl Fixture {
         fn new(tag: &str) -> Self {
             let dir = tmp_dir(tag);
-            fs::create_dir_all(dir.join("app")).expect("app-каталог");
+            fs::create_dir_all(dir.join("data")).expect("app-каталог");
             let ai_root = dir.to_string_lossy().replace('\\', "/");
             let settings_path = dir.join("settings.json");
             fs::write(
@@ -6639,12 +6639,12 @@ mod tests {
         }
 
         fn with_recipes(&self, text: &str) {
-            fs::write(self.settings.app_dir().join("recipes.json"), text)
+            fs::write(self.settings.data_dir().join("recipes.json"), text)
                 .expect("recipes.json пишется");
         }
 
         fn with_projects(&self, text: &str) {
-            fs::write(self.settings.app_dir().join("projects.json"), text)
+            fs::write(self.settings.data_dir().join("projects.json"), text)
                 .expect("projects.json пишется");
         }
 
@@ -6783,7 +6783,7 @@ mod tests {
         // не паникует и не придумывает сводку; proc-kill инъекция (образец health)
         // видна в killed без живых процессов.
         let dir = tmp_dir("free-pc");
-        fs::create_dir_all(dir.join("app")).expect("app-каталог");
+        fs::create_dir_all(dir.join("data")).expect("app-каталог");
         let ai_root = dir.to_string_lossy().replace('\\', "/");
         let settings_path = dir.join("settings.json");
         fs::write(
@@ -7001,7 +7001,7 @@ mod tests {
         let f = Fixture::new("film");
         f.with_recipes(RECIPES_JSON);
         // Текст урока ВНУТРИ песочницы (AiRoot) — реальный файл (Program.cs:249–255).
-        let doc = f.settings.app_dir().join("doc.md");
+        let doc = f.settings.data_dir().join("doc.md");
         fs::write(
             &doc,
             "Текст урока достаточной длины для BuildJob (не меньше 20 символов).",
@@ -7218,9 +7218,9 @@ mod tests {
         // settings.json пишет AiRoot прямыми слешами, join добавляет разделитель платформы).
         let norm = |p: &str| p.replace('\\', "/");
         assert!(
-            norm(&sv.app_dir).ends_with("/app"),
-            "app_dir: {}",
-            sv.app_dir
+            norm(&sv.data_dir).ends_with("/data"),
+            "data_dir: {}",
+            sv.data_dir
         );
         assert!(
             norm(&sv.output_root).ends_with("/output"),
@@ -7289,7 +7289,9 @@ mod tests {
         // Plugins.Append (Recipes.cs:135–157): валидный плагин принят с
         // plugin_dir и проблемами Check; битые — Broken с причинами дословно.
         let f = Fixture::new("plugins");
-        let root = std::path::Path::new(&f.ai_root).join("app").join("plugins");
+        let root = std::path::Path::new(&f.ai_root)
+            .join("data")
+            .join("plugins");
         // goodplug: граф на месте, промпт отсутствует → одна проблема.
         let good = root.join("goodplug");
         std::fs::create_dir_all(good.join("workflows")).expect("каталог плагина");
@@ -7632,7 +7634,7 @@ mod tests {
         assert_eq!(error, None);
         let id = id.expect("id выдан");
         let projects_file = std::path::Path::new(&f.ai_root)
-            .join("app")
+            .join("data")
             .join("projects.json");
         assert!(projects_file.exists(), "projects.json записан");
         let saved: Value =
@@ -7696,7 +7698,7 @@ mod tests {
         // Порт LabTest (SelfTest.cs:150-170): кандидаты, битый cases.json, откат.
         let f = Fixture::new("lab");
         f.with_recipes(RECIPES_JSON);
-        let app = f.settings.app_dir();
+        let app = f.settings.data_dir();
         let prompts = app.join("prompts");
         let cand_dir = app.join("labs").join("prompts");
         fs::create_dir_all(&prompts).expect("prompts");
@@ -7749,7 +7751,7 @@ mod tests {
         // SHA-256 в promote.log, изменённый кандидат и два проекта — отказы.
         let f = Fixture::new("lab-promote");
         f.with_recipes(RECIPES_JSON);
-        let app = f.settings.app_dir();
+        let app = f.settings.data_dir();
         let root = PathBuf::from(&f.ai_root);
         let prompts = app.join("prompts");
         fs::create_dir_all(&prompts).expect("prompts");
@@ -8454,7 +8456,7 @@ mod tests {
                 .expect("pwsh для SetCreationTime");
             assert!(status.success(), "не удалось состарить файл: {script}");
         }
-        let keep_path = f.settings.app_dir().join("keep.json");
+        let keep_path = f.settings.data_dir().join("keep.json");
         let mut store: Value =
             serde_json::from_str(&std::fs::read_to_string(&keep_path).expect("keep.json"))
                 .expect("json");
@@ -8598,7 +8600,7 @@ mod tests {
         // Каталога reviews нет — пустой список (владелец стартует без сравнений).
         assert!(facade.reviews().is_empty(), "нет каталога — пустой список");
         // Каталог есть, но пуст — тот же результат.
-        fs::create_dir_all(f.settings.app_dir().join("reviews")).expect("каталог");
+        fs::create_dir_all(f.settings.data_dir().join("reviews")).expect("каталог");
         assert!(
             facade.reviews().is_empty(),
             "пустой каталог — пустой список"
@@ -8608,7 +8610,7 @@ mod tests {
     #[test]
     fn reviews_cards_pairs_items_and_decided() {
         let f = Fixture::new("reviews-cards");
-        let dir = f.settings.app_dir().join("reviews");
+        let dir = f.settings.data_dir().join("reviews");
         fs::create_dir_all(&dir).expect("каталог");
         // Вид 1 «пары» — без решения владельца («ждёт»).
         fs::write(
@@ -8648,7 +8650,7 @@ mod tests {
     #[test]
     fn reviews_broken_file_is_visible_verbatim() {
         let f = Fixture::new("reviews-broken");
-        let dir = f.settings.app_dir().join("reviews");
+        let dir = f.settings.data_dir().join("reviews");
         fs::create_dir_all(&dir).expect("каталог");
         // Битый JSON — карточка broken с причиной дословно (честность: не молчаливый пропуск).
         fs::write(dir.join("20261209-222222-bad.json"), "{ не json").expect("битый файл пишется");
@@ -8835,7 +8837,7 @@ mod tests {
     fn prompt_generate_without_live_llm_is_error_not_panic() {
         // Temp settings, движки/LLM на мёртвом порту :9 — живой LLM не нужен и не зовётся.
         let dir = tmp_dir("prompt-dead-llm");
-        fs::create_dir_all(dir.join("app")).expect("app-каталог");
+        fs::create_dir_all(dir.join("data")).expect("app-каталог");
         let ai_root = dir.to_string_lossy().replace('\\', "/");
         let settings_path = dir.join("settings.json");
         fs::write(

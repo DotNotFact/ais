@@ -43,7 +43,7 @@ pub struct Daemon {
 /// на границе процесса, как загрузка очереди. Сбой записи не фатален: фасад
 /// поднимет Seed в памяти, владелец увидит предупреждение в логе старта.
 fn seed_projects_file(settings: &Settings) {
-    let path = settings.app_dir().join("projects.json");
+    let path = settings.data_dir().join("projects.json");
     let needs_seed = match std::fs::read_to_string(&path) {
         Ok(text) => studio_core::projects::parse_registry(&text).is_err(),
         Err(_) => true,
@@ -241,14 +241,14 @@ mod tests {
             "studio-cli-74-{}-{nanos}-{tag}",
             std::process::id()
         ));
-        std::fs::create_dir_all(root.join("app")).expect("временный каталог");
+        std::fs::create_dir_all(root.join("data")).expect("временный каталог");
         std::fs::write(
             root.join("settings.json"),
             serde_json::json!({ "AiRoot": root.to_string_lossy() }).to_string(),
         )
         .expect("settings.json");
         std::fs::write(
-            root.join("app").join("recipes.json"),
+            root.join("data").join("recipes.json"),
             r#"[ { "key": "photo", "engine": "comfy", "kind": "Images" } ]"#,
         )
         .expect("recipes.json");
@@ -388,7 +388,7 @@ mod tests {
         let root = temp_root("seed-projects");
         let settings_path = root.join("settings.json");
         let daemon = prepare(&settings_path)?;
-        let path = daemon.settings.app_dir().join("projects.json");
+        let path = daemon.settings.data_dir().join("projects.json");
         let text = std::fs::read_to_string(&path)?;
         let reg = studio_core::projects::parse_registry(&text)?;
         assert_eq!(reg.projects.len(), 3, "general/project/ponial");

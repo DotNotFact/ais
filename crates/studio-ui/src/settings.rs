@@ -47,7 +47,7 @@ pub fn rows(view: &SettingsView) -> Vec<SettingRow> {
             key: "app-dir",
             group: "Пути",
             label: "Папка app",
-            value: view.app_dir.clone(),
+            value: view.data_dir.clone(),
         },
         SettingRow {
             key: "output-root",

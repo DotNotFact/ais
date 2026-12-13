@@ -285,7 +285,7 @@ mod tests {
                 "studio-cli-ask-{}-{nanos}-{tag}",
                 std::process::id()
             ));
-            std::fs::create_dir_all(root.join("app")).expect("app");
+            std::fs::create_dir_all(root.join("data")).expect("app");
             let settings_path = root.join("settings.json");
             // Свободный порт демона — в settings.json до открытия фасадов (гонка probe→bind
             // закрывается циклом попыток, как в lab).

@@ -341,7 +341,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
         let resolved = if raw.is_absolute() {
             raw
         } else {
-            settings.app_dir().join("labs").join(raw)
+            settings.data_dir().join("labs").join(raw)
         };
         if !resolved.exists() {
             return Err(format!(
@@ -412,7 +412,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
     post_run(&api, &payload(&topic_a, None), wait)?;
     post_run(&api, &payload(&topic_b, Some(&candidate.path)), wait)?;
 
-    let registry_text = std::fs::read_to_string(settings.app_dir().join("projects.json")).ok();
+    let registry_text = std::fs::read_to_string(settings.data_dir().join("projects.json")).ok();
     let registry = match studio_core::projects::load_registry(
         registry_text.as_deref(),
         &studio_core::projects::seed(&settings),
@@ -490,7 +490,7 @@ mod tests {
                 "studio-cli-lab-{}-{nanos}-{tag}",
                 std::process::id()
             ));
-            let app = root.join("app");
+            let app = root.join("data");
             std::fs::create_dir_all(app.join("prompts")).expect("prompts");
             std::fs::create_dir_all(app.join("labs").join("prompts")).expect("labs/prompts");
             std::fs::write(app.join("prompts").join("clean.md"), "старый").expect("цель");
@@ -550,7 +550,7 @@ mod tests {
         }
 
         fn app(&self) -> PathBuf {
-            self.root.join("app")
+            self.root.join("data")
         }
 
         fn items(&self) -> Vec<Value> {

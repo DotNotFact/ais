@@ -1550,7 +1550,7 @@ mod tests {
     impl Fixture {
         fn new(tag: &str, settings_extra: &str) -> Self {
             let dir = tmp_dir(tag);
-            fs::create_dir_all(dir.join("app")).expect("app-каталог");
+            fs::create_dir_all(dir.join("data")).expect("app-каталог");
             fs::create_dir_all(dir.join("output")).expect("output-каталог");
             let ai_root = dir.to_string_lossy().replace('\\', "/");
             let settings_path = dir.join("settings.json");
@@ -1559,9 +1559,9 @@ mod tests {
                 format!("{{ \"AiRoot\": \"{ai_root}\", \"DaemonPort\": 9911, {settings_extra} }}"),
             )
             .expect("settings.json пишется");
-            fs::write(dir.join("app").join("recipes.json"), RECIPES_JSON)
+            fs::write(dir.join("data").join("recipes.json"), RECIPES_JSON)
                 .expect("recipes.json пишется");
-            fs::write(dir.join("app").join("projects.json"), PROJECTS_JSON)
+            fs::write(dir.join("data").join("projects.json"), PROJECTS_JSON)
                 .expect("projects.json пишется");
             let settings = Settings::load(&settings_path);
             let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));

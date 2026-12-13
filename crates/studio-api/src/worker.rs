@@ -743,7 +743,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos())
         ));
-        std::fs::create_dir_all(dir.join("app")).expect("каталог app");
+        std::fs::create_dir_all(dir.join("data")).expect("каталог app");
         let ai_root = dir.to_string_lossy().replace('\\', "/");
         std::fs::write(
             dir.join("settings.json"),
@@ -896,7 +896,7 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_nanos())
         ));
-        std::fs::create_dir_all(dir.join("app")).expect("каталог app");
+        std::fs::create_dir_all(dir.join("data")).expect("каталог app");
         let ai_root = dir.to_string_lossy().replace('\\', "/");
         std::fs::write(
             dir.join("settings.json"),
@@ -904,7 +904,7 @@ mod tests {
         )
         .expect("settings.json");
         std::fs::write(
-            dir.join("app").join("recipes.json"),
+            dir.join("data").join("recipes.json"),
             r#"[{ "key": "lesson", "engine": "film", "kind": "Text", "title": "Урок" }]"#,
         )
         .expect("recipes.json");

@@ -105,7 +105,7 @@ pub fn run(settings_path: &Path) -> i32 {
     }
     let (mut recipes, mut broken) = crate::make::load_recipes_from_disk(&settings);
     studio_api::read::append_plugins(&settings, &mut recipes, &mut broken);
-    let root = settings.app_dir().join("plugins");
+    let root = settings.data_dir().join("plugins");
     let (lines, code) = format_report(&recipes, &broken, &root);
     for line in lines {
         println!("{line}");

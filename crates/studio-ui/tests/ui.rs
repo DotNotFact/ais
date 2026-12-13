@@ -30,7 +30,7 @@ fn fixture_root(tag: &str) -> std::path::PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let root = std::env::temp_dir().join(format!("studio-ui-61b-{nanos}-{tag}"));
-    std::fs::create_dir_all(root.join("app")).expect("временный каталог создаётся");
+    std::fs::create_dir_all(root.join("data")).expect("временный каталог создаётся");
     let settings = root.join("settings.json");
     // AiRoot — временный корень: песочница живая, только здесь и в папках проектов.
     let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
@@ -39,7 +39,7 @@ fn fixture_root(tag: &str) -> std::path::PathBuf {
         serde_json::to_string_pretty(&json).expect("json"),
     )
     .expect("settings.json");
-    std::fs::write(root.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
+    std::fs::write(root.join("data").join("recipes.json"), RECIPES).expect("recipes.json");
     root
 }
 
@@ -234,7 +234,7 @@ fn create_form_queues_through_ui(cx: &mut TestAppContext) {
         .map_or(0, |d| d.as_nanos());
     let root = std::env::temp_dir().join(format!("studio-ui-61b-{nanos}-queue"));
     // Фикстура с предсказуемым корнем — чтобы проверить queue.json на диске.
-    std::fs::create_dir_all(root.join("app")).expect("временный каталог");
+    std::fs::create_dir_all(root.join("data")).expect("временный каталог");
     let settings = root.join("settings.json");
     let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
     std::fs::write(
@@ -242,7 +242,7 @@ fn create_form_queues_through_ui(cx: &mut TestAppContext) {
         serde_json::to_string_pretty(&json).expect("json"),
     )
     .expect("settings");
-    std::fs::write(root.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
+    std::fs::write(root.join("data").join("recipes.json"), RECIPES).expect("recipes.json");
     let facade = studio_api::read::open_app(&settings);
     // Ожидаемый projectId — активный проект реестра фасада (форма шлёт id, не имя:
     // BuildJob читает projectId, build_job.rs:345).
@@ -791,7 +791,7 @@ fn results_preview_for_image_and_placeholder_for_video(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn compare_verdict_pair_and_decide_via_ui(cx: &mut TestAppContext) {
     let root = fixture_root("compare-verdict");
-    let reviews = root.join("app").join("reviews");
+    let reviews = root.join("data").join("reviews");
     std::fs::create_dir_all(&reviews).expect("каталог reviews");
     let card_path = reviews.join("voice1.json");
     std::fs::write(
@@ -865,7 +865,7 @@ fn compare_tab_empty_state(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn compare_tab_pending_and_decided(cx: &mut TestAppContext) {
     let root = fixture_root("compare-cards");
-    let reviews = root.join("app").join("reviews");
+    let reviews = root.join("data").join("reviews");
     std::fs::create_dir_all(&reviews).expect("каталог reviews");
     std::fs::write(
         reviews.join("20261209-000000-voice.json"),
@@ -914,7 +914,7 @@ fn compare_tab_pending_and_decided(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn compare_tab_broken_file_visible(cx: &mut TestAppContext) {
     let root = fixture_root("compare-broken");
-    let reviews = root.join("app").join("reviews");
+    let reviews = root.join("data").join("reviews");
     std::fs::create_dir_all(&reviews).expect("каталог reviews");
     std::fs::write(reviews.join("20261209-222222-bad.json"), "{ не json").expect("битый файл");
     let facade = studio_api::read::open_app(&root.join("settings.json"));
@@ -950,7 +950,7 @@ fn compare_image_pair_preview_exists(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&out_dir).expect("output root");
     let png = out_dir.join("side-a.png");
     std::fs::write(&png, PNG_1X1).expect("png стороны A");
-    let reviews = root.join("app").join("reviews");
+    let reviews = root.join("data").join("reviews");
     std::fs::create_dir_all(&reviews).expect("каталог reviews");
     std::fs::write(
         reviews.join("pair-img.json"),
@@ -1124,7 +1124,7 @@ fn settings_tab_load_warning_verbatim(cx: &mut TestAppContext) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let root = std::env::temp_dir().join(format!("studio-ui-64-{nanos}-warning"));
-    std::fs::create_dir_all(root.join("app")).expect("временный каталог");
+    std::fs::create_dir_all(root.join("data")).expect("временный каталог");
     let settings = root.join("settings.json");
     // Битый JSON → Settings::load откладывает файл + дефолты + причина (дословно).
     std::fs::write(&settings, "{ не валидный json").expect("settings.json");
@@ -2194,7 +2194,7 @@ fn recipe_card_activates_with_enter_key(cx: &mut TestAppContext) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let root = std::env::temp_dir().join(format!("studio-ui-recipe-enter-{nanos}"));
-    std::fs::create_dir_all(root.join("app")).expect("временный каталог создаётся");
+    std::fs::create_dir_all(root.join("data")).expect("временный каталог создаётся");
     let settings = root.join("settings.json");
     let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
     std::fs::write(
@@ -2203,7 +2203,7 @@ fn recipe_card_activates_with_enter_key(cx: &mut TestAppContext) {
     )
     .expect("settings.json");
     std::fs::write(
-        root.join("app").join("recipes.json"),
+        root.join("data").join("recipes.json"),
         r#"[
             { "key": "photo", "title": "Фото", "engine": "comfy", "kind": "Images",
               "options": [ "aspect", "count" ] },
