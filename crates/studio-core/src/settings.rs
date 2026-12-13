@@ -441,7 +441,7 @@ impl Settings {
             .join("user")
             .join("default")
             .join("workflows")
-            .join("AI Studio")
+            .join("ais")
     }
 
     /// Путь к settings.json (C# `FilePath`, Settings.cs:66): ставит [`Settings::load`];
@@ -905,7 +905,7 @@ mod tests {
         );
         assert_eq!(
             s.comfy_workflows_dir(),
-            PathBuf::from(r"D:\AI\ComfyUI\ComfyUI\user\default\workflows\AI Studio")
+            PathBuf::from(r"D:\AI\ComfyUI\ComfyUI\user\default\workflows\ais")
         );
     }
 
@@ -931,7 +931,7 @@ mod tests {
                 .join("user")
                 .join("default")
                 .join("workflows")
-                .join("AI Studio")
+                .join("ais")
         );
     }
 
