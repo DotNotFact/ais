@@ -340,7 +340,7 @@ impl EngineSink for MediaEngineSink {
         mode: &'a str,
         progress: &'a (dyn Fn(i64, &str, f64) + Sync),
     ) -> impl std::future::Future<Output = Result<crate::worker::SinkOutput, String>> + 'a {
-        let sink = MediaEngineSink {
+        let sink = Self {
             settings: self.settings.clone(),
             cfg: self.cfg.clone(),
         };

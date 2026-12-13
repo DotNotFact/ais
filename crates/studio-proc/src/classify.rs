@@ -46,17 +46,17 @@ impl Role {
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
         match self {
-            Role::ComfyUi => "ComfyUI",
-            Role::VoiceOver => "Озвучка",
-            Role::VoiceTest => "Тест голоса",
-            Role::Python => "Python",
-            Role::Ollama => "Ollama",
-            Role::IstokQueue => "Очередь Истока",
-            Role::IstokMenu => "Меню Истока",
-            Role::Blender => "Blender",
-            Role::NodeRemotion => "Node/Remotion",
-            Role::Ffmpeg => "ffmpeg",
-            Role::AiStudio => "AI Studio",
+            Self::ComfyUi => "ComfyUI",
+            Self::VoiceOver => "Озвучка",
+            Self::VoiceTest => "Тест голоса",
+            Self::Python => "Python",
+            Self::Ollama => "Ollama",
+            Self::IstokQueue => "Очередь Истока",
+            Self::IstokMenu => "Меню Истока",
+            Self::Blender => "Blender",
+            Self::NodeRemotion => "Node/Remotion",
+            Self::Ffmpeg => "ffmpeg",
+            Self::AiStudio => "AI Studio",
         }
     }
 }

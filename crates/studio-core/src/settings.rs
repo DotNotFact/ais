@@ -422,8 +422,8 @@ impl Settings {
     /// C# — `DateTime.Now`); (3) BOM снимается явно (C# — `StreamReader` снимает его сам);
     /// (4) сбой сериализации (NaN в памяти) пропускает дописывание вместо падения C#.
     #[must_use]
-    pub fn load(path: &Path) -> Settings {
-        let mut s = Settings::default();
+    pub fn load(path: &Path) -> Self {
+        let mut s = Self::default();
         // C# Settings.cs:95: File.Exists(file) — каталог файлом НЕ является (File.Exists → false).
         let text = if is_file(path) {
             // C# File.ReadAllText: невалидные байты → replacement-символ (исключения нет);
@@ -447,14 +447,14 @@ impl Settings {
         if let Some(t) = text {
             // C# Settings.cs:95: Deserialize<Settings>(text, Json) ?? new() — «null» → дефолты.
             // Формат: json5 (комментарии + trailing commas — C# Settings.cs:62–63).
-            if let Ok(maybe) = json5::from_str::<Option<Settings>>(&t) {
+            if let Ok(maybe) = json5::from_str::<Option<Self>>(&t) {
                 s = maybe.unwrap_or_default();
             } else {
                 // C# Settings.cs:103–112: JsonException — битый файл молча не затираем:
                 // откладываем рядом, настройки — по умолчанию.
                 let stamp = stamp_utc(SystemTime::now());
                 let deferred = defer_corrupt(path, &stamp);
-                s = Settings::default();
+                s = Self::default();
                 s.load_warning = Some(corrupt_warning(deferred.as_deref()));
             }
         }

@@ -1,25 +1,14 @@
-//! Шов `BuildJob` (studio-core) — состояние фазы 4 и чистое планирование.
+//! VRAM-последовательность выгрузки перед движком (чистое планирование, якоря Program.cs).
 //!
-//! ## Шва выполнения движка в studio-core НЕТ
+//! Исполнение живёт в studio-api: `EngineSink::run` воркера (worker.rs) зовёт
+//! [`vram_actions`] через `plan::vram_actions` в engine.rs — шов BuiltJob→EngineSink
+//! построен там (12.12.2026). Бывшая `plan()`/`EnginePlan` удалены 13.12.2026 как мёртвый
+//! публичный API без вызывающих (решение тимлида, мега-бэклог C/медиа).
 //! [`studio_core::build_job`] — чистый gate ([`BuildContext`](studio_core::BuildContext) →
-//! [`BuiltJob`](studio_core::BuiltJob)); единственная I/O-передаша — [`FileTexts`](studio_core::FileTexts)
-//! (текст входных файлов). Engine-sink'а нет: в C# `RunItem` (Program.cs:378) вызывает
-//! `BuildJob` и дальше исполняет движок НАПРЯМУЮ внутри воркера очереди; `studio-queue`
-//! имеет `QueueItem` с `BuiltJob`, но runner-трейта нет.
-//! studio-core НЕ менялся (чужой крейт) — что нужно для интеграции (отчёт тимлиду):
-//!
-//! 1. Трейт `EngineSink` (в studio-core или studio-queue):
-//!    `async fn run(&self, job: &BuiltJob, cancel: &CancellationToken) -> Result<Vec<PathBuf>>`;
-//! 2. Воркер очереди (аналог `RunItem`): держит [`VramMutex`](crate::vram::VramMutex),
-//!    адаптеры ([`ComfyClient`](crate::comfy::ComfyClient) / [`TtsClient`](crate::tts) /
-//!    [`LlmClient`](crate::llm::LlmClient)) и вызывает его под шлюзом;
-//! 3. Генерация — только очередью (AGENTS.md:28): адаптеры не стартуют процессы движков
-//!    (правило 2; старт — волна studio-proc).
-//!
-//! До тех пор studio-media отдаёт чистую планировочную часть: `BuiltJob` → движок +
-//! VRAM-последовательность выгрузки (якоря Program.cs).
+//! [`BuiltJob`](studio_core::BuiltJob)); единственная I/O-передаша —
+//! [`FileTexts`](studio_core::FileTexts) (текст входных файлов).
 
-use studio_core::{BuiltJob, Engine};
+use studio_core::Engine;
 
 /// Действие выгрузки видеопамяти перед движком (якоря Program.cs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,23 +44,5 @@ pub const fn vram_actions(engine: Engine) -> &'static [VramAction] {
         Engine::None => &[],
         Engine::Comfy | Engine::Mesh | Engine::Film => &[VramAction::UnloadLlm],
         Engine::Tts => &[VramAction::UnloadLlm, VramAction::FreeComfy],
-    }
-}
-
-/// План движка задачи: движок + VRAM-последовательность.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EnginePlan {
-    pub engine: Engine,
-    pub actions: &'static [VramAction],
-}
-
-/// План для [`BuiltJob`] (по `recipe.engine`). Исполнение (HTTP/процессы) — воркер очереди;
-/// см. документацию модуля.
-#[must_use]
-pub const fn plan(job: &BuiltJob) -> EnginePlan {
-    let engine = job.recipe.engine;
-    EnginePlan {
-        engine,
-        actions: vram_actions(engine),
     }
 }

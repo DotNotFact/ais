@@ -154,10 +154,10 @@ impl ProcConfig {
     /// ВСЕЖДАЮТСЯ с диска при первом же load — нужно решение studio-core (сохранять
     /// неизвестные поля при дописывании); в памяти конфиг при этом всегда верный.
     #[must_use]
-    pub fn load(path: &Path) -> ProcConfig {
+    pub fn load(path: &Path) -> Self {
         let (keys, warning) = load_proc_keys(path);
         let settings = studio_core::Settings::load(path);
-        let mut cfg = ProcConfig::from_settings(&settings, &keys);
+        let mut cfg = Self::from_settings(&settings, &keys);
         cfg.load_warning = warning;
         cfg
     }
@@ -165,8 +165,8 @@ impl ProcConfig {
     /// Собрать конфиг из [`studio_core::Settings`] + Proc*-ключей (тестируемая сборка:
     /// числа — только отсюда, не из литералов в коде вызывающей стороны).
     #[must_use]
-    pub fn from_settings(settings: &studio_core::Settings, keys: &ProcKeys) -> ProcConfig {
-        ProcConfig {
+    pub fn from_settings(settings: &studio_core::Settings, keys: &ProcKeys) -> Self {
+        Self {
             ai_root: settings.ai_root.clone(),
             comfy_port: url_port(&settings.comfy_url),
             ollama_port: url_port(&settings.ollama_url),

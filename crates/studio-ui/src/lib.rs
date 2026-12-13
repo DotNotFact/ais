@@ -2770,7 +2770,7 @@ impl Shell {
                         palette,
                         current_verdict.as_deref() == Some(verdict),
                         false,
-                        &self.alloc_focus(cx, &format!("cmp-item-{item_id}-{verdict}")),
+                        &self.alloc_focus(cx, &format!("cmp-item-{file}-{item_id}-{verdict}")),
                         cx,
                         move |this, _, cx| {
                             let body = serde_json::json!({ "verdict": verdict });
@@ -2787,7 +2787,7 @@ impl Shell {
                         palette,
                         current_rating == Some(rating),
                         false,
-                        &self.alloc_focus(cx, &format!("cmp-item-{item_id}-r{rating}")),
+                        &self.alloc_focus(cx, &format!("cmp-item-{file}-{item_id}-r{rating}")),
                         cx,
                         move |this, _, cx| {
                             let body = serde_json::json!({ "rating": rating });
@@ -2834,6 +2834,22 @@ impl Shell {
                         ToOwned::to_owned,
                     )
                 };
+                // Ключ фокуса пары — по идентичности сторон (id/path), не по позиции:
+                // перестановка пар не перевяжет фокус на чужую пару (ревью D1).
+                let pair_part = |side: &str| -> String {
+                    pair.get(side)
+                        .and_then(|v| v.get("id"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .or_else(|| {
+                            pair.get(side)
+                                .and_then(|v| v.get("path"))
+                                .and_then(serde_json::Value::as_str)
+                                .map(ToOwned::to_owned)
+                        })
+                        .unwrap_or_else(|| side_label(side))
+                };
+                let pair_key = format!("{file}|{}|{}", pair_part("a"), pair_part("b"));
                 let current = pair
                     .get("verdict")
                     .and_then(serde_json::Value::as_str)
@@ -2868,7 +2884,7 @@ impl Shell {
                         palette,
                         current.as_deref() == Some(verdict),
                         false,
-                        &self.alloc_focus(cx, &format!("cmp-pair-{index}-{verdict}")),
+                        &self.alloc_focus(cx, &format!("cmp-pair-{pair_key}-{verdict}")),
                         cx,
                         move |this, _, cx| {
                             this.compare_set_pair(&file_verdict, index, verdict, cx);
@@ -3307,9 +3323,9 @@ impl Shell {
         row: &settings::SettingRow,
         input: &Entity<InputState>,
         apply_id: &'static str,
-        apply: fn(&mut Shell, &mut gpui_kit::Context<Shell>),
+        apply: fn(&mut Self, &mut gpui_kit::Context<Self>),
         palette: Palette,
-        cx: &mut Context<Shell>,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
             .flex()
@@ -3357,12 +3373,12 @@ impl Shell {
             "default-count" => Some((
                 &self.settings_count_input,
                 "settings-apply-count",
-                Shell::settings_apply_count as fn(&mut Shell, &mut gpui_kit::Context<Shell>),
+                Self::settings_apply_count as fn(&mut Self, &mut gpui_kit::Context<Self>),
             )),
             "rewrite-mode" => Some((
                 &self.settings_rewrite_input,
                 "settings-apply-rewrite",
-                Shell::settings_apply_rewrite as fn(&mut Shell, &mut gpui_kit::Context<Shell>),
+                Self::settings_apply_rewrite as fn(&mut Self, &mut gpui_kit::Context<Self>),
             )),
             _ => None,
         };

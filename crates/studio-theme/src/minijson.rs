@@ -15,14 +15,14 @@ pub enum Value {
     Bool(bool),
     Num(f64),
     Str(String),
-    Arr(Vec<Value>),
-    Obj(Vec<(String, Value)>),
+    Arr(Vec<Self>),
+    Obj(Vec<(String, Self)>),
 }
 
 impl Value {
     /// Значение ключа объекта.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&Value> {
+    pub fn get(&self, key: &str) -> Option<&Self> {
         match self {
             Self::Obj(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
@@ -31,7 +31,7 @@ impl Value {
 
     /// Цепочка ключей: `json.path(&["palettes", "dark", "bg"])`.
     #[must_use]
-    pub fn path(&self, keys: &[&str]) -> Option<&Value> {
+    pub fn path(&self, keys: &[&str]) -> Option<&Self> {
         let mut cur = self;
         for key in keys {
             cur = cur.get(key)?;
@@ -64,7 +64,7 @@ impl Value {
     }
 
     #[must_use]
-    pub fn as_arr(&self) -> Option<&[Value]> {
+    pub fn as_arr(&self) -> Option<&[Self]> {
         match self {
             Self::Arr(items) => Some(items),
             _ => None,

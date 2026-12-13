@@ -13,7 +13,10 @@ description: >-
   edits, primary test runs, non-obvious .NET filters or platform/coverage
   work (dotnet-test-runner), read-only reviews (test-review), mutation gap
   closing (test-evidence), C# production seams (dotnet-testability), or
-  framework migration.
+  framework migration. DO NOT USE for studio-rs crate tests on Rust
+  (unit/integration/headless UI, property-based, E2E CLI/MCP) — use
+  rust-testing; nor for Playwright checks of a local web app in a browser —
+  use webapp-testing.
 license: MIT
 metadata:
   portability: portable

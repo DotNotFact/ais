@@ -42,7 +42,7 @@ pub use comfy::{ComfyClient, ComfyError, ComfyProgress};
 pub use config::{LLM_KEEP_ALIVE_KEEP, LLM_KEEP_ALIVE_UNLOAD, MediaConfig};
 pub use http::{HttpClient, HttpError, SimpleResponse, StreamResponse};
 pub use llm::{ChatOptions, LlmClient, LlmError};
-pub use plan::{EnginePlan, FREE_ALL, JUDGE, VramAction, plan, vram_actions};
+pub use plan::{FREE_ALL, JUDGE, VramAction, vram_actions};
 pub use tts::{PrepCard, TtsJob, TtsLine, TtsRecipe};
 pub use vram::{VramBusy, VramGuard, VramMutex, parse_vram_csv};
 pub use ws::{WsEvent, WsStream};

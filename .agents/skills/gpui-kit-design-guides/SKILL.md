@@ -1,6 +1,6 @@
 ---
 name: gpui-kit-design-guides
-description: The normative Design Guides for GPUI Kit desktop applications. Read in full before designing or changing any screen, layout, spacing, visual hierarchy, color, density, component choice, interaction state, overlay, motion, data-heavy view, or interface copy in a GPUI Kit (gpui-kit / gpui-component) application, and before reviewing UI work for design quality. Also use when asked what the design rules are, or whether a UI decision follows them. Не использовать, когда нужна механика/API gpui-kit (компоненты, state, actions, keybindings) — для этого gpui-kit; пиксель-стиль studio-rs — pixel-style.
+description: The normative Design Guides for GPUI Kit desktop applications. Read in full before designing or changing any screen, layout, spacing, visual hierarchy, color, density, component choice, interaction state, overlay, motion, data-heavy view, or interface copy in a GPUI Kit (gpui-kit / gpui-component) application, and before reviewing UI work for design quality. Also use when asked what the design rules are, or whether a UI decision follows them. Не использовать, когда нужна механика/API gpui-kit (компоненты, state, actions, keybindings) — для этого gpui-kit; пиксель-стиль studio-rs — pixel-style. Движение и звук (пружины, reduced-motion) — pixel-motion.
 ---
 
 # GPUI Kit Design Guides

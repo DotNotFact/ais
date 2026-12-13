@@ -157,50 +157,94 @@ if (Want 'status-gate') {
         $fail++
     } else { Write-Host "PASS status-gate (незакоммиченного кода: $($sgDirtyCode.Count) файлов; добавок «- [x]» в статусных доках: $($sgAddedX.Count))" }
 }
-# kb-gate (база знаний J2, 13.12.2026): индекс знаний корня (docs/README.md) не ссылается на
-# несуществующее. Первая колонка таблицы: все `токены-пути` проверяются относительно docs/;
+# kb-gate (база знаний J2 + E2, 13.12.2026; усилен жёстким ревью): индекс знаний корня
+# (docs/README.md) не ссылается на несуществующее — проверяются ВСЕ колонки табличных строк;
 # токен без каталога наследует каталог предыдущего токена той же ячейки (строка
-# `MODELS\VIDEO.md`, `IMAGE.md`, `TTS.md`). Только живой корень; у клона без него — SKIP.
+# `MODELS\VIDEO.md`, `IMAGE.md`, `TTS.md`); токены с корневыми префиксами (app\, tools\…)
+# разрешаются от корня. Отсутствие объекта проверки при живом корне — FAIL, не SKIP/PASS.
+# Плюс: eval-наборы скиллов (docs/skill-evals: типы, счётчики 10/5, дубли, пересечения,
+# поле skill == имени файла, сироты), свежесть repo_snapshot (>14 дн — FAIL) и машинная
+# сверка $knownGates ↔ VERIFY_GATES моста (порядок и состав). Только живой корень;
+# у клона без него — SKIP.
 if (Want 'kb-gate') {
-    $kbIndex = Join-Path $aiRoot 'docs\README.md'
-    if ((Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app')) -and (Test-Path $kbIndex)) {
+    $kbLive = (Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app'))
+    if ($kbLive) {
         $kbDocs = Join-Path $aiRoot 'docs'
-        $kbBad = @(); $kbChecked = 0
-        foreach ($line in (Get-Content -LiteralPath $kbIndex -Encoding utf8)) {
-            if ($line -notmatch '^\|\s*`') { continue }
-            $cell = ($line -split '\|')[1]
-            $curDir = ''
-            foreach ($tok in ([regex]::Matches($cell, '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value })) {
-                $rel = $tok.Trim()
-                $sepIdx = $rel.LastIndexOfAny(@('\', '/'))
-                if ($sepIdx -ge 0) { $curDir = $rel.Substring(0, $sepIdx + 1) } else { $rel = $curDir + $rel }
-                $kbChecked++
-                if (!(Test-Path -LiteralPath (Join-Path $kbDocs $rel))) { $kbBad += "$rel (строка: $($line.Substring(0, [math]::Min(60, $line.Length)))…)" }
+        $kbIndex = Join-Path $kbDocs 'README.md'
+        $kbBad = @(); $kbChecked = 0; $kbEvalOk = 0; $kbSnapAge = -1
+        if (!(Test-Path -LiteralPath $kbIndex)) { $kbBad += "индекс знаний отсутствует: docs/README.md" } else {
+            foreach ($line in (Get-Content -LiteralPath $kbIndex -Encoding utf8)) {
+                if ($line -notmatch '^\|') { continue }
+                $cellIdx = 0
+                foreach ($cell in (($line -split '\|') | Select-Object -Skip 1)) {
+                    $cellIdx++
+                    $curDir = ''
+                    foreach ($tok in ([regex]::Matches($cell, '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value })) {
+                        $rel = $tok.Trim()
+                        # Path-like только: корневой префикс, либо разделитель+расширение файла,
+                        # либо каталог (заканчивается разделителем) в ПЕРВОЙ колонке. Проза
+                        # второй колонки (`timings.json`, рецепт `lesson`, агент `ui-qa`) — не ссылки.
+                        $isRootPrefixed = $rel -match '^(app|output|tools|studio-rs|docs)[\\/]'
+                        $isFilePath = ($rel -match '[\\/]([^\\/]+\.(md|json|py|html|ps1|txt|rs))$') -or (($cellIdx -eq 1) -and ($rel -match '\.[a-z0-9]+$'))
+                        $isDirEntry = ($cellIdx -eq 1) -and ($rel -match '[\\/]$')
+                        if (!$isRootPrefixed -and !$isFilePath -and !$isDirEntry) { continue }
+                        $target = $null
+                        if ($isRootPrefixed) { $target = Join-Path $aiRoot $rel }
+                        else {
+                            $sepIdx = $rel.LastIndexOfAny(@('\', '/'))
+                            if ($sepIdx -ge 0) { $curDir = $rel.Substring(0, $sepIdx + 1) } else { $rel = $curDir + $rel }
+                            $target = Join-Path $kbDocs $rel
+                        }
+                        $kbChecked++
+                        if (!(Test-Path -LiteralPath $target)) { $kbBad += "$rel (строка: $($line.Substring(0, [math]::Min(60, $line.Length)))…)" }
+                    }
+                }
             }
         }
-        # Eval-наборы скиллов (docs/skill-evals, E2 13.12.2026): у каждого скилла канона
-        # (+ корневой motion-craft) есть JSON-набор: парсится, should_trigger >= 8, should_not_trigger >= 4.
+        # Eval-наборы скиллов (docs/skill-evals, E2): строгая структурная валидация.
         $kbEvals = Join-Path $aiRoot 'docs\skill-evals'
         $kbSkills = @(Get-ChildItem -LiteralPath (Join-Path $root '.agents\skills') -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
         if (Test-Path -LiteralPath (Join-Path $aiRoot '.claude\skills\motion-craft')) { $kbSkills += 'motion-craft' }
-        $kbEvalOk = 0
+        if ($kbSkills.Count -eq 0) { $kbBad += "канон скиллов пуст (.agents/skills не найден) — вакуумная проверка запрещена" }
         foreach ($sk in $kbSkills) {
             $ef = Join-Path $kbEvals "$sk.json"
             if (!(Test-Path -LiteralPath $ef)) { $kbBad += "eval-набор отсутствует: docs/skill-evals/$sk.json"; continue }
             try { $ev = Get-Content -LiteralPath $ef -Raw -Encoding utf8 | ConvertFrom-Json } catch { $kbBad += "eval-набор не парсится: $sk.json ($($_.Exception.Message))"; continue }
-            $nt = @($ev.should_trigger).Count; $nf = @($ev.should_not_trigger).Count
-            if ($nt -lt 8 -or $nf -lt 4) { $kbBad += "eval-набор $sk.json: should=$nt (надо >=8), should_not=$nf (надо >=4)" } else { $kbEvalOk++ }
+            $badEv = @()
+            if ($ev.skill -ne $sk) { $badEv += "поле skill='$($ev.skill)' != имени файла" }
+            foreach ($pair in @(@('should_trigger', 10), @('should_not_trigger', 5))) {
+                $field = $pair[0]; $min = $pair[1]; $arr = $ev.$field
+                if ($arr -isnot [System.Array]) { $badEv += "$field не массив"; continue }
+                if (@($arr | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count) { $badEv += "$field содержит не-строки/пустые" }
+                if (@($arr | Group-Object | Where-Object { $_.Count -gt 1 }).Count) { $badEv += "$field содержит дубли" }
+                if ($arr.Count -lt $min) { $badEv += "$field=$($arr.Count) (надо >=$min)" }
+            }
+            if (($ev.should_trigger -is [System.Array]) -and ($ev.should_not_trigger -is [System.Array])) {
+                $inter = @($ev.should_trigger | Where-Object { $ev.should_not_trigger -contains $_ })
+                if ($inter.Count) { $badEv += "пересечение should/should_not: $($inter -join '; ')" }
+            }
+            if ($badEv.Count) { $kbBad += "eval-набор $sk.json`: $($badEv -join '; ')" } else { $kbEvalOk++ }
         }
-        # Свежесть generated-снапшота (J2): repo_snapshot старше 14 дней — FAIL с инструкцией hydrate.
-        $kbSnapAge = -1
+        foreach ($ef in @(Get-ChildItem -LiteralPath $kbEvals -Filter *.json -File -ErrorAction SilentlyContinue)) {
+            if ($kbSkills -notcontains $ef.BaseName) { $kbBad += "eval-сирота без скилла: docs/skill-evals/$($ef.Name)" }
+        }
+        # Свежесть generated-снапшота (J2): старше 14 дней или отсутствует — FAIL (не PASS вакуума).
         $kbSnap = Join-Path $root 'harness\repo_snapshot.md'
         if (Test-Path -LiteralPath $kbSnap) {
             $kbSnapAge = [int]((Get-Date) - (Get-Item -LiteralPath $kbSnap).LastWriteTime).TotalDays
             if ($kbSnapAge -gt 14) { $kbBad += "repo_snapshot.md устарел ($kbSnapAge дн > 14) — перегенерируй: pwsh harness/hydrate.ps1" }
-        }
+        } else { $kbBad += "repo_snapshot.md отсутствует — перегенерируй: pwsh harness/hydrate.ps1" }
+        # Машинная сверка списков гейтов: $knownGates (этот файл) == VERIFY_GATES (mcp.rs), порядок и состав.
+        $kbMcp = Join-Path $root 'crates\studio-api\src\mcp.rs'
+        if (Test-Path -LiteralPath $kbMcp) {
+            $kbMcpText = Get-Content -LiteralPath $kbMcp -Raw -Encoding utf8
+            $kbSeg = [regex]::Match($kbMcpText, 'VERIFY_GATES[^=]*=\s*\[([^\]]*)\]', 'Singleline').Groups[1].Value
+            $kbBridge = @([regex]::Matches($kbSeg, '"([a-z0-9][a-z0-9-]*)"') | ForEach-Object { $_.Groups[1].Value })
+            if (($kbBridge -join ',') -ne ($knownGates -join ',')) { $kbBad += "дрейф списков гейтов: verify.ps1=[$($knownGates -join ',')] vs mcp.rs=[$($kbBridge -join ',')]" }
+        } else { $kbBad += "mcp.rs не найден — сверка гейтов невозможна" }
         if ($kbBad.Count) { Write-Host "FAIL kb-gate ($($kbBad.Count) проблем: индекс ссылок $kbChecked, eval-наборов ок $kbEvalOk, снапшот ${kbSnapAge} дн)"; foreach ($p in $kbBad) { Write-Host "  - $p" }; $fail++ }
-        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок, все существуют; eval-наборов: $kbEvalOk; снапшот: $kbSnapAge дн)" }
-    } else { Write-Host "SKIP kb-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\ + docs\README.md)"; $skip++ }
+        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок во всех колонках, все существуют; eval-наборов: $kbEvalOk; снапшот: $kbSnapAge дн; гейты синхронны)" }
+    } else { Write-Host "SKIP kb-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\)"; $skip++ }
 }
 # deny-gate (план восстановления docs/TODO_PATH.md, P1.1, 09.12.2026): cargo-deny —
 # licenses/advisories/bans/sources по deny.toml (политика — инж. стандарт 4

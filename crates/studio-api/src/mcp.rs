@@ -1659,6 +1659,33 @@ mod tests {
         );
     }
 
+    /// Машинная сверка whitelist'а с harness/verify.ps1 (ревью A4): `VERIFY_GATES` == $knownGates
+    /// дословно по составу и порядку — дрейф ловится здесь, а не только глазами.
+    #[test]
+    fn verify_gates_match_verify_ps1_known_gates() {
+        let ps1 = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../harness/verify.ps1");
+        let text = std::fs::read_to_string(&ps1).expect("harness/verify.ps1 читается");
+        let start = text
+            .find("$knownGates = @(")
+            .expect("определение $knownGates найдено в verify.ps1");
+        let end = text[start..]
+            .find(')')
+            .map(|i| start + i)
+            .expect("конец $knownGates");
+        let seg = &text[start..end];
+        let names: Vec<&str> = seg
+            .split('\'')
+            .enumerate()
+            .filter(|(i, _)| i % 2 == 1)
+            .map(|(_, s)| s)
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(
+            names, VERIFY_GATES,
+            "VERIFY_GATES разошёлся со списком $knownGates в harness/verify.ps1"
+        );
+    }
+
     #[test]
     fn wave2_read_tools_health_services_recent_files() {
         let env = Env::new("wave2-read");

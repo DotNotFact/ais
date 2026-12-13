@@ -85,22 +85,22 @@ impl ComfyError {
     /// oom | disconnected | timeout).
     fn retryable(&self) -> bool {
         match self {
-            ComfyError::WorkflowRejected(_)
-            | ComfyError::NoOutputs
-            | ComfyError::Interrupted
-            | ComfyError::Cancelled
-            | ComfyError::BadResponse(_)
-            | ComfyError::Io(_) => false,
-            ComfyError::EngineError(msg) => {
+            Self::WorkflowRejected(_)
+            | Self::NoOutputs
+            | Self::Interrupted
+            | Self::Cancelled
+            | Self::BadResponse(_)
+            | Self::Io(_) => false,
+            Self::EngineError(msg) => {
                 matches!(telemetry_kind(msg), "oom" | "disconnected" | "timeout")
             }
-            ComfyError::Silence(_) | ComfyError::ConnectionLost => true,
-            ComfyError::Http(e) => matches!(
+            Self::Silence(_) | Self::ConnectionLost => true,
+            Self::Http(e) => matches!(
                 e,
                 HttpError::Connect(_) | HttpError::Timeout(_) | HttpError::Io(_)
             ),
             // WS-рукопожатие/соединение (C# WebSocketException → retryable), кроме отмены
-            ComfyError::Ws(e) => !matches!(e, crate::ws::WsError::Cancelled),
+            Self::Ws(e) => !matches!(e, crate::ws::WsError::Cancelled),
         }
     }
 }

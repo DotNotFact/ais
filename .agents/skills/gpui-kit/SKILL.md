@@ -1,6 +1,6 @@
 ---
 name: gpui-kit
-description: 'How to build desktop apps with GPUI Kit (gpui-kit crate: GPUI, gpui_kit::component, gpui_kit::base, gpui_kit::assets). Use when setting up gpui-kit app, using components (Button, Input, Select, Dialog, Sheet, Tabs, Sidebar, List, DataTable, Tree, Chart), theming, overlays, state, GPUI mechanics (actions/keybindings, async tasks, contexts, custom elements, ElementId, entities, events, focus, global state, layout/styling), architecture/public API/naming (Coding Guides), or tests/UI integration testing. Не использовать, когда нужны дизайн-решения экрана — для этого gpui-kit-design-guides.'
+description: 'How to build desktop apps with GPUI Kit (gpui-kit crate: GPUI, gpui_kit::component, gpui_kit::base, gpui_kit::assets). Use when setting up gpui-kit app, using components (Button, Input, Select, Dialog, Sheet, Tabs, Sidebar, List, DataTable, Tree, Chart), theming, overlays, state, GPUI mechanics (actions/keybindings, async tasks, contexts, custom elements, ElementId, entities, events, focus, global state, layout/styling), architecture/public API/naming (Coding Guides), or tests/UI integration testing. Не использовать, когда нужны дизайн-решения экрана — для этого gpui-kit-design-guides. Тесты/UI integration testing — по Coding Guides gpui-kit; не использовать для studio-rs headless-цепочек (focus → layout → AccessKit) и E2E CLI/MCP — для этого rust-testing.'
 ---
 
 # GPUI Kit
