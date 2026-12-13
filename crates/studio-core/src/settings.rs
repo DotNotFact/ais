@@ -1116,7 +1116,7 @@ mod tests {
         let d = dir("bom");
         let file = d.join("settings.json");
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
-        bytes.extend_from_slice(r#"{"AiRoot": "D:\\AI"}"#.as_bytes());
+        bytes.extend_from_slice(br#"{"AiRoot": "D:\\AI"}"#);
         fs::write(&file, bytes).expect("запись");
         let s = Settings::load(&file);
         assert_eq!(s.ai_root, r"D:\AI");

@@ -408,37 +408,40 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
 
     // textFile: существование (сообщение зависит от engine) → песочница → текст в idea (249–255).
     let mut idea = b.text.as_deref().unwrap_or("").trim().to_string();
-    let mut text_file_dir: Option<String> = None;
-    if let Some(tf) = b.text_file.as_deref().filter(|s| !s.is_empty()) {
-        if !ctx.file_exists(tf) {
-            return Err(if r.engine == Engine::Film {
-                BuildError::LessonTextMissing {
-                    path: tf.to_string(),
-                }
-            } else {
-                BuildError::TextFileMissing {
-                    path: tf.to_string(),
-                }
-            });
+    let text_file_dir: Option<String> = match b.text_file.as_deref().filter(|s| !s.is_empty()) {
+        Some(tf) => {
+            if !ctx.file_exists(tf) {
+                return Err(if r.engine == Engine::Film {
+                    BuildError::LessonTextMissing {
+                        path: tf.to_string(),
+                    }
+                } else {
+                    BuildError::TextFileMissing {
+                        path: tf.to_string(),
+                    }
+                });
+            }
+            let full_tf =
+                ctx.sandbox
+                    .in_project(tf)
+                    .ok_or_else(|| BuildError::TextFileOutside {
+                        ai_root: ctx.sandbox.ai_root.to_string(),
+                        path: tf.to_string(),
+                    })?;
+            idea = texts.read_text(&full_tf)?;
+            full_tf.parent().map(|p| p.to_string_lossy().to_string())
         }
-        let full_tf = ctx
-            .sandbox
-            .in_project(tf)
-            .ok_or_else(|| BuildError::TextFileOutside {
-                ai_root: ctx.sandbox.ai_root.to_string(),
-                path: tf.to_string(),
-            })?;
-        idea = texts.read_text(&full_tf)?;
-        text_file_dir = full_tf.parent().map(|p| p.to_string_lossy().to_string());
-    }
+        None => None,
+    };
 
     // Vary: clamp(1, count); только comfy+Images (Program.cs:256–257).
     // C#: job.Vary = Math.Clamp(Int("vary", 1), 1, job.Count) (Program.cs:256): дефолт vary — 1,
     // НЕ count. Ошибка ports-версии: брал b.count — исправлено на литерал 1 (дефолт C#).
-    let mut vary = b.vary.unwrap_or(1).clamp(1, count);
-    if r.engine != Engine::Comfy || r.kind != Kind::Images {
-        vary = 1;
-    }
+    let vary = if r.engine != Engine::Comfy || r.kind != Kind::Images {
+        1
+    } else {
+        b.vary.unwrap_or(1).clamp(1, count)
+    };
 
     let mut name = String::new();
     let mut extra = String::new();

@@ -584,12 +584,12 @@ impl MediaEngineSink {
             )
             .await?;
         let (prompt, voice_lines, instruct) = apply_answer(job, &answer);
-        let mut prompts = Vec::new();
-        if job.vary > 1 {
-            prompts = self
-                .make_variants(job, &brief, &prompt, use_claude, &claude, &llm, &cancel)
-                .await;
-        }
+        let mut prompts = if job.vary > 1 {
+            self.make_variants(job, &brief, &prompt, use_claude, &claude, &llm, &cancel)
+                .await
+        } else {
+            Vec::new()
+        };
         if prompts.is_empty() && !prompt.is_empty() {
             prompts = vec![prompt.clone()];
         }

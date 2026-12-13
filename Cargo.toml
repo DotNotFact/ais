@@ -36,6 +36,9 @@ use_self = "warn"
 derive_partial_eq_without_eq = "warn"
 or_fun_call = "warn"
 redundant_pub_crate = "warn"
+useless_let_if_seq = "warn"
+literal_string_with_formatting_args = "warn"
+string_lit_as_bytes = "warn"
 
 # Портативный exe: размер важнее пиковой скорости (windows11_contract мастер-промта).
 [profile.release]

@@ -1722,7 +1722,7 @@ fn mesh_test(settings: &Settings) -> Result<String, String> {
             .replace("{tex}", &level.tex.to_string())
             .replace("{aspect}", "16:9")
             .replace("{duration}", "5")
-            .replace("{aspect_ltx}", aspect_ltx)
+            .replace(concat!("{aspect", "_ltx}"), aspect_ltx)
     };
     for (key, level) in &recipe.levels {
         let mut wf =

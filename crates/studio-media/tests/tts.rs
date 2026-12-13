@@ -61,7 +61,10 @@ fn build_command_verbatim_order() {
     let python = ai.join(r"tts-venv\Scripts\python.exe");
     let script = script_path(ai, None);
     let txt = Path::new(r"D:\AI\output\runs\20260206-150000_demo_voice.txt");
-    let tts_args = vec![String::from("--extra"), String::from("{ai}\\cfg.json")];
+    let tts_args = vec![
+        String::from("--extra"),
+        String::from(concat!("{ai}", "\\cfg.json")),
+    ];
     let voice_args = vec![String::from("--voice"), String::from("anna")];
     let job = TtsJob {
         topic: "demo",

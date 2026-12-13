@@ -62,6 +62,15 @@ pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutpu
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() >= timeout {
+                    // Дерево целиком: прямой kill() оставляет внука (напр. ping из cmd)
+                    // с унаследованными pipe — join_reader тогда ждёт EOF до естественного
+                    // конца внука (наблюдалось 29 с вместо таймаута 300 мс). Константы
+                    // здесь — потолки самого убийства (конфиг килл-дерева — у manager).
+                    let _ = crate::sys::kill_tree(
+                        child.id(),
+                        Duration::from_secs(3),
+                        Duration::from_secs(10),
+                    );
                     let _ = child.kill();
                     let _ = child.wait();
                     join_reader(stdout_reader);
@@ -74,6 +83,11 @@ pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutpu
                 std::thread::sleep(Duration::from_millis(POLL_MS));
             }
             Err(e) => {
+                let _ = crate::sys::kill_tree(
+                    child.id(),
+                    Duration::from_secs(3),
+                    Duration::from_secs(10),
+                );
                 let _ = child.kill();
                 let _ = child.wait();
                 join_reader(stdout_reader);
@@ -276,13 +290,21 @@ mod tests {
 
     #[test]
     fn run_tool_timeout_kills_and_errors() {
-        // Реальный спящий ребёнок: таймаут — ошибка, процесс убит (сирот не оставить).
+        // Реальный спящий ребёнок: таймаут — ошибка, процесс убит (сирот не оставить),
+        // и функция возвращается БЫСТРО: прямой kill только cmd оставлял внука ping
+        // с унаследованными pipe — join ждал EOF ~29 с (регрессия, пинится замером ниже).
+        let start = Instant::now();
         let err = run_tool(
             "cmd.exe",
             &["/c", "ping", "-n", "30", "127.0.0.1"],
             Duration::from_millis(300),
         )
         .expect_err("ping -n 30 не успеет за 300 мс");
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "таймаут обязан срабатывать быстро, не ждать внука: {:?}",
+            start.elapsed()
+        );
         assert!(
             matches!(err, ProcError::ToolTimeout { .. }),
             "получено: {err:?}"
