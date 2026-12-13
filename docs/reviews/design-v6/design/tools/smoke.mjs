@@ -159,7 +159,7 @@ check("меню задачи (⋯) — настоящий <button>", qmenuTag ==
 /* — очередь: фильтр по группе — */
 await page.locator("[data-act='q-group']").click();
 await page.waitForTimeout(200);
-await page.locator(".dlg__list button:has-text('Istok')").click();
+await page.locator(".dlg__list button:has-text('Project')").click();
 await page.waitForTimeout(250);
 const qRows = await page.locator(".qrow").count();
 check("фильтр группы очереди сужает список", qRows === 1, `строк ${qRows}`);

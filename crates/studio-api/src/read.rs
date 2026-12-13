@@ -1933,7 +1933,7 @@ impl ReadFacade {
                 let path = Path::new(p);
                 (
                     norm_path_key(&studio_core::keep::topic_dir(
-                        path.parent().unwrap_or(Path::new("")),
+                        path.parent().unwrap_or_else(|| Path::new("")),
                     )),
                     path.file_stem()
                         .map_or_else(String::new, |s| s.to_string_lossy().to_lowercase()),
@@ -1978,7 +1978,7 @@ impl ReadFacade {
                 return true;
             }
             let dir = norm_path_key(&studio_core::keep::topic_dir(
-                file.parent().unwrap_or(Path::new("")),
+                file.parent().unwrap_or_else(|| Path::new("")),
             ));
             let stem = file
                 .file_stem()
@@ -2012,7 +2012,8 @@ impl ReadFacade {
             )
         };
         let is_inputs = |file: &Path| {
-            studio_core::keep::inputs_topic(file.parent().unwrap_or(Path::new(""))).is_some()
+            studio_core::keep::inputs_topic(file.parent().unwrap_or_else(|| Path::new("")))
+                .is_some()
         };
         let mut results: Vec<KeepPlanItem> = Vec::new();
         for file in &all {
@@ -2050,7 +2051,7 @@ impl ReadFacade {
                 let topic = format!(
                     "{}\\",
                     norm_path_key(&studio_core::keep::topic_dir(
-                        file.parent().unwrap_or(Path::new(""))
+                        file.parent().unwrap_or_else(|| Path::new(""))
                     ))
                 );
                 let mates: Vec<&KeepPlanItem> = results
@@ -2218,7 +2219,7 @@ impl ReadFacade {
             let stem = src
                 .file_stem()
                 .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-            let dir = src.parent().unwrap_or(Path::new(""));
+            let dir = src.parent().unwrap_or_else(|| Path::new(""));
             if alive.contains(&norm_path_key(&dir.join(&stem))) {
                 continue;
             }
@@ -5068,7 +5069,7 @@ impl FsFacts for DiskFacts {
             cur = if target.is_absolute() {
                 target
             } else {
-                cur.parent().unwrap_or(Path::new(".")).join(target)
+                cur.parent().unwrap_or_else(|| Path::new(".")).join(target)
             };
         }
         // Циклическая цепочка — конечной цели нет (C# ResolveLinkTarget бросил бы;

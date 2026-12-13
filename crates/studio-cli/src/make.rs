@@ -89,7 +89,7 @@ impl FsFacts for DiskFacts {
             cur = if target.is_absolute() {
                 target
             } else {
-                cur.parent().unwrap_or(Path::new(".")).join(target)
+                cur.parent().unwrap_or_else(|| Path::new(".")).join(target)
             };
         }
         // Циклическая цепочка — конечной цели нет (C# ResolveLinkTarget бросил бы;

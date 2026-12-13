@@ -151,7 +151,7 @@ pub fn process_image_name(pid: u32) -> Result<String, ProcError> {
     unsafe {
         windows_sys::Win32::Foundation::CloseHandle(handle);
     }
-    result.ok_or(ProcError::VerifyImage {
+    result.ok_or_else(|| ProcError::VerifyImage {
         pid,
         reason: "QueryFullProcessImageNameW не вернул имя".to_string(),
     })

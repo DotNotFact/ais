@@ -100,7 +100,7 @@ const NAV = [
   {id:"health", name:"Что работает", icon:"health"},
   {id:"settings", name:"Настройки", icon:"settings"},
 ];
-const PROJECTS = ["Общий", "DanceGames", "Istok", "House", "Aura"];
+const PROJECTS = ["Общий", "DanceGames", "Project", "House", "Aura"];
 const COMMANDS = [
   {go:"create", t:"Создать", d:"новая задача"},
   {go:"queue", t:"Очередь", d:"задачи и статусы"},
@@ -128,7 +128,7 @@ const RECIPES = [
   {n:"Видео со звуком", m:"LTX-2.5 · 3–10 с", lic:"CC-BY", ok:false, sel:false,
    model:"LTX-2.5", vram:"≈ 14 ГБ", time:"≈ 3 мин",
    params:{format:"9:16", variants:"1", seed:"—", steps:"—",
-           cfg:"—", denoise:"—", upscale:"×1", group:"Istok"}},
+           cfg:"—", denoise:"—", upscale:"×1", group:"Project"}},
   {n:"3D-предмет", m:"Pixal3D · 2 мин", lic:"Apache", ok:true, sel:false,
    model:"Pixal3D", vram:"≈ 8 ГБ", time:"≈ 2 мин",
    params:{format:"2k", variants:"1", seed:"901", steps:"—",
@@ -194,7 +194,7 @@ const QUEUE = [
    pct:42, sel:true, cur:1, total:3,
    prompt:"котик-слизень в шапке, дизер-фон, 16:9, два варианта",
    thumb:"assets/cats/sit-dark.svg"},
-  {name:"Видео · Istok", grp:"Istok", st:"pending", eta:"≈ 3 мин", pct:0,
+  {name:"Видео · Project", grp:"Project", st:"pending", eta:"≈ 3 мин", pct:0,
    sel:false, cur:0, total:4,
    prompt:"видеоролик заставки, 9:16, звук",
    thumb:"assets/cats/fly-dark.svg"},
@@ -225,11 +225,11 @@ const FOLDERS = [
      path:"D:\\AI\\app\\runs\\DanceGames\\02.png",
      src:"assets/cats/fly-dark.svg", alt:"Котик и бабочка"},
   ]},
-  {folder:"Istok", files:[
-    {f:"istok-04.mp4", t:"видео", d:"вчера", star:false,
-     path:"D:\\AI\\app\\runs\\Istok\\04.mp4", src:"", alt:""},
-    {f:"istok-loop.mp4", t:"видео", d:"неделю", star:true,
-     path:"D:\\AI\\app\\runs\\Istok\\loop.mp4", src:"", alt:""},
+  {folder:"Project", files:[
+    {f:"project-04.mp4", t:"видео", d:"вчера", star:false,
+     path:"D:\\AI\\app\\runs\\Project\\04.mp4", src:"", alt:""},
+    {f:"project-loop.mp4", t:"видео", d:"неделю", star:true,
+     path:"D:\\AI\\app\\runs\\Project\\loop.mp4", src:"", alt:""},
   ]},
   {folder:"House", files:[
     {f:"house-mug.glb", t:"3d", d:"2 дня", star:false,
@@ -578,7 +578,7 @@ function screenResults(){
     <select aria-label="Проект" data-f="proj">
       <option value="все" ${S.resF.proj==="все"?"selected":""}>проект: все</option>
       <option value="DanceGames" ${S.resF.proj==="DanceGames"?"selected":""}>DanceGames</option>
-      <option value="Istok" ${S.resF.proj==="Istok"?"selected":""}>Istok</option>
+      <option value="Project" ${S.resF.proj==="Project"?"selected":""}>Project</option>
       <option value="House" ${S.resF.proj==="House"?"selected":""}>House</option>
       <option value="Aura" ${S.resF.proj==="Aura"?"selected":""}>Aura</option></select>
     <select aria-label="Дата" data-f="date">

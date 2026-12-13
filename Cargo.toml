@@ -26,14 +26,15 @@ rust-version = "1.85"
 
 # Инженерные стандарты 4: clippy pedantic, -D warnings (verify.ps1).
 # Nursery вводится по линт-группам (12.12.2026): missing_const_for_fn, redundant_clone,
-# use_self и derive_partial_eq_without_eq включены после фикса всех срабатываний;
-# остальные группы — TODO.md (nursery-линты).
+# use_self, derive_partial_eq_without_eq и or_fun_call включены после фикса всех
+# срабатываний; остальные группы — TODO.md (nursery-линты).
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 missing_const_for_fn = "warn"
 redundant_clone = "warn"
 use_self = "warn"
 derive_partial_eq_without_eq = "warn"
+or_fun_call = "warn"
 
 # Портативный exe: размер важнее пиковой скорости (windows11_contract мастер-промта).
 [profile.release]

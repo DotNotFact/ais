@@ -449,7 +449,7 @@ pub fn summary(doc: &Value) -> Value {
         "no": of("no"),
         "unmarked": items.iter().filter(|it| it.get("verdict").is_none_or(Value::is_null)).count(),
         "avgRating": avg,
-        "scale": doc.get("scale").cloned().unwrap_or(json!(5)),
+        "scale": doc.get("scale").cloned().unwrap_or_else(|| json!(5)),
     })
 }
 
