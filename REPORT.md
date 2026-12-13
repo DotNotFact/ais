@@ -361,7 +361,7 @@ CRLF нормализуется git в LF (.gitattributes *.json eol=lf) — н�
 ## 15. Фаза 3 — studio-core: задача 3.5 (2026-12-06)
 
 Реестр проектов (studio-core): `Project` (12 полей дословно), `seed` (Projects.cs:19–32,
-пути бренда из Settings — «никакого Istok в коде ядра»), `resolve` (SelfTest.cs:438–440
+пути бренда из Settings — «никакого Project в коде ядра»), `resolve` (SelfTest.cs:438–440
 дословно: явный id → тема → активный → первый → Seed general), мутации с дословными
 сообщениями, валидация (порядок + гейты), `roots`, `prompt_path` (98–104, связь с 3.1 —
 резолв Recipe.prompt вызывающая сторона, паттерн Program.cs:1269–1271). 0 I/O в src

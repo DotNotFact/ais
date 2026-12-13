@@ -7445,7 +7445,7 @@ mod tests {
         assert_eq!(pv.active, "general", "active → general (Projects.cs:57)");
         let ids: Vec<&str> = pv.projects.iter().map(|p| p.id.as_str()).collect();
         assert!(
-            ids.contains(&"general") && ids.contains(&"istok") && ids.contains(&"ponial"),
+            ids.contains(&"general") && ids.contains(&"brand") && ids.contains(&"ponial"),
             "Seed-записи: {ids:?}"
         );
     }
@@ -7544,7 +7544,7 @@ mod tests {
         // Вид 1 «пары» — без решения владельца («ждёт»).
         fs::write(
             dir.join("20261209-000000-voice.json"),
-            r#"{ "title": "Голос для Истока", "question": "Какой диктор лучше?",
+            r#"{ "title": "Голос для проекта", "question": "Какой диктор лучше?",
                  "from": "сессия CosyVoice",
                  "pairs": [ { "a": { "label": "Qwen3", "path": "x.wav" },
                              "b": { "label": "CosyVoice", "path": "y.wav" } } ] }"#,
@@ -7567,7 +7567,7 @@ mod tests {
         assert_eq!(cards[0].file, "20261209-000000-voice.json");
         assert_eq!(cards[0].kind, "pairs");
         assert_eq!(cards[0].items_count, 1);
-        assert_eq!(cards[0].title, "Голос для Истока");
+        assert_eq!(cards[0].title, "Голос для проекта");
         assert!(!cards[0].decided, "без решения — «ждёт»");
         assert_eq!(cards[1].file, "20261209-111111-refs.json");
         assert_eq!(cards[1].kind, "items");

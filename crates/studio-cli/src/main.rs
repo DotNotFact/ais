@@ -168,7 +168,7 @@ fn main() -> ExitCode {
                 }
             };
             health::spawn_refresher(std::sync::Arc::clone(&ctx.facade), ctx.settings.clone());
-            if let Err(err) = studio_ui::run_with_facade(studio_ui::DEFAULT_PROJECT, ctx.facade) {
+            if let Err(err) = studio_ui::run_with_facade(ctx.facade) {
                 eprintln!("{err}");
                 return ExitCode::FAILURE;
             }
@@ -287,7 +287,7 @@ mod tests {
     /// фиксируется компилятором; сам вызов не выполняется — окно действие владельца.
     #[test]
     fn ui_entry_points_share_one_run_function() {
-        let shared: fn(&str) -> Result<(), studio_ui::RunError> = studio_ui::run;
+        let shared: fn() -> Result<(), studio_ui::RunError> = studio_ui::run;
         assert!(format!("{shared:p}").starts_with("0x"));
     }
 }

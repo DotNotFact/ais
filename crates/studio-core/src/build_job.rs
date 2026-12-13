@@ -1536,26 +1536,26 @@ mod tests {
         });
         c.projects.push(ProjectEntry {
             base: Project {
-                id: "istok".to_string(),
-                name: "Istok".to_string(),
+                id: "project".to_string(),
+                name: "Project".to_string(),
                 folder: String::new(),
                 output_root: String::new(),
                 brand: true,
                 style: String::new(),
             },
-            topic_match: vec!["исток".to_string()],
+            topic_match: vec!["проект".to_string()],
         });
         c.active_project = Some("general".to_string());
         let recipes = [recipe("photo", Engine::Comfy)];
         // По теме (topicMatch) — бренд проекта.
         let b = BuildRequest {
             recipe: Some("photo".to_string()),
-            topic: Some("задача про исток".to_string()),
+            topic: Some("задача про проект".to_string()),
             text: Some("текст задачи".to_string()),
             ..Default::default()
         };
         let job = c.build(&recipes, &TmpTexts, &b).expect("ок");
-        assert_eq!(job.project_id.as_deref(), Some("istok"));
+        assert_eq!(job.project_id.as_deref(), Some("project"));
         assert!(job.brand);
         // Явный projectId перекрывает topicMatch.
         let b2 = BuildRequest {

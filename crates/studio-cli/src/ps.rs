@@ -4,7 +4,7 @@
 //! интерактивного закрытия по одному в CLI нет (C# interactive — меню окна).
 //! `free`/`stop` — освободить ПК: выгрузить модель Ollama и модели `ComfyUI`
 //! (HTTP, ошибки глушатся — как в C#), закрыть процессы ролей ComfyUI/Озвучка.
-//! Очередь Истока, dev-серверы и Ollama-сервер не трогаются (`FreeAll` так же).
+//! Очередь проекта, dev-серверы и Ollama-сервер не трогаются (`FreeAll` так же).
 //! Движки НЕ запускаются: только выгрузка/детект (правило 4 — остановка не генерация).
 
 use std::io::{Read, Write};
@@ -210,7 +210,7 @@ mod tests {
             proc(Role::ComfyUi, 1),
             proc(Role::VoiceOver, 2),
             proc(Role::Ollama, 3),
-            proc(Role::IstokQueue, 4),
+            proc(Role::LegacyQueue, 4),
             proc(Role::AiStudio, 5),
         ];
         let killed: Vec<u32> = free_kill_roles(&list).iter().map(|p| p.pid).collect();

@@ -1100,13 +1100,13 @@ fn projects_test(settings: &Settings) -> Result<String, String> {
         projects::resolve(&reg, None, "Ponial").id == "ponial",
         "тема Ponial не нашла проект Ponial",
     )?;
-    let istok = projects::resolve(&reg, None, "Istok/Реклама");
+    let project = projects::resolve(&reg, None, "Brand/Реклама");
     check(
-        istok.id == "istok" && projects::brand(Some(&istok)),
-        "тема Istok не дала проект с брендом",
+        project.id == "brand" && projects::brand(Some(&project)),
+        "тема Project не дала проект с брендом",
     )?;
     check(
-        projects::resolve(&reg, Some("ponial"), "Istok").id == "ponial",
+        projects::resolve(&reg, Some("ponial"), "Project").id == "ponial",
         "явный проект не главнее темы",
     )?;
     let empty_name = ProjectBody {

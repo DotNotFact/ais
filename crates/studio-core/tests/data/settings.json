@@ -17,7 +17,7 @@
   "AutoJudge": true,
   "AutoCleanDays": 7,
   "CodeFont": "C:\\Windows\\Fonts\\CascadiaMono.ttf",
-  "StressDictFile": "stress_istok.json",
+  "StressDictFile": "stress_project.json",
   "LessonVideoDir": "D:\\Projects\\Local\\PetProjects\\Ponial\\lesson-video",
   "BlenderExe": "D:\\AI\\Blender52\\blender-5.2.2-windows-x64\\blender.exe"
 }

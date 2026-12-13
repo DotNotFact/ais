@@ -1,9 +1,9 @@
 //! Реестр проектов — `Projects` (Projects.cs, 195 строк; parity-map:106,153) — задача 3.5.
 //!
 //! Проект = контекст генерации: свои папки, голос по умолчанию, бренд и стиль. Реестр лежит в
-//! `app\projects.json` (`{ active, projects:[…] }`); «никакого Istok в коде ядра» — всё в
+//! `app\projects.json` (`{ active, projects:[…] }`); «никаких проектных имён в коде ядра» — всё в
 //! реестре (parity-map:153): Seed (Projects.cs:19–32) переносит бывшие зашитые значения
-//! (general/istok/ponial).
+//! (general/brand/ponial).
 //!
 //! ## Граница I/O (AGENTS.md крейта: «без I/O кроме settings») — образец 3.2
 //!
@@ -141,7 +141,7 @@ pub struct ProjectRegistry {
 }
 
 /// Seed реестра — записи, которые заводятся при первом запуске (Projects.cs:18–32): бывшие
-/// зашитые значения переехали сюда («никакого Istok в коде ядра» — parity-map:153).
+/// зашитые значения переехали сюда («никаких проектных имён в коде ядра» — parity-map:153).
 ///
 /// Пути бренда — из настроек: `brandBriefFile` = `AiRoot\studio\brand.md`, `brandGenFile` =
 /// `AppDir\prompts\brand_gen.md`, `lessonVideoDir` Ponial = `s.LessonVideoDir` (Projects.cs:27,30).
@@ -156,11 +156,12 @@ pub fn seed(s: &Settings) -> ProjectRegistry {
                 name: "Общий".to_string(),
                 ..Project::default()
             },
-            // C# Projects.cs:26–28: istok — бренд, topicMatch istok/исток.
+            // Нейтральный бренд-проект: имя конкретного внешнего проекта из seed
+            // удалено 13.12.2026 (D:/AI не знает о чужих проектах); topicMatch по id.
             Project {
-                id: "istok".to_string(),
-                name: "Istok".to_string(),
-                folder: r"D:\Projects\Local\PetProjects\Istok".to_string(),
+                id: "brand".to_string(),
+                name: "Brand".to_string(),
+                folder: String::new(),
                 brand: true,
                 brand_brief_file: Path::new(&s.ai_root)
                     .join("studio")
@@ -173,7 +174,7 @@ pub fn seed(s: &Settings) -> ProjectRegistry {
                     .join("brand_gen.md")
                     .to_string_lossy()
                     .into_owned(),
-                topic_match: vec!["istok".to_string(), "исток".to_string()],
+                topic_match: vec!["brand".to_string()],
                 ..Project::default()
             },
             // C# Projects.cs:29–30: ponial — lessonVideoDir из настроек.
@@ -794,15 +795,15 @@ mod tests {
         assert!(g.topic_match.is_empty());
         assert_eq!(g.lesson_video_dir, "");
 
-        // C# Projects.cs:26–28: istok — бренд, topicMatch istok/исток.
+        // brand-проект seed: бренд, topicMatch по id.
         let i = &reg.projects[1];
-        assert_eq!(i.id, "istok");
-        assert_eq!(i.name, "Istok");
-        assert_eq!(i.folder, r"D:\Projects\Local\PetProjects\Istok");
+        assert_eq!(i.id, "brand");
+        assert_eq!(i.name, "Brand");
+        assert_eq!(i.folder, "");
         assert!(i.brand);
         assert_eq!(i.brand_brief_file, r"D:\AI\studio\brand.md");
         assert_eq!(i.brand_gen_file, r"D:\AI\app\prompts\brand_gen.md");
-        assert_eq!(i.topic_match, ["istok", "исток"]);
+        assert_eq!(i.topic_match, ["brand"]);
         assert_eq!(i.lesson_video_dir, "");
 
         // C# Projects.cs:29–30: ponial — lessonVideoDir из настроек.
@@ -847,9 +848,9 @@ mod tests {
         let reg = parse_registry(REAL).expect("реальный projects.json разбирается");
         assert_eq!(reg, seed(&Settings::default()));
         assert_eq!(reg.active, "general");
-        let istok = find(&reg, "istok").expect("istok есть");
-        assert!(istok.brand);
-        assert_eq!(istok.topic_match, ["istok", "исток"]);
+        let brand = find(&reg, "brand").expect("brand есть");
+        assert!(brand.brand);
+        assert_eq!(brand.topic_match, ["brand"]);
         let ponial = find(&reg, "ponial").expect("ponial есть");
         assert_eq!(
             ponial.lesson_video_dir,
@@ -931,15 +932,15 @@ mod tests {
     #[test]
     fn find_by_id_or_name_case_insensitive_and_whitespace() {
         let reg = seed(&Settings::default());
-        assert_eq!(find(&reg, "istok").map(|p| p.id.as_str()), Some("istok"));
+        assert_eq!(find(&reg, "brand").map(|p| p.id.as_str()), Some("brand"));
         assert_eq!(
-            find(&reg, "ISTOK").map(|p| p.id.as_str()),
-            Some("istok"),
+            find(&reg, "BRAND").map(|p| p.id.as_str()),
+            Some("brand"),
             "ASCII-регистр"
         );
         assert_eq!(
-            find(&reg, "Istok").map(|p| p.id.as_str()),
-            Some("istok"),
+            find(&reg, "Brand").map(|p| p.id.as_str()),
+            Some("brand"),
             "по имени"
         );
         assert_eq!(find(&reg, "Общий").map(|p| p.id.as_str()), Some("general"));
@@ -973,16 +974,16 @@ mod tests {
             "ponial",
             "тема Ponial не нашла проект Ponial"
         );
-        let r = resolve(&reg, None, "Istok/Реклама");
-        assert_eq!(r.id, "istok", "тема Istok не дала проект с брендом");
+        let r = resolve(&reg, None, "Brand/Реклама");
+        assert_eq!(r.id, "brand", "тема Brand не дала проект с брендом");
         assert!(brand(Some(r.as_ref())));
         assert_eq!(
-            resolve(&reg, Some("ponial"), "Istok").id,
+            resolve(&reg, Some("ponial"), "Brand").id,
             "ponial",
             "явный проект не главнее темы"
         );
         // Тема регистронезависимо (OrdinalIgnoreCase — build_job.rs:269).
-        assert_eq!(resolve(&reg, None, "МОЙ ИСТОК").id, "istok");
+        assert_eq!(resolve(&reg, None, "МОЙ BRAND").id, "brand");
 
         // Активный: тема не сработала → Find(ActiveId).
         let mut act = reg.clone();
@@ -1032,10 +1033,10 @@ mod tests {
         // C# ActiveId (Projects.cs:57): Length > 0 — БЕЗ Trim.
         let mut reg = ProjectRegistry::default();
         assert_eq!(active_id(&reg), "general");
-        reg.active = "istok".to_string();
-        assert_eq!(active_id(&reg), "istok");
-        reg.active = " istok".to_string();
-        assert_eq!(active_id(&reg), " istok", "Trim нет — дословно C#");
+        reg.active = "brand".to_string();
+        assert_eq!(active_id(&reg), "brand");
+        reg.active = " brand".to_string();
+        assert_eq!(active_id(&reg), " brand", "Trim нет — дословно C#");
     }
 
     #[test]
@@ -1076,7 +1077,7 @@ mod tests {
         // регистра — один раз; пустые — мимо. folder НЕ входит (это корни InProject — 3.2).
         let s = Settings::default(); // output_root = D:\AI\output
         let mut reg = seed(&Settings::default());
-        reg.projects[1].output_root = String::new(); // istok — пусто
+        reg.projects[1].output_root = String::new(); // brand — пусто
         reg.projects[2].output_root = r"D:\Pon".to_string();
         reg.projects.push(Project {
             id: "dup".to_string(),
@@ -1434,13 +1435,13 @@ mod tests {
                 &s,
                 &reg,
                 &ProjectBody {
-                    name: Some("Istok".to_string()),
+                    name: Some("Brand".to_string()),
                     ..ProjectBody::default()
                 }
             )
             .unwrap_err()
             .to_string(),
-            "Проект «Istok» уже есть."
+            "Проект «Brand» уже есть."
         );
         // Дубль по id: имя «general» совпадает с id существующего.
         assert_eq!(
@@ -1478,7 +1479,7 @@ mod tests {
 
         // Поиск по id — ТОЧНОЕ сравнение (регистрозависимо, C# ==, Projects.cs:166).
         assert_eq!(
-            update(&s, &reg, "ISTOK", &ProjectBody::default())
+            update(&s, &reg, "BRAND", &ProjectBody::default())
                 .unwrap_err()
                 .to_string(),
             "Нет такого проекта."
@@ -1487,20 +1488,17 @@ mod tests {
         let upd = update(
             &s,
             &reg,
-            "istok",
+            "brand",
             &ProjectBody {
                 style: Some(" латунь ".to_string()),
                 ..ProjectBody::default()
             },
         )
         .expect("существование");
-        let p = find(&upd, "istok").expect("istok");
+        let p = find(&upd, "brand").expect("brand");
         assert_eq!(p.style, "латунь");
-        assert_eq!(
-            p.folder, r"D:\Projects\Local\PetProjects\Istok",
-            "нет поля — не тронуто"
-        );
-        assert_eq!(p.name, "Istok", "нет имени — не тронуто");
+        assert_eq!(p.folder, "", "нет поля — не тронуто");
+        assert_eq!(p.name, "Brand", "нет имени — не тронуто");
         // Дубль имени НЕ проверяется (паритет: Update не зовёт Find) — переименование в занятое
         // имя проходит; id не входит в Fields — остаётся (Projects.cs:115,167–168).
         let ren = update(
@@ -1508,18 +1506,18 @@ mod tests {
             &reg,
             "ponial",
             &ProjectBody {
-                name: Some("Istok".to_string()),
+                name: Some("Brand".to_string()),
                 ..ProjectBody::default()
             },
         )
         .expect("переименование — без проверки дубля");
         let renamed = find(&ren, "ponial").expect("id не меняется");
-        assert_eq!(renamed.name, "Istok");
+        assert_eq!(renamed.name, "Brand");
         // topicMatch: пустой текст → [name.ToLowerInvariant()] от имени ПРОЕКТА (Projects.cs:168).
         let tm = update(
             &s,
             &reg,
-            "istok",
+            "brand",
             &ProjectBody {
                 topic_match: Some(TopicMatchInput::Text(String::new())),
                 ..ProjectBody::default()
@@ -1527,8 +1525,8 @@ mod tests {
         )
         .expect("валидный");
         assert_eq!(
-            find(&tm, "istok").expect("istok").topic_match,
-            ["istok"],
+            find(&tm, "brand").expect("brand").topic_match,
+            ["brand"],
             "fallback — имя проекта"
         );
     }
@@ -1552,7 +1550,7 @@ mod tests {
     fn delete_guards_order_and_active_reset() {
         // C# Delete (Projects.cs:183–194): существование → защита «Общего» → inUse.
         let mut reg = seed(&Settings::default());
-        reg.active = "istok".to_string();
+        reg.active = "brand".to_string();
 
         // Порядок: сначала существование (точное сравнение) — «GENERAL» → NotFound, НЕ защита.
         assert_eq!(
@@ -1574,7 +1572,7 @@ mod tests {
         assert!(!called.get(), "inUse не вызывается до гейта general");
         // Живые задачи очереди (Projects.cs:189; Dashboard.cs:188).
         assert_eq!(
-            delete(&reg, "istok", |_| true).unwrap_err().to_string(),
+            delete(&reg, "brand", |_| true).unwrap_err().to_string(),
             "В очереди есть незавершённые задачи этого проекта — сначала дождись их или отмени."
         );
         // Нет такого проекта.
@@ -1582,9 +1580,9 @@ mod tests {
             delete(&reg, "zzz", |_| false).unwrap_err().to_string(),
             "Нет такого проекта."
         );
-        // Успех: запись убрана; active был istok → general (Projects.cs:191).
-        let del = delete(&reg, "istok", |_| false).expect("освобождён");
-        assert!(find(&del, "istok").is_none());
+        // Успех: запись убрана; active был brand → general (Projects.cs:191).
+        let del = delete(&reg, "brand", |_| false).expect("освобождён");
+        assert!(find(&del, "brand").is_none());
         assert_eq!(del.active, "general");
         // Удаление неактивного — active не меняется.
         let del2 = delete(&del, "ponial", |_| false).expect("есть");

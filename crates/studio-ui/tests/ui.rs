@@ -75,7 +75,7 @@ fn open_shell_with(cx: &mut TestAppContext, facade: Arc<ReadFacade>) -> gpui_kit
             },
             cx,
             // Фасад переносится в замыкание (build — FnOnce): владелец у окна.
-            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
         )
         .expect("окно оболочки")
         .0
@@ -105,7 +105,7 @@ fn open_shell_sized(
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
         )
         .expect("окно оболочки")
         .0
@@ -222,7 +222,7 @@ fn create_form_queues_through_ui(cx: &mut TestAppContext) {
             },
             cx,
             // Фасад переносится в замыкание (build — FnOnce): владелец у окна.
-            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
         )
         .expect("окно оболочки")
         .0
@@ -514,7 +514,7 @@ fn queue_double_click_opens_inspector_sheet(cx: &mut TestAppContext) {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new("Общий", facade, window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
         )
         .expect("узкое окно")
         .0
@@ -803,7 +803,7 @@ fn compare_tab_pending_and_decided(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&reviews).expect("каталог reviews");
     std::fs::write(
         reviews.join("20261209-000000-voice.json"),
-        r#"{ "title": "Голос для Истока", "question": "Какой диктор лучше?",
+        r#"{ "title": "Голос для проекта", "question": "Какой диктор лучше?",
              "from": "сессия CosyVoice",
              "pairs": [ { "a": { "label": "Qwen3", "path": "x.wav" },
                          "b": { "label": "CosyVoice", "path": "y.wav" } } ] }"#,

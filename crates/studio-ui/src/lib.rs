@@ -29,7 +29,7 @@ pub mod results;
 pub mod settings;
 pub mod wishlist_view;
 
-pub use app::{DEFAULT_PROJECT, RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run, run_with_facade};
+pub use app::{RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run, run_with_facade};
 pub use create::{FormData, OPTION_KEYS, option_label, status_text};
 pub use queue::{row_cancellable, row_pausable, row_resumable, status_label};
 pub use results::{FileStatus, file_status};
@@ -176,7 +176,6 @@ pub fn gpui_color(color: studio_theme::Color) -> gpui_kit::Rgba {
 pub struct Shell {
     tab: Tab,
     theme: Theme,
-    project: SharedString,
     /// Модель всех экранов: данные — только через фасад.
     facade: Arc<ReadFacade>,
     topic_input: Entity<InputState>,
@@ -205,8 +204,6 @@ pub struct Shell {
     /// Клавиатурный выбор команды палитры (↑↓ + Enter): индекс в текущем
     /// отфильтрованном списке; ввод текста сбрасывает его на первую команду.
     palette_selected: usize,
-    /// Меню проектов в шапке открыто.
-    project_open: bool,
     wish_input: Entity<InputState>,
     wish_status: SharedString,
     /// Выбор карточки «Сравнить» (Reviews): файл детали + статус операций.
@@ -237,12 +234,7 @@ pub struct Shell {
 
 impl Shell {
     /// Оболочка на тёмной теме (тема по умолчанию — `studio_theme::THEME_DEFAULT`).
-    pub fn new(
-        project: impl Into<SharedString>,
-        facade: Arc<ReadFacade>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(facade: Arc<ReadFacade>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut param_inputs = BTreeMap::new();
         for key in create::OPTION_KEYS {
             param_inputs.insert(key.to_string(), cx.new(|cx| InputState::new(window, cx)));
@@ -258,7 +250,6 @@ impl Shell {
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
-            project: project.into(),
             facade,
             topic_input: cx.new(|cx| InputState::new(window, cx)),
             brief_input: cx.new(|cx| InputState::new(window, cx)),
@@ -276,7 +267,6 @@ impl Shell {
             palette_open: false,
             palette_input: cx.new(|cx| InputState::new(window, cx)),
             palette_selected: 0,
-            project_open: false,
             wish_input: cx.new(|cx| InputState::new(window, cx)),
             wish_status: SharedString::new(""),
             compare_selected: None,
@@ -339,15 +329,6 @@ impl Shell {
         ))
     }
 
-    /// Имя проекта в шапке: выбранный из реестра; реестра нет — имя запуска.
-    fn project_name(&self) -> SharedString {
-        if self.selected_project.is_empty() {
-            self.project.clone()
-        } else {
-            self.selected_project.clone()
-        }
-    }
-
     /// Tab-остановка контрола по стабильному ключу: тот же ключ — тот же
     /// хэндл во всех кадрах (фокус не перепривязывается при смене дерева);
     /// новый ключ создаёт хэндл по требованию. Ключ обязан включать id
@@ -374,7 +355,6 @@ impl Shell {
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = true;
         self.palette_selected = 0;
-        self.project_open = false;
         let handle = self.palette_input.read(cx).focus_handle(cx);
         handle.focus(window, cx);
         cx.notify();
@@ -494,9 +474,6 @@ impl Shell {
                 self.close_palette(window, cx);
             } else if self.inspector_open {
                 self.inspector_open = false;
-                cx.notify();
-            } else if self.project_open {
-                self.project_open = false;
                 cx.notify();
             }
         }
@@ -723,14 +700,14 @@ fn group_chip(
 impl Shell {
     // ── Шапка ──
 
-    /// Шапка 48 px: логотип, проект, палитра команд, тема.
+    /// Шапка 48 px: логотип, палитра команд, тема (селектора проекта в шапке нет — решение владельца 13.12.2026).
     fn header(
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut row = div()
+        let row = div()
             .id("header")
             .flex()
             .items_center()
@@ -756,9 +733,6 @@ impl Shell {
                         )
                     }),
             );
-        if bp != layout::Breakpoint::Narrow {
-            row = row.child(self.project_chip(palette, cx));
-        }
         row.child(div().flex_1())
             // v6: сворачивание навигации и инспектора кнопками шапки
             // (на Narrow навигация — нижняя полоса, рейл не нужен).
@@ -951,91 +925,6 @@ impl Shell {
                         row.child(div().text_size(font(1)).child(theme_label(self.theme)))
                     }),
             )
-    }
-
-    /// Кнопка проекта в шапке: имя и «▾»; клик открывает список проектов.
-    fn project_chip(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("project-open")
-            .role(gpui_kit::Role::Button)
-            .test_support()
-            .track_focus(&self.alloc_focus(cx, "project-open"))
-            .aria_label(format!("Проект: {}", self.project_name()))
-            .flex()
-            .items_center()
-            .gap(step(1))
-            .px(step(2))
-            .py(step(1))
-            .border_1()
-            .border_color(gpui_color(palette.line))
-            .cursor_pointer()
-            .hover(|style| style.border_color(gpui_color(palette.muted)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.project_open = !this.project_open;
-                cx.notify();
-            }))
-            .child(div().text_size(font(1)).child(self.project_name()))
-            .child(
-                div()
-                    .text_size(font(0))
-                    .text_color(gpui_color(palette.muted))
-                    .child("▾"),
-            )
-    }
-
-    /// Список проектов под шапкой (выбор контекста, UIX §1).
-    fn project_menu(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div()
-            .id("project-menu")
-            .test_support()
-            .absolute()
-            .top(px(layout::HEADER_PX))
-            .left(px(16.))
-            .w(px(240.))
-            .flex()
-            .flex_col()
-            .gap(step(1))
-            .p(step(2))
-            .bg(gpui_color(palette.surface))
-            .border_1()
-            .border_color(gpui_color(palette.line))
-            .shadow_lg();
-        for (i, project) in self.facade.projects().projects.iter().enumerate() {
-            let name = project.name.clone();
-            let pick = name.clone();
-            let selected = project.name == *self.selected_project;
-            let fg = if selected {
-                palette.text
-            } else {
-                palette.muted
-            };
-            list = list.child(
-                div()
-                    .id(format!("project-{i}"))
-                    .role(gpui_kit::Role::Button)
-                    .test_support()
-                    .track_focus(&self.alloc_focus(cx, &format!("project-{name}")))
-                    .aria_label(name.clone())
-                    .px(step(2))
-                    .py(step(1))
-                    .text_size(font(1))
-                    .text_color(gpui_color(fg))
-                    .bg(gpui_color(if selected {
-                        palette.bg2
-                    } else {
-                        palette.surface
-                    }))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(gpui_color(palette.bg2)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_project = SharedString::from(pick.clone());
-                        this.project_open = false;
-                        cx.notify();
-                    }))
-                    .child(name),
-            );
-        }
-        list
     }
 
     // ── Навигация ──
@@ -3914,9 +3803,6 @@ impl Render for Shell {
             root = root.child(self.bottom_nav(palette, cx));
         }
         root = root.child(self.status_bar(palette, bp));
-        if self.project_open {
-            root = root.child(self.project_menu(palette, cx));
-        }
         if self.palette_open {
             root = root.child(self.command_palette(palette, cx));
         }

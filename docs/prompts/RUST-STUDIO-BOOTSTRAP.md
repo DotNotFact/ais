@@ -5,7 +5,7 @@
 **НАЧНИ ЗДЕСЬ (холодный старт, по порядку):**
 1. Рабочая папка — `D:\AI\studio-rs` (создай на фазе 0). **В корне `D:\AI` ничего не создавай и ничего не перезаписывай** — в частности не трогай `D:\AI\CLAUDE.md` и `D:\AI\.claude\agents\`: это живой харнес C#-студии; этот промпт строит новый харнес внутри studio-rs (hb п.1: «создай AGENTS.md ДЛЯ studio-rs», не для `D:\AI`).
 2. Фаза 0 = `<harness_bootstrap>` (пп. 1–11) + DoD «0 Харнес» из C.7; порядок исполнения — `<order_of_work>`. Это единственная фаза 0: Приложение D — референс архитектуры, в скоуп порта studio-rs НЕ входит (D.3 «harness validate» — цель будущего ai-harness, не DoD studio-rs).
-3. Источники (PDF, Котик.txt, istok `D:\Projects\GitLab\istok`, last-tank) — справочные: файла нет — пиши `UNKNOWN:`/`ASSUMPTIONS:` (REPORT.md) и продолжай, фазу не останавливай.
+3. Источники (PDF, Котик.txt, project `D:\Projects\GitLab\project`, last-tank) — справочные: файла нет — пиши `UNKNOWN:`/`ASSUMPTIONS:` (REPORT.md) и продолжай, фазу не останавливай.
 4. Фазы на живом железе владельца (4 — движки, 10 — cutover): в чистом окружении их пункты DoD помечай SKIP с причиной «отложено до cutover» (SKIP ≠ PASS), движки без владельца не запускай (правило 2 CLAUDE.md).
 
 <role>
@@ -113,4 +113,4 @@
 - Бюджет и правила тимлида — `<time_budget>` (ИИ-часы, декомпозиция, правило улучшения, стоп-бюджет 90%/100%).
 - Стартовые артефакты и DoD по фазам — Приложение C: C.1 verify.ps1 (включая size-гейт и счётчик красных прогонов), C.2 hydrate.ps1, C.3 START/STOP, C.4 AGENTS.md, C.5 pixel.json, C.6 parity-map, C.7 DoD по фазам (+ SKIP-правило для живого железа).
 - Харнес v2 (куда харнес эволюционирует после порта) — Приложение D: D.0–D.8; Приложения A/B и D.9 — архив источников, не рабочие инструкции.
-- Источники: PDF `D:\AI\.strata\attachments\Local AI IDE & Studio.pdf`; Котик.txt `C:\Users\DotNotFact\Desktop\Котик.txt`; istok `D:\Projects\GitLab\istok`; референсы кода (StreamTube, gpui-kit, herdr, RustCord) — мастер, строки 12–14.
+- Источники: PDF `D:\AI\.strata\attachments\Local AI IDE & Studio.pdf`; Котик.txt `C:\Users\DotNotFact\Desktop\Котик.txt`; project `D:\Projects\GitLab\project`; референсы кода (StreamTube, gpui-kit, herdr, RustCord) — мастер, строки 12–14.

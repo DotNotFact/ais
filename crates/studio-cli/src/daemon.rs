@@ -363,7 +363,7 @@ mod tests {
         let path = daemon.settings.app_dir().join("projects.json");
         let text = std::fs::read_to_string(&path)?;
         let reg = studio_core::projects::parse_registry(&text)?;
-        assert_eq!(reg.projects.len(), 3, "general/istok/ponial");
+        assert_eq!(reg.projects.len(), 3, "general/project/ponial");
         assert_eq!(reg.projects[0].id, "general");
         Ok(())
     }

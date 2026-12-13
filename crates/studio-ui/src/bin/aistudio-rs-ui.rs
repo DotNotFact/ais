@@ -5,7 +5,7 @@
 //! пользователю (в библиотеке паник нет).
 
 fn main() {
-    if let Err(err) = studio_ui::run(studio_ui::DEFAULT_PROJECT) {
+    if let Err(err) = studio_ui::run() {
         eprintln!("{err}");
         std::process::exit(1);
     }

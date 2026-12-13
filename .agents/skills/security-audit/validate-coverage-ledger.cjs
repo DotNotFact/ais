@@ -234,7 +234,7 @@ function preflightJsonText(contents) {
     return character === " " || character === "\t" || character === "\r" || character === "\n";
   }
 
-  function isTokenDelimiter(character) {
+  function isDelimiterChar(character) {
     return isWhitespace(character) || character === "," || character === ":" ||
       character === "[" || character === "]" || character === "{" ||
       character === "}" || character === "\"";
@@ -276,7 +276,7 @@ function preflightJsonText(contents) {
       container.state = container.type === "array" ? "value" : "key";
     } else {
       beginValue();
-      while (index + 1 < contents.length && !isTokenDelimiter(contents[index + 1])) index++;
+      while (index + 1 < contents.length && !isDelimiterChar(contents[index + 1])) index++;
     }
   }
 

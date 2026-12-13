@@ -731,7 +731,7 @@ impl ComfyClient {
                     }
                 }
                 () = cancel.cancelled() => {
-                    // только своя задача: чужую (очередь Истока) не трогаем (C# L298–304)
+                    // только своя задача: чужую (очередь проекта) не трогаем (C# L298–304)
                     self.cleanup(prompt_id).await;
                     return Err(ComfyError::Cancelled);
                 }

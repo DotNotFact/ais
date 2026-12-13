@@ -1,7 +1,7 @@
 //! Классификация процесса → роль студии (паритет Procs.cs:53–71; роли — parity-map:143).
 //!
-//! 11 ролей: `ComfyUI` / Озвучка / Тест голоса / Python / Ollama / Очередь Истока /
-//! Меню Истока / Blender / Node-Remotion / ffmpeg / AI Studio. Порядок проверок —
+//! 11 ролей: `ComfyUI` / Озвучка / Тест голоса / Python / Ollama / Очередь (legacy) /
+//! Меню (legacy) / Blender / Node-Remotion / ffmpeg / AI Studio. Порядок проверок —
 //! семантика (первое совпадение побеждает): правило «Python из `AiRoot`» стоит ПОСЛЕ
 //! точных правил `ComfyUI`/TTS, иначе python.exe из `D:\AI` с `ComfyUI\main.py` в
 //! командной строке стал бы «Python» вместо «`ComfyUI`».
@@ -23,14 +23,14 @@ pub enum Role {
     VoiceOver,
     /// `python.exe` из `tts-cosyvoice`/`tts-chatterbox` — сравнение голосов.
     VoiceTest,
-    /// `python.exe` из `AiRoot` — скрипт студии (возможно, задача очереди Истока).
+    /// `python.exe` из `AiRoot` — скрипт студии (возможно, задача legacy-очереди).
     Python,
     /// `ollama*` — сервер/раннер/значок трее.
     Ollama,
-    /// `pwsh.exe worker.ps1` — ролики Истока.
-    IstokQueue,
-    /// `pwsh.exe studio\studio.ps1` — меню Истока.
-    IstokMenu,
+    /// `pwsh.exe worker.ps1` — legacy-очередь роликов.
+    LegacyQueue,
+    /// `pwsh.exe studio\studio.ps1` — меню legacy-студии.
+    LegacyMenu,
     /// `blender.exe` — рендер 3D.
     Blender,
     /// `node.exe` с remotion/d:\ai/petprojects — монтаж motion-роликов.
@@ -51,8 +51,8 @@ impl Role {
             Self::VoiceTest => "Тест голоса",
             Self::Python => "Python",
             Self::Ollama => "Ollama",
-            Self::IstokQueue => "Очередь Истока",
-            Self::IstokMenu => "Меню Истока",
+            Self::LegacyQueue => "Очередь (legacy)",
+            Self::LegacyMenu => "Меню (legacy)",
             Self::Blender => "Blender",
             Self::NodeRemotion => "Node/Remotion",
             Self::Ffmpeg => "ffmpeg",
@@ -73,8 +73,8 @@ pub const fn describe(role: Role) -> &'static str {
         Role::VoiceTest => "сравнение голосов (CosyVoice/Chatterbox)",
         Role::Python => "скрипт из папки студии",
         Role::Ollama => "сервер переписчика (ждёт запросов)",
-        Role::IstokQueue => "ролики Истока",
-        Role::IstokMenu => "меню Истока",
+        Role::LegacyQueue => "legacy-очередь роликов",
+        Role::LegacyMenu => "меню legacy-студии",
         Role::Blender => "рендер 3D",
         Role::NodeRemotion => "монтаж motion-роликов",
         Role::Ffmpeg => "склейка/кодирование видео",
@@ -123,7 +123,7 @@ pub fn classify(info: &ProcInfo, ai_root: &str) -> Option<(Role, &'static str)> 
         if !ai_root.is_empty() && exe.starts_with(&ai_root.to_lowercase()) {
             return Some((
                 Role::Python,
-                "скрипт из папки студии (может быть задачей очереди Истока)",
+                "скрипт из папки студии (может быть задачей legacy-очереди)",
             ));
         }
         return None;
@@ -139,13 +139,16 @@ pub fn classify(info: &ProcInfo, ai_root: &str) -> Option<(Role, &'static str)> 
         };
         return Some((Role::Ollama, what));
     }
-    // Procs.cs:64–65 — worker.ps1 (очередь) и studio.ps1 (меню) Истока.
+    // Procs.cs:64–65 — worker.ps1 (очередь) и studio.ps1 (меню) legacy-студии.
     if name == "pwsh.exe" {
         if cmd.contains("worker.ps1") {
-            return Some((Role::IstokQueue, "studio\\worker.ps1 — ролики Истока"));
+            return Some((
+                Role::LegacyQueue,
+                "studio\\worker.ps1 — legacy-очередь роликов",
+            ));
         }
         if cmd.contains("studio\\studio.ps1") {
-            return Some((Role::IstokMenu, "studio\\studio.ps1"));
+            return Some((Role::LegacyMenu, "studio\\studio.ps1"));
         }
         return None;
     }
@@ -238,7 +241,7 @@ mod tests {
                     r"pwsh -File D:\AI\studio\worker.ps1",
                     r"C:\Windows\System32\WindowsPowerShell\v1.0\pwsh.exe",
                 ),
-                Role::IstokQueue,
+                Role::LegacyQueue,
             ),
             (
                 info(
@@ -246,7 +249,7 @@ mod tests {
                     r"pwsh -File D:\AI\studio\studio.ps1",
                     r"C:\Windows\System32\WindowsPowerShell\v1.0\pwsh.exe",
                 ),
-                Role::IstokMenu,
+                Role::LegacyMenu,
             ),
             (
                 info(
@@ -409,8 +412,8 @@ mod tests {
             Role::VoiceTest,
             Role::Python,
             Role::Ollama,
-            Role::IstokQueue,
-            Role::IstokMenu,
+            Role::LegacyQueue,
+            Role::LegacyMenu,
             Role::Blender,
             Role::NodeRemotion,
             Role::Ffmpeg,
@@ -427,8 +430,8 @@ mod tests {
                 "Тест голоса",
                 "Python",
                 "Ollama",
-                "Очередь Истока",
-                "Меню Истока",
+                "Очередь (legacy)",
+                "Меню (legacy)",
                 "Blender",
                 "Node/Remotion",
                 "ffmpeg",

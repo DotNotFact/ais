@@ -142,7 +142,7 @@ pub struct Settings {
     pub code_font: String,
     /// Файл ударений в tools\ (его же читает `tools\russian_stress.py`). Имя историческое,
     /// у владельца задано в settings.json (C# Settings.cs:38–39; паритет: реальное значение —
-    /// «`stress_istok.json`», parity-map:155).
+    /// «`stress_project.json`», parity-map:155).
     pub stress_dict_file: String,
     /// Remotion-шаблон уроков (данные проекта Ponial — вне D:\AI по правилу владельца;
     /// C# Settings.cs:37,40).
@@ -841,7 +841,7 @@ mod tests {
         assert_eq!(s.auto_clean_days, 7);
         assert_eq!(s.code_font, r"C:\Windows\Fonts\CascadiaMono.ttf");
         assert_eq!(
-            s.stress_dict_file, "stress_istok.json",
+            s.stress_dict_file, "stress_project.json",
             "parity-map:155 — значение владельца, не дефолт C#"
         );
         assert_eq!(

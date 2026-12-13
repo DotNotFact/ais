@@ -15,7 +15,7 @@
 //! таймауты, пороги VRAM/Health, лимит bulk очереди 500), не хардкод в коде (AGENTS.md:30).
 //!
 //! Задача 3.5 — реестр проектов: [`projects`] (Projects.cs, 195 строк; parity-map:106,153):
-//! записи реестра (`projects::Project`), Seed («никакого Istok в коде ядра»), резолв
+//! записи реестра (`projects::Project`), Seed («никакого Project в коде ядра»), резолв
 //! ([`projects::find`]/[`projects::resolve`]/[`projects::state`]), корни для окна
 //! ([`projects::roots`]), бренды/стили/голоса, мутации ([`projects::add`]/[`projects::update`]/
 //! [`projects::activate`]/[`projects::delete`] — сообщения дословно C#). [`projects::prompt_path`]

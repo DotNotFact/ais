@@ -20,7 +20,7 @@ pub fn to_plus(value: &str) -> Option<String> {
         v.remove(pos);
         v.insert(pos - 1, '+');
     } else if !v.contains(&'+') {
-        // CAPS: заглавные гласные; >1 — оставляем не первую («ИстОк»: первая
+        // CAPS: заглавные гласные; >1 — оставляем не первую (первая
         // заглавная — начало предложения, не ударение).
         let mut caps: Vec<usize> = v
             .iter()
@@ -112,9 +112,9 @@ mod tests {
         assert_eq!(to_plus("сенс+орный").as_deref(), Some("сенс+орный"));
         assert_eq!(to_plus("сенсОрный").as_deref(), Some("сенс+орный"));
         assert_eq!(to_plus("сенсо\u{301}рный").as_deref(), Some("сенс+орный"));
-        // Без ударения — None; две заглавные в начале («ИстОк» первая — начало).
+        // Без ударения — None; две заглавные гласные (первая — начало слова).
         assert_eq!(to_plus("сенсорный"), None);
-        assert_eq!(to_plus("ИстОк").as_deref(), Some("ист+ок"));
+        assert_eq!(to_plus("ОстровА").as_deref(), Some("остров+а"));
         assert_eq!(
             to_plus("АКАДЕМИЯ"),
             None,

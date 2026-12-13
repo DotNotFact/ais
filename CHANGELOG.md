@@ -5,8 +5,11 @@
 
 ## [Unreleased]
 
+### Изменено
+- **Нейтральность к именованным проектам: scrub упоминаний и удаление селектора из шапки** (13.12.2026). Seed-проект с именем конкретного внешнего проекта заменён нейтральным brand (id/name/topicMatch; тесты переведены на него, фикстура projects.json синхронна, паритет C# seed осознанно разойдён); роли классификатора переименованы в LegacyQueue/LegacyMenu; project-чип и меню проектов удалены из header окна (внутренний контекст выбранного проекта для создания/инспектора сохранён), поле `project` и `project_name()` удалены как мёртвые; остальные упоминания в коде/доках/тестах заменены нейтральными формулировками. `git grep -i` по репозиторию — 0 совпадений.
+
 ### Исправлено
-- **Очередь: откат всех мутаторов при сбое save; Tab-доступность окна; nursery `redundant_clone` (12.12.2026, волна 6).** `load`/`mark_running`/`mark_done(_files)`/`mark_error`/`set_hold`/`start`/`pause`/`resume_item`/`try_claim`/`move_item`/`remove`/`clear_finished`: снапшот + `save_locked` + откат при Err (как add/cancel/edit); тесты `.tmp`-каталогом на set_hold/remove/mark_done/try_claim. Окно: `track_focus` у всех хелперов кнопок/чипов и точечных контролов (пул `alloc_focus` по порядку рендера) — Tab/Shift+Tab по всем разделам, Enter/Space активируют; палитра Ctrl+K с ↑↓/Enter и Esc-возвратом фокуса; F5 перечитывает снимок (`cx.notify`); +8 headless-тестов. Чек-лист selftest пересчитан по коду: **covered 120 / deferred 0 / n/a 5** (#74 — сырой ассерт `items[2].file is null` в review_test; продакшн-путь оказался чист). Линт `redundant_clone` включён в workspace после фикса всех срабатываний.
+- **Очередь: откат всех мутаторов при сбое save; Tab-доступность окна; nursery `redundant_clone` (12.12.2026, волна 6).** `load`/`mark_running`/`mark_done(_files)`/`mark_error`/`set_hold`/`start`/`pause`/`resume_item`/`try_claim`/`move_item`/`remove`/`clear_finished`: снапшот + `save_locked` + откат при Err (как add/cancel/edit); тесты `.tmp`-каталогом на set_hold/remove/mark_done/try_claim. Окно: `track_focus` у всех хелперов кнопок/чипов и точечных контролов (пул `alloc_focus` по стабильным ключам контролов) — Tab/Shift+Tab по всем разделам, Enter/Space активируют; палитра Ctrl+K с ↑↓/Enter и Esc-возвратом фокуса; F5 перечитывает снимок (`cx.notify`); +8 headless-тестов. Чек-лист selftest пересчитан по коду: **covered 120 / deferred 0 / n/a 5** (#74 — сырой ассерт `items[2].file is null` в review_test; продакшн-путь оказался чист). Линт `redundant_clone` включён в workspace после фикса всех срабатываний.
 - **Очередь: откат cancel/edit без окна гонки, таймаут мостов, песочница корня диска, `ensure_dirs` CLI (12.12.2026).** `save` раздвоён на `save_locked` под удержанным замком: мутация + запись + откат — одна критическая секция для `add`/`cancel`/`edit` (откат по свежему id/полям не топчет чужую успешную правку); тесты путей ошибок без моков — каталог `.tmp` и непустой каталог `.bak` для очереди и фасада (`cancel_`/`edit_rolls_back_when_save_fails`, `cancel_returns_queue_error_when_tmp_unwritable`, `bulk_pause_returns_queue_error_when_tmp_unwritable`). Таймаут HTTP-мостов (MCP/ACP/CLI) = `max(api_timeout_sec, api_handler_timeout_sec) + 2 с` с нормализацией сервера (паритет C# Mcp.cs:15 — 30 с; раньше клиент сдавался на 5 с при живом обработчике и задаче, риск дубля); серверные сокетные 5 с не тронуты. `sandbox::under`: корень-диск и UNC-шара по C#-канону TrimEnd+sep (+ fail-closed guard пустого после среза корня). CLI `ps`/`free`/`plugins`/`selftest` зовут `Settings::ensure_dirs` при старте (закрыт остаток TODO 3.4; lab/make/mcp/acp/демон звали ранее).
 - **WS-харнес: независимый оракул accept-key (12.12.2026).** Тест-сервер studio-media больше не зовёт продовый `ws_accept_key`: своя реализация SHA-1 (RFC 3174, кольцевой буфер) и base64 (RFC 4648, битовый аккумулятор) в `tests/common/mod.rs` с самопроверкой векторами RFC 6455 §1.3 и RFC 3174 — сломанный accept-key теперь краснеет на интеграционных WS-тестах (known-bugs «харнесс WS цикличность» закрыт).
 - **Очередь: откат push при сбое save и закрепление projectId (12.12.2026).** `JobQueue::add` при ошибке `save()` откатывает push в памяти (контракт Err сохранён, в отличие от проглатывания save-ошибок в C# — decisions.md; тест `add_rolls_back_when_save_fails` техникой «файл-блокатор»). `load` закрепляет `projectId` восстановленного job в payload недостающего ключа (Queue.cs:90; тест `load_pins_project_id_into_payload`). Тесты-дыры media закрыты: межстрочный idle-таймаут `llm.chat` после первого кадра (`chat_idle_line_timeout_after_first_chunk`) и параллельный `put_input` с разными mtime (`put_input_parallel_distinct_mtimes_distinct_names`; mtime выставляется write-хэндлом — Windows не даёт read-only).
@@ -94,7 +97,7 @@
 - **CLI `ps` и `free`/`stop` (12.12.2026).** `ps` — таблица студийных процессов
   и видеопамяти на studio-proc (паритет C# `ShowProcs`, Program.cs:1163);
   `free`/`stop` — выгрузка моделей Ollama/ComfyUI + закрытие ComfyUI/Озвучки
-  (`FreeAll`, Program.cs:1206), очередь Истока не трогается. studio-proc
+  (`FreeAll`, Program.cs:1206), очередь проекта не трогается. studio-proc
   подключён к cli (ui/api его по-прежнему не видят).
 - **Живой health «Что работает» (12.12.2026).** Снимок приносит cli-refresher
   поверх studio-proc и кладёт в фасад (граница api→proc сохранена): GPU
@@ -684,7 +687,7 @@
 - Фаза 3 (задача 3.5, studio-core): реестр проектов — корни песочницы, бренды, стили.
   `projects.rs` (1633 строк): `Project` (12 полей дословно Projects.cs:8–11/24–30),
   `ProjectRegistry {active, projects}`, `seed` (19–32; пути бренда из Settings — «никакого
-  Istok в коде ядра», parity-map:153), `parse_registry`/`load_registry` (json5 + BOM; ветки
+  Project в коде ядра», parity-map:153), `parse_registry`/`load_registry` (json5 + BOM; ветки
   C# Root(): битый/отсутствующий → Seed, тест 6 битых входов), `resolve` (дословно
   SelfTest.cs:438–440: явный id → тема → активный → первый → Seed general), `state`/`find`
   (ASCII-фолдинг), `add`/`update`/`activate`/`delete` + валидация (сообщения дословно

@@ -96,10 +96,10 @@ fn real_projects_json_via_public_api() {
     assert_eq!(reg, seed(&Settings::default()));
     // Резолв — SelfTest.cs:438–440.
     assert_eq!(resolve(&reg, None, "Ponial").id, "ponial");
-    let istok = resolve(&reg, None, "Istok/Реклама");
-    assert_eq!(istok.id, "istok");
-    assert!(brand(Some(istok.as_ref())));
-    assert_eq!(resolve(&reg, Some("ponial"), "Istok").id, "ponial");
+    let project = resolve(&reg, None, "Brand/Реклама");
+    assert_eq!(project.id, "brand");
+    assert!(brand(Some(project.as_ref())));
+    assert_eq!(resolve(&reg, Some("ponial"), "Brand").id, "ponial");
     // Корни окна (Projects.cs:107–113): в реальном реестре outputRoot пуст у всех — общая
     // OutputRoot.
     assert_eq!(

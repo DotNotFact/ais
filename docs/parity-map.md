@@ -113,7 +113,7 @@
 | Claude.cs | 108 | Переписчик через Claude Code CLI (claude -p) | studio-media | 6 |
 | Voices.cs | 103 | Реестр голосов app\voices\<id>.json | studio-core | 1 |
 | Procs.cs | 110 | «Диспетчер задач» студии (WMI Win32_Process, nvidia-smi) | studio-proc | 6 |
-| Dict.cs | 118 | Словарь ударений/замен озвучки (stress_istok.json) | studio-core + studio-media | 1 |
+| Dict.cs | 118 | Словарь ударений/замен озвучки (stress_project.json) | studio-core + studio-media | 1 |
 | Telemetry.cs | 69 | История запусков app\runs\*.json, классификация сбоев | studio-core | 6 |
 | QueueOps.cs | 72 | Bulk-операции (голос/пауза/снять паузу) у не начатых, лимит 500 | studio-queue | 2 |
 | Shell.cs | 64 | Консоль по требованию (AttachConsole) + значок в трее | studio-ui | 10 |
@@ -140,7 +140,7 @@
 - durationInFrames = ceil(ms/1000×fps): НЕ ТОЧНО (LTX получает Duration.value в секундах, кадры считает граф «Math Expression (fps)»; Lesson.cs — Math.Round при Fps=30, не ceil).
 - TTS-сплит по эмоциям calm/whisper/intense: НЕТ (сплит по фразам voice.md; эмоция лишь через --instruct) — пробел паритета с матрицей.
 
-**Procs (studio-proc).** В C# НЕТ: Job Objects, PID-файлов, watchdog, Get-NetTCPConnection — защита от сирот лишь косвенная (ShellExecute). Rust studio-proc обязан добавить всё по стандарту windows-proc (0 сирот); детект портов 8188/11434/8190 — через Get-NetTCPConnection. Роли Classify: ComfyUI / Озвучка / Тест голоса / Python / Ollama / Очередь Истока / Меню Истока / Blender / Node-Remotion / ffmpeg / AI Studio.
+**Procs (studio-proc).** В C# НЕТ: Job Objects, PID-файлов, watchdog, Get-NetTCPConnection — защита от сирот лишь косвенная (ShellExecute). Rust studio-proc обязан добавить всё по стандарту windows-proc (0 сирот); детект портов 8188/11434/8190 — через Get-NetTCPConnection. Роли Classify: ComfyUI / Озвучка / Тест голоса / Python / Ollama / Очередь проекта / Меню проекта / Blender / Node-Remotion / ffmpeg / AI Studio.
 
 **Health-пороги (вынести в конфиг).** Видеопамять warn >45% total без генерации; Температура bad ≥84°C / warn ≥78°C (+троттлинг reasons & ~0x5); Память bad <4 / warn <8 ГБ; Диск bad <15 / warn <40 ГБ; Прогресс bad при тишине >120 с (stage≥3: видео 300 с, иначе 150 с). Кэш CheckAsync 3 с. Порога 14,4 в Health нет.
 
@@ -150,9 +150,9 @@
 
 **Lab (песочница промптов).** promote — единственная команда, меняющая производственные промпты; требует B>A и B>0; бэкап в labs\backups; rollback — последний бэкап, цель отката только внутри app\prompts/плагинов (защита от ..\..\x). Кандидаты app\labs\prompts\<имя>.vN.md; кейсы app\labs\cases.json.
 
-**Projects (корни песочницы).** Реестр app\projects.json {active, projects[]}; Seed: general («Общий»), istok (brand=true, brandBriefFile=D:\AI\studio\brand.md, brandGenFile=app\prompts\brand_gen.md, topicMatch istok/исток), ponial (lessonVideoDir). Roots = OutputRoot + outputRoot проектов. «Никакого Istok в коде ядра» — всё в реестре. PromptPath: promptsDir проекта важнее app\prompts.
+**Projects (корни песочницы).** Реестр app\projects.json {active, projects[]}; Seed: general («Общий»), project (brand=true, brandBriefFile=D:\AI\studio\brand.md, brandGenFile=app\prompts\brand_gen.md, topicMatch project/проект), ponial (lessonVideoDir). Roots = OutputRoot + outputRoot проектов. «Никакого Project в коде ядра» — всё в реестре. PromptPath: promptsDir проекта важнее app\prompts.
 
-**Settings.** Все числа только в app\settings.json (AGENTS.md). Производные [JsonIgnore]: AppDir/ComfyDir/ComfyRoot/ComfyPython/TtsPython/OutputRoot/LogDir/RunsDir/QueueFile/ComfyWorkflowsDir. Порт 8190 НЕ в Settings (Dashboard.cs:66). Реальный settings.json = дефолты, кроме StressDictFile=«stress_istok.json». Ключи: AiRoot=D:\AI, ComfyUrl=:8188, OllamaUrl=:11434, LlmModel=gemma4:12b, LlmTemperature=0.4, Ffmpeg=ShareX, ComfyStartTimeoutSec=600, RewriteMode=auto, ClaudeModel=claude-fable-5-1, ClaudeEffort=max, DefaultCount=2, TtsPrep=true, AutoJudge=true, AutoCleanDays=7, CodeFont=CascadiaMono, LessonVideoDir=…\Ponial\lesson-video, BlenderExe=…\Blender52\…blender.exe.
+**Settings.** Все числа только в app\settings.json (AGENTS.md). Производные [JsonIgnore]: AppDir/ComfyDir/ComfyRoot/ComfyPython/TtsPython/OutputRoot/LogDir/RunsDir/QueueFile/ComfyWorkflowsDir. Порт 8190 НЕ в Settings (Dashboard.cs:66). Реальный settings.json = дефолты, кроме StressDictFile=«stress_project.json». Ключи: AiRoot=D:\AI, ComfyUrl=:8188, OllamaUrl=:11434, LlmModel=gemma4:12b, LlmTemperature=0.4, Ffmpeg=ShareX, ComfyStartTimeoutSec=600, RewriteMode=auto, ClaudeModel=claude-fable-5-1, ClaudeEffort=max, DefaultCount=2, TtsPrep=true, AutoJudge=true, AutoCleanDays=7, CodeFont=CascadiaMono, LessonVideoDir=…\Ponial\lesson-video, BlenderExe=…\Blender52\…blender.exe.
 
 **Telemetry.** Kind (порядок проверок = семантика): oom | disconnected | reject | node | disk | llm | ffmpeg | blender | timeout | other. «нет места на диске» → disk даже с «модель» в тексте; голая CUDA/HIP-ошибка → node не oom. Retryable: oom/disconnected/timeout. catch {} — история не роняет генерацию. Refine.cs зависит от тех же runs-файлов.
 

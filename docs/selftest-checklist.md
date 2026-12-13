@@ -126,7 +126,7 @@ SelfTest.cs использует поля Settings (пути), но поведе
 | # | Проверка | Статус | Rust-тест / причина |
 |---|----------|---------|---------------------|
 | 91 | проект по теме: «Пониал» → ponial | covered | selftest.rs `projects_test` + projects.rs: resolve_verbatim_selftest_438_440 (SelfTest.cs:438–440) |
-| 92 | Istok/«Реклама» → istok с брендом | covered | selftest.rs `projects_test` + projects.rs: resolve_verbatim_selftest_438_440 (id=istok + brand) |
+| 92 | Project/«Реклама» → project с брендом | covered | selftest.rs `projects_test` + projects.rs: resolve_verbatim_selftest_438_440 (id=project + brand) |
 | 93 | явный проект главнее темы | covered | selftest.rs `projects_test` + projects.rs: resolve_verbatim_selftest_438_440; build_job.rs: project_resolution_explicit_then_topic_match_then_active |
 | 94 | пустое имя / относительный путь — отказ | covered | selftest.rs `projects_test` (add пустого имени и относительного пути — Err); projects.rs: validate_verbatim_messages_and_order, add_slug_trim_collision_and_fields |
 | 95–96 | конспект «★ Важно» без потери конца | covered | selftest.rs `lesson_condense_test`: >60 000 → <30 000 знаков, «КОНЕЦ-СЦЕНАРИЯ» и «## Раздел 12» целы; короткий неизменён; lesson.rs: condense_keeps_headings_and_scenario |
@@ -300,7 +300,7 @@ SelfTest.cs использует поля Settings (пути), но поведе
 | # | Проверка | Якорь | Модуль | Тип | Дословное сообщение |
 |---|----------|-------|--------|-----|---------------------|
 | 91 | тема «Ponial» → проект ponial | 438 | studio-core | integration | «тема Ponial не нашла проект Ponial» |
-| 92 | «Istok/Реклама» → istok с брендом | 439 | studio-core | integration | «тема Istok не дала проект с брендом» |
+| 92 | «Project/Реклама» → project с брендом | 439 | studio-core | integration | «тема Project не дала проект с брендом» |
 | 93 | явный проект главнее темы | 440 | studio-core | integration | «явный проект не главнее темы» |
 | 94 | пустое имя / относительный путь отклонены | 441 | studio-core | integration | «кривой проект принят» |
 | 95 | конспект >60 000 → <30 000 знаков, «КОНЕЦ-СЦЕНАРИЯ» и «## Раздел 12» целы | 447 | studio-core | integration | «конспект: {a} → {b}, конец потерян» |
@@ -366,7 +366,7 @@ SelfTest.cs использует поля Settings (пути), но поведе
 4. Ollama — живой HTTP-сервис (64–67), без него SKIP.
 5. `--full`: `Process.Start(Environment.ProcessPath, "--no-window")` (597) + HTTP на Dashboard.Url с Origin `http://localhost:8190` (79–80) — привязка к Windows-процессу и дашборду.
 6. `JobQueue.ResetForTest()` — глобальное статическое состояние очереди (413, 427, 432, 462, 486, 495, 500); в Rust — явный reset/очередь на тест.
-7. ProjectsTest читает РЕАЛЬНЫЙ реестр проектов (Ponial, Istok с брендом, 438–440) — в тестах нужен фиктивный реестр.
+7. ProjectsTest читает РЕАЛЬНЫЙ реестр проектов (Ponial, Project с брендом, 438–440) — в тестах нужен фиктивный реестр.
 8. BulkTest требует голос с подключённым движком в библиотеке (Voices.List, 406), иначе SKIP.
 9. Mesh/Refine: рецепт mesh с уровнями обязателен; классы нод ComfyUI (DecimateMesh, BakeNormalMapFromMesh, RemeshMesh, LoadImage) и константы UDF-ремеша (512 / band 4 / drop_inverted, 178–182) — специфика графа.
 10. FilmTest: gate (SemaphoreSlim) имитирует видеокарту; контракт PauseAfterStep / PausedException / «стоп сейчас» — часть пайплайна.

@@ -1198,7 +1198,7 @@ impl McpServer {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "title": { "type": "string", "description": "Короткий заголовок: «Голос для рекламы Истока»" },
+                        "title": { "type": "string", "description": "Короткий заголовок: «Голос для рекламы проекта»" },
                         "question": { "type": "string", "description": "Что решить: «Какой диктор звучит естественнее?»" },
                         "from": { "type": "string", "description": "Кто спрашивает (имя сессии/агента)" },
                         "round": { "type": "integer", "description": "Номер прогона (1 — первый)" },

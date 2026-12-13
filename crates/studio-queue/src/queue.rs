@@ -1571,14 +1571,14 @@ mod tests {
         fs::write(&q.file, doc.to_string()).expect("queue.json");
         q.load(&|payload: &Value| {
             let mut job = restore_ok(payload)?;
-            job.project_id = Some("istok".to_string());
+            job.project_id = Some("project".to_string());
             Ok(job)
         })
         .expect("load");
         let pinned = q.find("abc12345").expect("первая задача");
         assert_eq!(
             pinned.payload.get("projectId").and_then(Value::as_str),
-            Some("istok"),
+            Some("project"),
             "Queue.cs:90 — закреплён при загрузке"
         );
         let kept = q.find("def67890").expect("вторая задача");

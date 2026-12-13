@@ -16,9 +16,9 @@
       "lessonVideoDir": ""
     },
     {
-      "id": "istok",
-      "name": "Istok",
-      "folder": "D:\\Projects\\Local\\PetProjects\\Istok",
+      "id": "brand",
+      "name": "Brand",
+      "folder": "",
       "outputRoot": "",
       "defaultVoice": "",
       "style": "",
@@ -27,8 +27,7 @@
       "brandBriefFile": "D:\\AI\\studio\\brand.md",
       "brandGenFile": "D:\\AI\\app\\prompts\\brand_gen.md",
       "topicMatch": [
-        "istok",
-        "исток"
+        "brand"
       ],
       "lessonVideoDir": ""
     },

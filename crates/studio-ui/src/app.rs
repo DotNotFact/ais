@@ -19,9 +19,6 @@ use studio_api::read;
 
 use crate::Shell;
 
-/// Проект в шапке, пока вкладка «Создать» (6.1) не читает проекты из `ReadFacade`.
-pub const DEFAULT_PROJECT: &str = "Общий";
-
 /// Ширина окна, px. Начальная геометрия — утверждённое исключение (decisions.md 09.12.2026);
 /// смена значения требует обновления решения и теста `window_geometry_is_approved_exception`.
 pub const WINDOW_WIDTH_PX: f32 = 1280.0;
@@ -52,12 +49,12 @@ pub enum RunError {
 /// [`RunError::WindowNotOpened`] — защитная ветка: цикл завершился без замыкания запуска.
 /// Замыкание `Application::run` требует `'static`, поэтому исход несётся в общем
 /// [`OnceLock`](std::sync::OnceLock), а не в мутируемой локальной переменной.
-pub fn run(project: &str) -> Result<(), RunError> {
+pub fn run() -> Result<(), RunError> {
     // Модель вкладки «Создать» (задача 6.1b): фасад собирается одной сборкой приложения
     // (паритет старта демона, studio-cli daemon.rs:49–66); путь settings.json общий
     // с CLI (studio_api::read::default_settings_path — единственный источник).
     let facade = read::open_app(&read::default_settings_path());
-    run_with_facade(project, facade)
+    run_with_facade(facade)
 }
 
 /// Тот же запуск окна с готовым фасадом (cli-слой кладёт сюда фасад демона
@@ -66,8 +63,7 @@ pub fn run(project: &str) -> Result<(), RunError> {
 /// # Errors
 ///
 /// Те же, что у [`run`].
-pub fn run_with_facade(project: &str, facade: Arc<studio_api::ReadFacade>) -> Result<(), RunError> {
-    let project = project.to_owned();
+pub fn run_with_facade(facade: Arc<studio_api::ReadFacade>) -> Result<(), RunError> {
     let outcome = std::sync::Arc::new(std::sync::OnceLock::new());
     let outcome_for_app = std::sync::Arc::clone(&outcome);
     gpui_kit::application().run(move |cx: &mut App| {
@@ -79,7 +75,7 @@ pub fn run_with_facade(project: &str, facade: Arc<studio_api::ReadFacade>) -> Re
                 ..WindowOptions::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new(project.clone(), Arc::clone(&facade), window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(Arc::clone(&facade), window, cx)),
         ) {
             Ok(_) => {
                 // set() после первой записи возвращает ошибку — её намеренно нет:

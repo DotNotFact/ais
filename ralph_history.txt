@@ -168,7 +168,7 @@ size-gate ×2). Отклонения — decisions.md (записи 3.1–3.4); 
 (start/pause/▶/TryClaim/перечитывание при ▶); cargo-deny-гейт отложен (docs/deferred.md).
 
 Обновление 12:45: 3.5 Проекты — закоммичена (ecbcdef): реестр (12 полей дословно
-Projects.cs), seed из Settings («никакого Istok в коде ядра»), resolve SelfTest.cs:438–441,
+Projects.cs), seed из Settings («никакого Project в коде ядра»), resolve SelfTest.cs:438–441,
 PromptPath (связь с 3.1 — резолв вызывающая сторона, паттерн Program.cs:1269–1271),
 0 I/O в src (образец 3.2; диск — вызывающая сторона, RegistryLoad::Seed флаг);
 studio-core 138, workspace 182 (cli 9 + core 138 + queue 35); изолир. ревью 904dc190

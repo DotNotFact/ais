@@ -114,13 +114,13 @@ mod tests {
     #[test]
     fn groups_dedup_in_first_appearance_order() {
         let rows = vec![
-            row_in_group(QueueStatus::Known(KnownQueueStatus::Waiting), "Istok"),
+            row_in_group(QueueStatus::Known(KnownQueueStatus::Waiting), "Project"),
             row_in_group(QueueStatus::Known(KnownQueueStatus::Waiting), "House"),
-            row_in_group(QueueStatus::Known(KnownQueueStatus::Done), "Istok"),
+            row_in_group(QueueStatus::Known(KnownQueueStatus::Done), "Project"),
         ];
         assert_eq!(
             group_names(&rows),
-            vec!["Istok".to_owned(), "House".to_owned()]
+            vec!["Project".to_owned(), "House".to_owned()]
         );
         assert!(group_names(&[]).is_empty());
         // Фильтр: None — все; Some — только своя группа.
