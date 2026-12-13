@@ -421,28 +421,24 @@ mod tests {
     }
 
     #[test]
-    fn finding_settings_rewrite_drops_proc_keys_from_disk() {
-        // НАХОДКА для тимлида (cross-crate, нужно решение studio-core):
-        // `Settings::load` дописывает settings.json на диск, отбрасывая неизвестные
-        // ему ключи (studio-core 3.4: «дописывание новых полей»). Proc*-ключи владельца
-        // ВСЕЖДАЮТСЯ с диска при первом load. В памяти конфиг верный (ключи снимаются
-        // с диска ДО перезаписи — см. [`ProcConfig::load`]); но после первого запуска
-        // файл теряет Proc*-секцию — владелец должен вернуть ключи либо studio-core
-        // должен сохранять неизвестные поля при дописывании. Тест пинит ТЕКУЩЕЕ
-        // поведение: когда studio-core починят — тест покраснеет, и пин уберут.
-        let d = dir("rewrite-drops-proc");
+    fn settings_rewrite_keeps_proc_keys_from_disk() {
+        // Lossless round-trip studio-core (13.12.2026, паритет C# `_unknown`):
+        // неизвестные Settings ключи (Proc*-секция) переживают Load→Save — раньше
+        // перезапись их стирала (finding 3.4, закрыт). В памяти и на диске — значения владельца.
+        let d = dir("rewrite-keeps-proc");
         let file = d.join("settings.json");
         std::fs::write(&file, r#"{"WatchdogStallSec": 42, "StudioPort": 7777}"#)
             .expect("запись конфига");
         let cfg = ProcConfig::load(&file);
-        // В памяти — значения владельца (прочитаны ДО перезаписи):
         assert_eq!(cfg.watchdog_stall_sec, 42);
         assert_eq!(cfg.studio_port, 7777);
-        // На диске — Proc*-ключей больше нет (перезапись studio-core):
+        // Перезапись самим Settings::load (дописывание полей) ключи НЕ стирает:
+        let _ = studio_core::Settings::load(&file);
         let on_disk = std::fs::read_to_string(&file).expect("чтение файла");
         assert!(
-            !on_disk.contains("WatchdogStallSec") && !on_disk.contains("StudioPort"),
-            " Proc*-ключи выжили на диске — поведение изменилось, обнови тест/отчёт: {on_disk}"
+            on_disk.contains("\"WatchdogStallSec\": 42")
+                && on_disk.contains("\"StudioPort\": 7777"),
+            "Proc*-ключи должны переживать перезапись: {on_disk}"
         );
     }
 }

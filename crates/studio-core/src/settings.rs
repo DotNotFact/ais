@@ -89,8 +89,10 @@ pub const REWRITE_MODES: [&str; 4] = ["auto", "local", "web", "raw"];
 /// (parity-map:145 «вынести в конфиг»).
 ///
 /// Отсутствующие поля получают дефолты C# (контейнерный `#[serde(default)]` →
-/// `Settings::default()`). Неизвестные поля JSON игнорируются (как System.Text.Json
-/// по умолчанию). Имена — `PascalCase` (`rename_all`; реальный `settings.json` — `PascalCase`).
+/// `Settings::default()`). Неизвестные поля JSON при чтении игнорируются, но сохраняются
+/// для lossless-перезаписи ([`Settings::unknown_keys`] — паритет C# `_unknown`, 13.12.2026;
+/// раньше перезапись стирала чужие ключи — известный баг, закрыт).
+/// Имена — `PascalCase` (`rename_all`; реальный `settings.json` — `PascalCase`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
@@ -256,6 +258,11 @@ pub struct Settings {
     /// печатает это владельцу (C# `LoadWarning`, Settings.cs:84–85,101,109–111). Не сериализуется.
     #[serde(skip)]
     load_warning: Option<String>,
+    /// Неизвестные ключи исходного файла (lossless round-trip; паритет C# `_unknown`):
+    /// ключи других схем (Proc*, пользовательские) переживают Load→Save, значение
+    /// известного поля всегда побеждает. Не сериализуется сам — мерджится в `save`.
+    #[serde(skip)]
+    unknown_keys: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -319,6 +326,7 @@ impl Default for Settings {
             acp_permission_timeout_sec: 120,
             file_path: None,
             load_warning: None,
+            unknown_keys: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -460,6 +468,21 @@ impl Settings {
             // Формат: json5 (комментарии + trailing commas — C# Settings.cs:62–63).
             if let Ok(maybe) = json5::from_str::<Option<Self>>(&t) {
                 s = maybe.unwrap_or_default();
+                // Lossless: неизвестные ключи исходного текста — в unknown_keys (мерж при save).
+                if let Ok(serde_json::Value::Object(raw)) = json5::from_str::<serde_json::Value>(&t)
+                {
+                    let known: std::collections::HashSet<String> =
+                        match serde_json::to_value(Self::default()) {
+                            Ok(serde_json::Value::Object(m)) => {
+                                m.keys().map(|k| k.to_lowercase()).collect()
+                            }
+                            _ => std::collections::HashSet::new(),
+                        };
+                    s.unknown_keys = raw
+                        .into_iter()
+                        .filter(|(k, _)| !known.contains(&k.to_lowercase()))
+                        .collect();
+                }
             } else {
                 // C# Settings.cs:103–112: JsonException — битый файл молча не затираем:
                 // откладываем рядом, настройки — по умолчанию.
@@ -473,7 +496,7 @@ impl Settings {
         // C# Settings.cs:114–119: дописываем новые поля только когда файл реально устарел.
         // Ошибку сериализации (NaN/Infinity в памяти) и ошибки записи игнорируем — C#-овский
         // Save не роняет CLI; settings остаются валидными в памяти.
-        if let Ok(text) = serde_json::to_string_pretty(&s) {
+        if let Ok(text) = s.to_file_text() {
             let current = fs::read_to_string(path).ok();
             if current.as_deref() != Some(text.as_str()) {
                 let _ = s.save();
@@ -510,6 +533,23 @@ impl Settings {
         }
         Ok(())
     }
+    /// Текст файла настроек: объект класса + неизвестные ключи из исходного файла
+    /// (lossless; значение известного поля побеждает — как C# `ToFileText`).
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Serialize`] — настройки не сериализуются (NaN/Infinity в памяти).
+    fn to_file_text(&self) -> Result<String, SettingsError> {
+        let mut v =
+            serde_json::to_value(self).map_err(|e| SettingsError::Serialize(e.to_string()))?;
+        if let serde_json::Value::Object(map) = &mut v {
+            for (k, val) in &self.unknown_keys {
+                map.entry(k.clone()).or_insert_with(|| val.clone());
+            }
+        }
+        serde_json::to_string_pretty(&v).map_err(|e| SettingsError::Serialize(e.to_string()))
+    }
+
     /// Записать настройки на диск (C# `Settings.Save()`, Settings.cs:71–82).
     ///
     /// Атомарно: `.tmp` ЦЕЛИКОМ (имя уникально на процесс — Settings.cs:73–74: «окно и CLI не
@@ -534,8 +574,7 @@ impl Settings {
         let Some(file) = self.file_path.as_deref() else {
             return Err(SettingsError::NoFilePath);
         };
-        let text = serde_json::to_string_pretty(self)
-            .map_err(|e| SettingsError::Serialize(e.to_string()))?;
+        let text = self.to_file_text()?;
         // C# Settings.cs:74: FilePath + "." + Environment.ProcessId + ".tmp".
         let tmp = PathBuf::from(format!(
             "{}.{}.tmp",
@@ -1015,6 +1054,45 @@ mod tests {
         let s2 = Settings::load(&file);
         assert_eq!(s2.ai_root, s.ai_root);
         assert!(s2.load_warning().is_none());
+    }
+
+    #[test]
+    fn unknown_keys_survive_load_save_roundtrip() {
+        // Lossless (паритет C# _unknown): чужие ключи (Proc* и пользовательские) переживают
+        // Load→Save; известное поле, изменённое в памяти, побеждает при записи.
+        let d = dir("unknown-roundtrip");
+        let file = d.join("settings.json");
+        fs::write(
+            &file,
+            r#"{"WatchdogStallSec": 42, "CustomFutureKey": 7, "DefaultCount": 2}"#,
+        )
+        .expect("запись");
+        let mut s = Settings::load(&file);
+        assert_eq!(s.default_count, 2, "известное поле прочитано");
+        s.default_count = 5;
+        s.save().expect("save");
+        let on_disk = read(&file);
+        assert!(
+            on_disk.contains("\"WatchdogStallSec\": 42"),
+            "Proc*-ключ цел: {on_disk}"
+        );
+        assert!(
+            on_disk.contains("\"CustomFutureKey\": 7"),
+            "пользовательский ключ цел: {on_disk}"
+        );
+        assert!(
+            on_disk.contains("\"DefaultCount\": 5"),
+            "изменённое значение класса побеждает: {on_disk}"
+        );
+        // Второй круг: ключи стабильны.
+        let s2 = Settings::load(&file);
+        assert_eq!(s2.default_count, 5);
+        s2.save().expect("save 2");
+        let on_disk2 = read(&file);
+        assert!(
+            on_disk2.contains("\"WatchdogStallSec\": 42"),
+            "круг 2: {on_disk2}"
+        );
     }
 
     #[test]
