@@ -13,7 +13,7 @@ if (!(Test-Path logs)) { New-Item -ItemType Directory logs | Out-Null }
 $fail = 0; $skip = 0
 # Имена всех гейтов этого файла — источник для -Only (и для whitelist моста, сверять при переименовании).
 $knownGates = @('fmt','clippy','build','test','ui-headless','selftest','orphans','hex-gate','size-gate',
-                'skills-gate','hygiene-gate','paths-gate','status-gate','deny-gate','routes-gate','e2e-phase7')
+                'skills-gate','hygiene-gate','paths-gate','status-gate','kb-gate','deny-gate','routes-gate','e2e-phase7')
 if ($Only) {
     foreach ($o in $Only) {
         if ($knownGates -notcontains $o) { Write-Host "FAIL -Only: неизвестный гейт «$o» (имена: $($knownGates -join ', '))"; exit 1 }
@@ -156,6 +156,31 @@ if (Want 'status-gate') {
         Write-Host "FAIL status-gate — незакоммиченный код ($($sgDirtyCode.Count) файлов) И [x] в статусных доках ($($sgAddedX.Count) строк): незакоммиченный код не может быть [x]; допустим только WIP с hash/веткой"
         $fail++
     } else { Write-Host "PASS status-gate (незакоммиченного кода: $($sgDirtyCode.Count) файлов; добавок «- [x]» в статусных доках: $($sgAddedX.Count))" }
+}
+# kb-gate (база знаний J2, 13.12.2026): индекс знаний корня (docs/README.md) не ссылается на
+# несуществующее. Первая колонка таблицы: все `токены-пути` проверяются относительно docs/;
+# токен без каталога наследует каталог предыдущего токена той же ячейки (строка
+# `MODELS\VIDEO.md`, `IMAGE.md`, `TTS.md`). Только живой корень; у клона без него — SKIP.
+if (Want 'kb-gate') {
+    $kbIndex = Join-Path $aiRoot 'docs\README.md'
+    if ((Test-Path (Join-Path $aiRoot 'AGENTS.md')) -and (Test-Path (Join-Path $aiRoot 'app')) -and (Test-Path $kbIndex)) {
+        $kbDocs = Join-Path $aiRoot 'docs'
+        $kbBad = @(); $kbChecked = 0
+        foreach ($line in (Get-Content -LiteralPath $kbIndex -Encoding utf8)) {
+            if ($line -notmatch '^\|\s*`') { continue }
+            $cell = ($line -split '\|')[1]
+            $curDir = ''
+            foreach ($tok in ([regex]::Matches($cell, '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value })) {
+                $rel = $tok.Trim()
+                $sepIdx = $rel.LastIndexOfAny(@('\', '/'))
+                if ($sepIdx -ge 0) { $curDir = $rel.Substring(0, $sepIdx + 1) } else { $rel = $curDir + $rel }
+                $kbChecked++
+                if (!(Test-Path -LiteralPath (Join-Path $kbDocs $rel))) { $kbBad += "$rel (строка: $($line.Substring(0, [math]::Min(60, $line.Length)))…)" }
+            }
+        }
+        if ($kbBad.Count) { Write-Host "FAIL kb-gate ($($kbBad.Count) битых ссылок из $kbChecked в индексе docs/README.md)"; foreach ($p in $kbBad) { Write-Host "  - $p" }; $fail++ }
+        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок, все существуют)" }
+    } else { Write-Host "SKIP kb-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\ + docs\README.md)"; $skip++ }
 }
 # deny-gate (план восстановления docs/TODO_PATH.md, P1.1, 09.12.2026): cargo-deny —
 # licenses/advisories/bans/sources по deny.toml (политика — инж. стандарт 4
