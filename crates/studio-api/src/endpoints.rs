@@ -302,6 +302,10 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
             let f = Arc::clone(facade);
             move |req| handle_harness_apply(&f, req)
         })
+        .post("/api/harness-export", {
+            let f = Arc::clone(facade);
+            move |req| handle_harness_export(&f, req)
+        })
         // ── HTTP-ask-канал (A2-минимум): постановка pending + решение владельца.
         // Оба POST — Origin-гейт Router (D-P7-2), как у всех POST.
         .post("/api/ask", {
@@ -386,6 +390,43 @@ fn handle_harness_apply(f: &ReadFacade, req: &Request) -> Result<Response, HttpE
         .and_then(Value::as_str)
         .unwrap_or_default();
     let force = body.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let files = match manifest_files(&body) {
+        Ok(files) => files,
+        Err(response) => return Ok(response),
+    };
+    harness_result(
+        f.apply_harness(target_dir, &files, force),
+        |written| json!({ "written": written }),
+    )
+}
+
+/// `POST /api/harness-export` `{target_dir, name, files}` → `{path, bytes}`:
+/// детерминированный zip манифеста внутри `AiRoot` (H7).
+fn handle_harness_export(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let target_dir = body
+        .get("target_dir")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("harness");
+    let files = match manifest_files(&body) {
+        Ok(files) => files,
+        Err(response) => return Ok(response),
+    };
+    harness_result(
+        f.export_harness(target_dir, name, &files),
+        |(path, bytes)| json!({ "path": path, "bytes": bytes }),
+    )
+}
+
+/// Пары `{path, content}` из тела запроса (общий разбор `apply`/`export`);
+/// ошибка формы — готовый ответ 400.
+fn manifest_files(
+    body: &serde_json::Map<String, Value>,
+) -> Result<Vec<(String, String)>, Response> {
     let mut files: Vec<(String, String)> = Vec::new();
     if let Some(items) = body.get("files").and_then(Value::as_array) {
         for item in items {
@@ -393,11 +434,9 @@ fn handle_harness_apply(f: &ReadFacade, req: &Request) -> Result<Response, HttpE
                 item.get("path").and_then(Value::as_str),
                 item.get("content").and_then(Value::as_str),
             ) {
-                (Some(path), Some(content)) => {
-                    files.push((path.to_string(), content.to_string()));
-                }
+                (Some(path), Some(content)) => files.push((path.to_string(), content.to_string())),
                 _ => {
-                    return Ok(Response::json(
+                    return Err(Response::json(
                         400,
                         &json!({ "error": "files — массив объектов {path, content}" }),
                     ));
@@ -405,10 +444,7 @@ fn handle_harness_apply(f: &ReadFacade, req: &Request) -> Result<Response, HttpE
             }
         }
     }
-    harness_result(
-        f.apply_harness(target_dir, &files, force),
-        |written| json!({ "written": written }),
-    )
+    Ok(files)
 }
 
 /// `/api/refine/info?path=` — «Доработать» 3D: из чего сделан GLB и что советуем
@@ -2383,6 +2419,47 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    #[test]
+    fn harness_export_writes_deterministic_zip() {
+        // Экспорт манифеста в zip: тот же манифест - те же байты (H7).
+        let f = Fixture::new("harness-export", "");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let (status, _, body) = post(
+            addr,
+            "/api/harness-manifest",
+            Some(&orig),
+            br#"{"project_kind":"generic","skills":[]}"#,
+        );
+        assert_eq!(status, 200, "манифест: {}", String::from_utf8_lossy(&body));
+        let manifest = json_body(&body);
+        let export_body = json!({
+            "target_dir": "harness-export-out",
+            "name": "demo",
+            "files": manifest["files"],
+        })
+        .to_string();
+        let (status, _, body) = post(
+            addr,
+            "/api/harness-export",
+            Some(&orig),
+            export_body.as_bytes(),
+        );
+        assert_eq!(status, 200, "export: {}", String::from_utf8_lossy(&body));
+        let path = json_body(&body)["path"].as_str().expect("path").to_string();
+        let first = std::fs::read(&path).expect("zip на диске");
+        let (status, _, _) = post(
+            addr,
+            "/api/harness-export",
+            Some(&orig),
+            export_body.as_bytes(),
+        );
+        assert_eq!(status, 200);
+        let second = std::fs::read(&path).expect("zip повторно");
+        assert_eq!(first, second, "экспорт детерминирован");
+        assert_eq!(&first[..2], b"PK", "это ZIP");
     }
 
     #[test]

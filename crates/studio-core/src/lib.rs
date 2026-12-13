@@ -32,6 +32,7 @@
 pub mod build_job;
 pub mod dict;
 pub mod graph;
+pub mod harness;
 pub mod keep;
 pub mod lab;
 pub mod lesson;

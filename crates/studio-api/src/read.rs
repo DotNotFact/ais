@@ -6408,6 +6408,72 @@ impl ReadFacade {
         available_skills(&skills_canon_dir(&self.settings()))
     }
 
+    /// Цель записи внутри `AiRoot` (общая для [`Self::apply_harness`] и
+    /// [`Self::export_harness`]): абсолютный путь допустим только если уже
+    /// внутри; относительный резолвится от корня с нормализацией `..`/`.`.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — цель вне `AiRoot`.
+    fn resolve_inside_ai_root(&self, target_rel: &str) -> Result<PathBuf, ApiError> {
+        let ai_root = self.settings().ai_root;
+        let root_full = studio_core::sandbox::full_path(&ai_root);
+        let target_full = if Path::new(target_rel).is_absolute() {
+            studio_core::sandbox::full_path(target_rel)
+        } else if target_rel.trim().is_empty() {
+            root_full.clone()
+        } else {
+            studio_core::sandbox::full_path(&root_full.join(target_rel).to_string_lossy())
+        };
+        let inside =
+            target_full == root_full || studio_core::sandbox::under(&ai_root, &target_full);
+        if !inside {
+            return Err(ApiError::Harness(format!(
+                "цель записи вне AiRoot: «{target_rel}» (запись разрешена только внутри AiRoot студии)"
+            )));
+        }
+        Ok(target_full)
+    }
+
+    /// Экспорт манифеста в ДЕТЕРМИНИРОВАННЫЙ zip внутри `AiRoot` (H7): тот же
+    /// манифест — те же байты. Возвращает (путь к файлу, размер в байтах).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — цель вне `AiRoot`, недопустимое имя архива,
+    /// слишком большой манифест или ошибка диска.
+    pub fn export_harness(
+        &self,
+        target_rel: &str,
+        name: &str,
+        files: &[(String, String)],
+    ) -> Result<(String, usize), ApiError> {
+        let target_full = self.resolve_inside_ai_root(target_rel)?;
+        let clean = name.trim();
+        if clean.is_empty()
+            || !clean
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            return Err(ApiError::Harness(format!(
+                "недопустимое имя архива «{name}»: разрешены буквы, цифры, точка, дефис и подчёркивание"
+            )));
+        }
+        let bytes =
+            studio_core::harness::zip_store(files).map_err(|e| ApiError::Harness(e.to_string()))?;
+        std::fs::create_dir_all(&target_full).map_err(|e| {
+            ApiError::Harness(format!(
+                "не удалось создать каталог {}: {e}",
+                target_full.display()
+            ))
+        })?;
+        let dest = target_full.join(format!("{clean}.zip"));
+        std::fs::write(&dest, &bytes).map_err(|e| {
+            ApiError::Harness(format!("не удалось записать {}: {e}", dest.display()))
+        })?;
+        Ok((dest.display().to_string(), bytes.len()))
+    }
+
     /// Применение манифеста харнеса на диск (MVP): пишет ТОЛЬКО внутри `AiRoot`
     /// (`target_rel` резолвится от `AiRoot` песочницей core — выход `..`/абсолютным
     /// путём наружу → отказ). Без `force` существующие файлы не перезаписывает:
@@ -6425,25 +6491,7 @@ impl ReadFacade {
         files: &[(String, String)],
         force: bool,
     ) -> Result<Vec<String>, ApiError> {
-        let settings = self.settings();
-        let ai_root = settings.ai_root;
-        // Резолв цели песочницей core: абсолютный путь допустим только если уже
-        // внутри AiRoot; относительный — от AiRoot с нормализацией `..`/`.`.
-        let root_full = studio_core::sandbox::full_path(&ai_root);
-        let target_full = if Path::new(target_rel).is_absolute() {
-            studio_core::sandbox::full_path(target_rel)
-        } else if target_rel.trim().is_empty() {
-            root_full.clone()
-        } else {
-            studio_core::sandbox::full_path(&root_full.join(target_rel).to_string_lossy())
-        };
-        let inside =
-            target_full == root_full || studio_core::sandbox::under(&ai_root, &target_full);
-        if !inside {
-            return Err(ApiError::Harness(format!(
-                "цель записи вне AiRoot: «{target_rel}» (запись разрешена только внутри AiRoot студии)"
-            )));
-        }
+        let target_full = self.resolve_inside_ai_root(target_rel)?;
         // Валидация и сортировка путей (стабильный порядок записи и ответа).
         let mut normalized: Vec<(String, String)> = Vec::with_capacity(files.len());
         for (path, content) in files {

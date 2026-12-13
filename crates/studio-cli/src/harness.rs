@@ -20,7 +20,9 @@ aistudio harness skills [--json]                    — скиллы канон�
 aistudio harness manifest [--kind rust|cs|generic] [--skill имя]... [--out FILE]
                                                    — собрать манифест набора (JSON)
 aistudio harness apply --dir ПУТЬ --manifest FILE [--force]
-                                                   — записать набор в каталог (внутри корня студии)";
+                                                   — записать набор в каталог (внутри корня студии)
+aistudio harness export --dir ПУТЬ --manifest FILE [--name ИМЯ]
+                                                   — собрать детерминированный zip набора";
 
 /// Команда `harness`: код возврата — по исходу подкоманды.
 pub fn run(args: &[String], settings_path: &Path) -> u8 {
@@ -48,6 +50,10 @@ fn dispatch(args: &[String], settings_path: &Path) -> Result<u8> {
         Some("apply") => {
             ensure(&api)?;
             apply(&api, args)
+        }
+        Some("export") => {
+            ensure(&api)?;
+            export(&api, args)
         }
         _ => {
             println!("{USAGE}");
@@ -164,14 +170,7 @@ fn apply(api: &Client, args: &[String]) -> Result<u8> {
     if manifest_file.is_empty() {
         bail!("нужен --manifest FILE (вывод `harness manifest --out FILE`)");
     }
-    let text = std::fs::read_to_string(manifest_file)
-        .with_context(|| format!("не удалось прочитать манифест {manifest_file}"))?;
-    let doc: Value = serde_json::from_str(&text)
-        .with_context(|| format!("{manifest_file} — не JSON-манифест"))?;
-    let files = doc
-        .get("files")
-        .cloned()
-        .unwrap_or(Value::Array(Vec::new()));
+    let files = manifest_files(manifest_file)?;
     let force = args.iter().any(|arg| arg == "--force");
     let payload = json!({ "target_dir": dir, "files": files, "force": force });
     let (status, body) = api
@@ -186,6 +185,48 @@ fn apply(api: &Client, args: &[String]) -> Result<u8> {
         .cloned()
         .unwrap_or_default();
     println!("Записано файлов: {} → {dir}", written.len());
+    Ok(0)
+}
+
+/// `files` из файла манифеста (общий разбор `apply`/`export`).
+fn manifest_files(path: &str) -> Result<Value> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("не удалось прочитать манифест {path}"))?;
+    let doc: Value =
+        serde_json::from_str(&text).with_context(|| format!("{path} — не JSON-манифест"))?;
+    Ok(doc
+        .get("files")
+        .cloned()
+        .unwrap_or(Value::Array(Vec::new())))
+}
+
+/// `export`: манифест из файла → детерминированный zip в каталог.
+fn export(api: &Client, args: &[String]) -> Result<u8> {
+    let dir = opt(args, "--dir");
+    if dir.is_empty() {
+        bail!("нужен --dir ПУТЬ (куда записать zip)");
+    }
+    let manifest_file = opt(args, "--manifest");
+    if manifest_file.is_empty() {
+        bail!("нужен --manifest FILE (вывод `harness manifest --out FILE`)");
+    }
+    let files = manifest_files(manifest_file)?;
+    let name = {
+        let value = opt(args, "--name");
+        if value.is_empty() { "harness" } else { value }
+    };
+    let payload = json!({ "target_dir": dir, "name": name, "files": files });
+    let (status, body) = api
+        .post_json("/api/harness-export", &payload)
+        .map_err(client_context)?;
+    if status != 200 {
+        bail!("демон вернул HTTP {status}: {}", error_text(&body));
+    }
+    println!(
+        "ZIP: {} ({} байт)",
+        body.get("path").and_then(Value::as_str).unwrap_or(""),
+        body.get("bytes").and_then(Value::as_u64).unwrap_or(0)
+    );
     Ok(0)
 }
 
