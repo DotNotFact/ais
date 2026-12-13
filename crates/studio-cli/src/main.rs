@@ -21,6 +21,7 @@ mod acp;
 mod ask;
 mod client;
 mod daemon;
+mod harness;
 mod health;
 mod lab;
 mod make;
@@ -42,6 +43,7 @@ aistudio-rs <команда>
   plugins     список плагинов с проверкой (C# `Plugins.Report`)
   lab         песочница промптов: list|ab|promote|rollback (C# `Lab`)
   ask         запросы разрешения (политика ask): list|resolve|wait
+  harness     генератор набора: skills|manifest|apply
   mcp         MCP-мост через stdio (фаза 7)
   acp         ACP-адаптер через stdio (фаза 7)
   ui          запуск окна интерфейса (фаза 6)
@@ -79,6 +81,8 @@ enum Invocation {
     Lab(Vec<String>),
     /// `ask <подкоманда> …`: запросы разрешения HTTP-ask-канала (политика ask).
     Ask(Vec<String>),
+    /// `harness <подкоманда> …`: генератор набора (skills|manifest|apply).
+    Harness(Vec<String>),
     Unknown(String),
     Usage,
 }
@@ -110,6 +114,7 @@ fn parse_invocation(args: &[String]) -> Invocation {
         Some("plugins") => Invocation::Plugins,
         Some("lab") => Invocation::Lab(args.iter().skip(1).cloned().collect()),
         Some("ask") => Invocation::Ask(args.iter().skip(1).cloned().collect()),
+        Some("harness") => Invocation::Harness(args.iter().skip(1).cloned().collect()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
 }
@@ -200,6 +205,7 @@ fn main() -> ExitCode {
         }
         Invocation::Lab(args) => ExitCode::from(lab::run(&args, &default_settings_path())),
         Invocation::Ask(args) => ExitCode::from(ask::run(&args, &default_settings_path())),
+        Invocation::Harness(args) => ExitCode::from(harness::run(&args, &default_settings_path())),
         Invocation::Make(args) => {
             // Задача 3.7/7.4: `make` → POST /api/run → «QUEUED {id}» (parity-map:59–63).
             let out = make::run(&args, &default_settings_path());
