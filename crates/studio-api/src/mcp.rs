@@ -313,6 +313,11 @@ impl McpServer {
                                 }
                                 return v.get("result").and_then(|r| r.get("content")).cloned();
                             }
+                            // Кап буфера: флуд запросами во время ожидания не должен
+                            // раздувать память — выбрасываем старейшее (клиент перешлёт сам).
+                            if pending.len() >= 128 {
+                                pending.pop_front();
+                            }
                             pending.push_back(resp_line);
                         }
                         Err(_) => return None,

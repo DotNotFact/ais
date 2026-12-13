@@ -1,0 +1,51 @@
+# Релиз студии (спящий актив до появления remote): по тегу vX.Y.Z собирает
+# release-бинарники windows-x64 и публикует GitHub Release с exe-файлами.
+# Секреты не нужны (GITHUB_TOKEN выдаёт runner); сторонние actions не используем —
+# релиз создаётся предустановленным gh CLI.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: build + publish (windows-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Smoke (selftest без движков)
+        run: cargo run --release -q -p studio-cli -- selftest
+
+      - name: Package artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\aistudio-rs.exe dist\aistudio-rs.exe
+          Copy-Item target\release\aistudio-rs-ui.exe dist\aistudio-rs-ui.exe
+          Compress-Archive -Path dist\* -DestinationPath aistudio-rs-$env:GITHUB_REF_NAME-win-x64.zip -Force
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME dist/aistudio-rs.exe dist/aistudio-rs-ui.exe aistudio-rs-$env:GITHUB_REF_NAME-win-x64.zip --title $env:GITHUB_REF_NAME --generate-notes

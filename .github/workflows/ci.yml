@@ -40,6 +40,11 @@ jobs:
           rustc --version
           cargo --version
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-windows
+
       - name: Format check
         run: cargo fmt --check
 
@@ -51,6 +56,11 @@ jobs:
 
       - name: Test (workspace)
         run: cargo test --workspace
+
+      # Selftest порта (секции 0–5): без живых движков — SKIP по отсутствующему
+      # окружению допустим, FAIL — нет (как локальный гейт selftest в verify.ps1).
+      - name: Selftest
+        run: cargo run --release -q -p studio-cli -- selftest
 
       # Задача P1.1 плана восстановления (docs/TODO_PATH.md, 09.12.2026): гейт
       # зависимостей по deny.toml (лицензии/advisories/bans/sources). Версия
