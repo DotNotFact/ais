@@ -186,6 +186,10 @@ pub struct HealthSnapshot {
     /// сборе; фасад перезаполняет из своих `Settings` при приёме снимка).
     #[serde(default)]
     pub incidents: IncidentsHealth,
+    /// Сбои записи аудита процессом демона (Guard фасада; мосты MCP/ACP — отдельные
+    /// процессы со своими счётчиками, сюда не суммируются).
+    #[serde(default)]
+    pub audit_write_failures: u64,
 }
 
 /// Уровень индикатора (Health.cs `Level`: ok|warn|bad).
@@ -417,23 +421,31 @@ fn pc_indicators(snap: &HealthSnapshot, settings: &Settings, list: &mut Vec<Heal
             },
         });
     }
-    // Инциденты watchdog (logs/incidents.jsonl): видны всегда — пустой журнал это тоже ответ.
+    // Инциденты watchdog (logs/incidents.jsonl): видны всегда — пустой журнал это тоже ответ;
+    // сбои записи аудита видны той же строкой (best-effort не молчит).
     let inc = &snap.incidents;
+    let mut inc_value = if inc.total == 0 {
+        "нет".to_owned()
+    } else if let Some(last) = inc.recent.last() {
+        format!("{} · последний: {}", inc.total, last.summary())
+    } else {
+        format!("всего {}", inc.total)
+    };
+    if snap.audit_write_failures > 0 {
+        inc_value = format!(
+            "{inc_value} · аудит не записан: {}",
+            snap.audit_write_failures
+        );
+    }
     list.push(HealthIndicator {
         key: "incidents",
         label: "Инциденты",
-        level: if inc.total == 0 {
+        level: if inc.total == 0 && snap.audit_write_failures == 0 {
             HealthLevel::Ok
         } else {
             HealthLevel::Warn
         },
-        value: if inc.total == 0 {
-            "нет".to_owned()
-        } else if let Some(last) = inc.recent.last() {
-            format!("{} · последний: {}", inc.total, last.summary())
-        } else {
-            format!("всего {}", inc.total)
-        },
+        value: inc_value,
         tip: "Журнал срабатываний watchdog: logs/incidents.jsonl. Зацикленные вызовы охрана блокирует сама; подробности по каждому срабатыванию — в файле журнала.".to_owned(),
     });
 }
@@ -589,6 +601,7 @@ mod tests {
                 ram_mb: 100,
             }],
             incidents: IncidentsHealth::default(),
+            audit_write_failures: 0,
         }
     }
 

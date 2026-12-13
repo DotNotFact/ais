@@ -56,8 +56,9 @@ use crate::read::{ApiError, ReadFacade};
 #[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn router(facade: &Arc<ReadFacade>) -> Router {
-    // Охрана вызовов (7.9): один слой на роутер — watchdog/политика/аудит HTTP-действий.
-    let guard = Arc::new(Guard::new(&facade.settings()));
+    // Охрана вызовов (7.9): Guard фасада (один слой на процесс демона — счётчик сбоев
+    // аудита виден health-снимку; раньше роутер создавал свой экземпляр).
+    let guard = facade.guard();
     Router::new()
         // ── GET (чтение; Origin-гейт не применяется — D-P7-2) ──
         .get("/api/state", {

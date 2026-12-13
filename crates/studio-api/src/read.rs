@@ -521,6 +521,10 @@ pub struct ReadFacade {
     /// ролей ComfyUI/Озвучка в [`Self::free_pc`] может только слой с studio-proc.
     /// None — демон собран без cli (тесты/UI): сводка killed пуста, не паника.
     proc_kill: std::sync::Mutex<Option<ProcKillCallback>>,
+    /// Охрана вызовов HTTP-канала (7.9): один Guard на фасад — watchdog/аудит HTTP
+    /// и счётчик сбоев аудита видны health-снимку. Мосты MCP/ACP — отдельные процессы
+    /// со своими Guard (счётчики не суммируются — ограничение зафиксировано).
+    guard: Arc<crate::guard::Guard>,
     /// Один замок «прочитать → поменять → записать» карточек сравнений
     /// (Reviews.cs:151–156 `Gate`).
     review_gate: std::sync::Mutex<()>,
@@ -908,6 +912,7 @@ impl ReadFacade {
         let mut broken = broken;
         append_plugins(&settings, &mut recipes, &mut broken);
         let wishlist = Wishlist::open(settings.app_dir().join("wishlist.json"));
+        let guard = Arc::new(crate::guard::Guard::new(&settings));
         Self {
             settings: std::sync::Mutex::new(settings),
             recipes,
@@ -918,6 +923,7 @@ impl ReadFacade {
             health: std::sync::Mutex::new(None),
             run_stop: std::sync::Mutex::new(None),
             proc_kill: std::sync::Mutex::new(None),
+            guard,
             review_gate: std::sync::Mutex::new(()),
             dict_gate: std::sync::Mutex::new(()),
             keep_gate: std::sync::Mutex::new(()),
@@ -985,8 +991,21 @@ impl ReadFacade {
     /// `incidents` снимка фасад перезаполняет из СВОИХ настроек тем же
     /// ридером ([`Self::incidents_health`]): путь журнала — только
     /// `<AiRoot>/logs/incidents.jsonl` фасада, снимок — единственный канал.
+    /// Охрана вызовов фасада (HTTP-канал демона): роутер клонирует этот Arc.
+    #[must_use]
+    pub fn guard(&self) -> Arc<crate::guard::Guard> {
+        Arc::clone(&self.guard)
+    }
+
+    /// Сколько записей аудита не удалось записать (best-effort сбои видны в health).
+    #[must_use]
+    pub fn audit_write_failures(&self) -> u64 {
+        self.guard.audit_failures()
+    }
+
     pub fn set_health_snapshot(&self, mut snapshot: crate::health::HealthSnapshot) {
         snapshot.incidents = self.incidents_health();
+        snapshot.audit_write_failures = self.guard.audit_failures();
         let mut guard = self
             .health
             .lock()
@@ -6101,6 +6120,7 @@ mod tests {
             net_ok: None,
             processes: Vec::new(),
             incidents: crate::health::IncidentsHealth::default(),
+            audit_write_failures: 0,
         }
     }
 

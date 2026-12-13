@@ -78,6 +78,7 @@ mod tests {
             net_ok: Some(true),
             processes: Vec::new(),
             incidents: studio_api::health::IncidentsHealth::default(),
+            audit_write_failures: 0,
         });
         assert_eq!(state(&facade), HealthState::Live);
         let indicators = facade.health_indicators();

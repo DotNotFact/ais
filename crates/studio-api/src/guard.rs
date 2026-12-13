@@ -123,6 +123,8 @@ pub struct Guard {
     hits: Mutex<HashMap<u64, VecDeque<Instant>>>,
     /// Каталог журналов (`<AiRoot>/logs`); `None` — аудита нет (тесты без диска).
     logs: Option<PathBuf>,
+    /// Сбои записи аудита/инцидентов (best-effort не молчит): виден в health-снимке.
+    audit_failures: std::sync::atomic::AtomicU64,
 }
 
 impl Guard {
@@ -141,6 +143,7 @@ impl Guard {
             ),
             hits: Mutex::new(HashMap::new()),
             logs: Some(std::path::Path::new(&settings.ai_root).join("logs")),
+            audit_failures: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -153,6 +156,7 @@ impl Guard {
             window,
             hits: Mutex::new(HashMap::new()),
             logs,
+            audit_failures: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -275,22 +279,42 @@ impl Guard {
         );
     }
 
-    /// Дописать строку в `<logs>/<file>` (best-effort: сбой диска вызов не ломает).
+    /// Сколько записей аудита/инцидентов не удалось записать (best-effort сбои видны
+    /// владельцу в health-снимке, а не молча — 7.9 остаток).
+    #[must_use]
+    pub fn audit_failures(&self) -> u64 {
+        self.audit_failures
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Дописать строку в `<logs>/<file>` (best-effort: сбой диска вызов не ломает,
+    /// но считается в [`Self::audit_failures`]).
     fn append(&self, file: &str, line: &Value) {
         let Some(logs) = &self.logs else {
             return;
         };
         if std::fs::create_dir_all(logs).is_err() {
+            self.audit_failures
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             return;
         }
         let path = logs.join(file);
-        if let Ok(mut handle) = std::fs::OpenOptions::new()
+        match std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
         {
-            use std::io::Write as _;
-            let _ = writeln!(handle, "{line}");
+            Ok(mut handle) => {
+                use std::io::Write as _;
+                if writeln!(handle, "{line}").is_err() {
+                    self.audit_failures
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            Err(_) => {
+                self.audit_failures
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
     }
 }
@@ -368,6 +392,23 @@ mod tests {
         assert!(incidents.contains("\"count\":3"), "{incidents}");
         let audit = std::fs::read_to_string(dir.join("audit.jsonl")).expect("аудит");
         assert!(audit.contains("blocked_repeat"), "{audit}");
+    }
+
+    #[test]
+    fn audit_write_failures_are_counted_not_silent() {
+        // Журналы указать в НЕ-каталог (существующий файл): create_dir_all упадёт —
+        // сбой считается счётчиком и виден владельцу (best-effort не молчит), вызов не падает.
+        let dir = tmp_dir("auditfail");
+        let file_as_dir = dir.join("not-a-dir");
+        std::fs::write(&file_as_dir, b"x").expect("файл-подпорка");
+        let guard = Guard::with(Policy::Never, 2, Duration::from_secs(60), Some(file_as_dir));
+        guard.record("mcp", "test", "cancel", &json!({ "id": "1" }), "ok");
+        guard.note("mcp", "test", "cancel", "probe");
+        assert_eq!(
+            guard.audit_failures(),
+            2,
+            "оба сбоя записи аудита посчитаны"
+        );
     }
 
     #[test]
