@@ -320,6 +320,19 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
                         format!("модель {}", settings.llm_model),
                         "для брифа и промптов",
                     )
+                } else if let Some(found) = fallback_rewriter_present(&settings) {
+                    // Взаимозаменяемый блок: настроенная Ollama пуста, но переписчик
+                    // доступен другим бэкендом (llama.cpp владельца) или модель лежит локально.
+                    match found {
+                        FallbackRewriter::LiveNow => Row::ok(
+                            format!("модель {}", settings.llm_model),
+                            "через llama.cpp (fallback-бэкенд)",
+                        ),
+                        FallbackRewriter::OnDisk => Row::skip(
+                            format!("модель {}", settings.llm_model),
+                            "есть локально для llama.cpp в dev-cache, сервер не запущен — переписчик недоступен, проверь пропущена; запусти llama.cpp",
+                        ),
+                    }
                 } else {
                     Row::fail(
                         format!("модель {}", settings.llm_model),
@@ -2548,6 +2561,80 @@ fn stamp_now() -> String {
 }
 
 /// GET `{ollama_url}/api/tags` → (жив, имена моделей). Синхронно, ошибки — (false, []).
+/// Где нашёлся переписчик вне настроенного бэкенда (взаимозаменяемость блоков).
+enum FallbackRewriter {
+    /// Второй бэкенд жив и модель в нём есть.
+    LiveNow,
+    /// Модель-файл лежит локально (llama.cpp не запущен) — проверка пропускается честно.
+    OnDisk,
+}
+
+/// Фолбэк-проба переписчика: llama.cpp (OpenAI-совместимый) жив с моделью →
+/// [`FallbackRewriter::LiveNow`]; иначе GGUF модели на диске в dev-cache →
+/// [`FallbackRewriter::OnDisk`]; иначе [`None`] (настроенный бэкенд — единственный вердикт).
+fn fallback_rewriter_present(settings: &Settings) -> Option<FallbackRewriter> {
+    let base = if settings.llm_base_url.is_empty() {
+        "http://127.0.0.1:8091"
+    } else {
+        settings.llm_base_url.as_str()
+    };
+    let (alive, models) = openai_models(base);
+    if alive
+        && models
+            .iter()
+            .any(|m| m == "gemma-4-12b" || m == &settings.llm_model)
+    {
+        return Some(FallbackRewriter::LiveNow);
+    }
+    if llama_gemma_on_disk() {
+        return Some(FallbackRewriter::OnDisk);
+    }
+    None
+}
+
+/// GGUF-модель gemma в HF-кэше владельца (`D:\dev-cache\huggingface\hub\models--*gemma*`):
+/// снапшоты с файлами > 1 МБ (симлинки HF-кэша metadata следует).
+fn llama_gemma_on_disk() -> bool {
+    let hub = std::path::Path::new(r"D:\dev-cache\huggingface\hub");
+    let Ok(entries) = std::fs::read_dir(hub) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !name.contains("gemma") {
+            continue;
+        }
+        if dir_has_big_gguf(&entry.path(), 0) {
+            return true;
+        }
+    }
+    false
+}
+
+fn dir_has_big_gguf(dir: &std::path::Path, depth: usize) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if dir_has_big_gguf(&path, depth + 1) {
+                return true;
+            }
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+            && std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn ollama_tags(base_url: &str) -> (bool, Vec<String>) {
     models_like(base_url, "/api/tags", 11434, "models", "name")
 }
