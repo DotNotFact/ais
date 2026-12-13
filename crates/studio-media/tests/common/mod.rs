@@ -233,8 +233,7 @@ fn oracle_sha1(data: &[u8]) -> [u8; 20] {
                 block[slot * 4 + 3],
             ]);
         }
-        let (mut v0, mut v1, mut v2, mut v3, mut v4) =
-            (state[0], state[1], state[2], state[3], state[4]);
+        let [mut v0, mut v1, mut v2, mut v3, mut v4] = state;
         for step in 0..80usize {
             let word = if step < 16 {
                 ring[step]

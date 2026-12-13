@@ -62,7 +62,7 @@ fn queue_items(facade_root: &std::path::Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn open_shell_with(cx: &mut TestAppContext, facade: Arc<ReadFacade>) -> gpui_kit::AnyWindowHandle {
+fn open_shell_with(cx: &TestAppContext, facade: Arc<ReadFacade>) -> gpui_kit::AnyWindowHandle {
     cx.update(gpui_kit::init);
     cx.update(|cx| {
         gpui_kit::open_window(
@@ -82,13 +82,13 @@ fn open_shell_with(cx: &mut TestAppContext, facade: Arc<ReadFacade>) -> gpui_kit
     })
 }
 
-fn open_shell(cx: &mut TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
+fn open_shell(cx: &TestAppContext, tag: &str) -> gpui_kit::AnyWindowHandle {
     open_shell_with(cx, fixture_facade(tag))
 }
 
 /// Окно заданного размера: каркас UIX проверяется на 375 / 768 / 1280 px.
 fn open_shell_sized(
-    cx: &mut TestAppContext,
+    cx: &TestAppContext,
     tag: &str,
     width: f32,
     height: f32,

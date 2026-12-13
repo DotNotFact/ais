@@ -358,7 +358,7 @@ impl Shell {
     /// связанной сущности, если контрол действует на выбранный объект
     /// (напр. `detail-cancel:<id строки>`): иначе после смены выбора тот же
     /// хэндл сядет на кнопку другой задачи.
-    fn alloc_focus(&self, cx: &mut Context<Self>, key: &str) -> FocusHandle {
+    fn alloc_focus(&self, cx: &Context<Self>, key: &str) -> FocusHandle {
         self.dyn_focus
             .borrow_mut()
             .entry(key.to_owned())
@@ -615,7 +615,7 @@ fn button(
     primary: bool,
     big: bool,
     focus: &FocusHandle,
-    cx: &mut Context<Shell>,
+    cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
     let mut base = div()
@@ -671,7 +671,7 @@ fn chip_button(
     label: &'static str,
     palette: Palette,
     focus: &FocusHandle,
-    cx: &mut Context<Shell>,
+    cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
     div()
@@ -700,7 +700,7 @@ fn group_chip(
     active: bool,
     palette: Palette,
     focus: &FocusHandle,
-    cx: &mut Context<Shell>,
+    cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
     div()
@@ -738,7 +738,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let row = div()
             .id("header")
@@ -805,7 +805,7 @@ impl Shell {
     }
 
     /// Кнопка сворачивания навигации в рейл (v6 `#railBtn`, шапка).
-    fn nav_toggle_button(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn nav_toggle_button(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id("nav-toggle")
             .role(gpui_kit::Role::Button)
@@ -841,11 +841,7 @@ impl Shell {
     }
 
     /// Кнопка скрытия инспектора (v6 `#inspBtn`, шапка, только Wide).
-    fn inspector_toggle_button(
-        &self,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn inspector_toggle_button(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id("inspector-toggle")
             .role(gpui_kit::Role::Button)
@@ -886,7 +882,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         div()
             .id("theme-toggle")
@@ -967,7 +963,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut col = div()
             .id("sidebar")
@@ -995,7 +991,7 @@ impl Shell {
         index: usize,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let selected = tab == self.tab;
         let bg = if selected {
@@ -1053,7 +1049,7 @@ impl Shell {
     }
 
     /// Нижняя полоса навигации на узком окне (375 px): шесть иконок 44 px.
-    fn bottom_nav(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn bottom_nav(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let mut row = div()
             .id("bottom-nav")
             .test_support()
@@ -1107,7 +1103,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut area = div()
             .id("work")
@@ -1144,7 +1140,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         match self.tab {
             Tab::Create => self.create_screen(palette, bp, cx).into_any_element(),
@@ -1190,7 +1186,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let recipe = self.selected_recipe_info();
         let sub = match &recipe {
@@ -1284,7 +1280,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap(step(1));
         for (i, recipe) in self.facade.recipes().iter().enumerate() {
@@ -1366,7 +1362,7 @@ impl Shell {
     }
 
     /// Параметры рецепта: сводка одной строкой и форма на месте по «Изменить».
-    fn params_block(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn params_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let mut block = div()
             .flex()
             .flex_col()
@@ -1427,7 +1423,7 @@ impl Shell {
     }
 
     /// Сводка параметров: значения из полей, пустое — «по умолчанию».
-    fn params_summary(&self, cx: &mut Context<Self>) -> String {
+    fn params_summary(&self, cx: &Context<Self>) -> String {
         let mut parts = Vec::new();
         for key in self.selected_recipe_options() {
             if let Some(input) = self.param_inputs.get(&key) {
@@ -1490,7 +1486,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let snapshot = self.facade.queue_snapshot();
         let counts = snapshot.counts;
@@ -1751,7 +1747,7 @@ impl Shell {
         row: &QueueRow,
         palette: Palette,
         selected: Option<&str>,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut label = format!(
             "#{} {} · {} · {} · {}",
@@ -1859,7 +1855,7 @@ impl Shell {
         &self,
         row: &QueueRow,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let done = row
             .steps
@@ -2156,7 +2152,7 @@ impl Shell {
         i: usize,
         row: &QueueRow,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut ops = div().flex().gap(step(1)).flex_shrink_0();
         if queue::row_cancellable(row) {
@@ -2495,7 +2491,7 @@ impl Shell {
         label: String,
         path: &str,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let revealable = !path.is_empty()
             && !results::is_image_file(path)
@@ -2562,7 +2558,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let snapshot = self.facade.queue_snapshot();
         let mut grid = div().flex().flex_wrap().gap(step(2));
@@ -2777,7 +2773,7 @@ impl Shell {
     /// Карточки сравнения: клик открывает деталь (пары A/B или набор),
     /// вердикты и решение пишет владелец кнопками (окно само не выбирает).
     #[allow(clippy::too_many_lines)] // список карточек + пустое состояние одним экраном
-    fn compare_screen(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn compare_screen(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let cards = self.facade.reviews();
         let mut col = div()
             .flex()
@@ -2888,12 +2884,7 @@ impl Shell {
 
     /// Деталь выбранной карточки: пары с вердиктами или элементы с оценками,
     /// затем решение с комментарием. Документ перечитывается из фасада в рендере.
-    fn compare_detail(
-        &self,
-        file: &str,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn compare_detail(&self, file: &str, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let doc = match self.facade.review_detail(file) {
             Ok(doc) => doc,
             Err(err) => {
@@ -2977,7 +2968,7 @@ impl Shell {
         doc: &serde_json::Value,
         file: &str,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut col = div().flex().flex_col().gap(step(2));
         let scale = doc
@@ -3064,7 +3055,7 @@ impl Shell {
         doc: &serde_json::Value,
         file: &str,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut col = div().flex().flex_col().gap(step(2));
         if let Some(pairs) = doc.get("pairs").and_then(serde_json::Value::as_array) {
@@ -3169,7 +3160,7 @@ impl Shell {
 
     /// Список идей: добавить, отметить, удалить — настоящий CRUD через фасад.
     #[allow(clippy::too_many_lines)]
-    fn wish_screen(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn wish_screen(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let items = self.facade.wishlist_items();
         let mut col = div()
             .flex()
@@ -3522,7 +3513,7 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let view = self.facade.settings_view();
         let mut col = div()
@@ -3592,7 +3583,7 @@ impl Shell {
         apply_id: &'static str,
         apply: fn(&mut Self, &mut gpui_kit::Context<Self>),
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         div()
             .flex()
@@ -3622,7 +3613,7 @@ impl Shell {
         row: &settings::SettingRow,
         palette: Palette,
         bp: layout::Breakpoint,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let aria = format!("{}: {}", row.label, row.value);
         // На узком окне подпись над значением: длинные пути не влезают в строку.
@@ -3904,7 +3895,7 @@ impl Shell {
     }
 
     /// Инспектор листом поверх контента (компактное и узкое окно).
-    fn inspector_sheet(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn inspector_sheet(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id("inspector-sheet")
             .test_support()
@@ -4027,7 +4018,7 @@ impl Shell {
     // ── Палитра команд ──
 
     /// Палитра команд: поле фильтра и список действий.
-    fn command_palette(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn command_palette(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let query = self.palette_input.read(cx).value().to_string();
         let found = command::filter(&query);
         let mut list = div().flex().flex_col().gap(step(1));
@@ -4100,7 +4091,7 @@ impl Shell {
         query: &str,
         is_selected: bool,
         palette: Palette,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> impl IntoElement {
         let action = command.action;
         let marks = command::matched_indices(command.label, query);
