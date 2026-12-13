@@ -1,6 +1,6 @@
 ---
 name: windows-proc
-description: Процессы Windows 11 для studio-rs: Job Objects, Get-CimInstance, Get-NetTCPConnection, PID-файлы, watchdog, 0 сирот. Применяется при работе с процессами, daemon-режимом, START/STOP и watchdog.
+description: Процессы Windows 11 для studio-rs: Job Objects, Get-CimInstance, Get-NetTCPConnection, PID-файлы, watchdog, 0 сирот. Применяется при работе с процессами, daemon-режимом, START/STOP и watchdog. Не использовать, когда нужны адаптер движка/VRAM-очередь или контракт подключения клиента — для этого engine-adapters / studio-access.
 ---
 
 # Windows proc — studio-rs

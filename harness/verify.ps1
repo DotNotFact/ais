@@ -178,8 +178,21 @@ if (Want 'kb-gate') {
                 if (!(Test-Path -LiteralPath (Join-Path $kbDocs $rel))) { $kbBad += "$rel (строка: $($line.Substring(0, [math]::Min(60, $line.Length)))…)" }
             }
         }
-        if ($kbBad.Count) { Write-Host "FAIL kb-gate ($($kbBad.Count) битых ссылок из $kbChecked в индексе docs/README.md)"; foreach ($p in $kbBad) { Write-Host "  - $p" }; $fail++ }
-        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок, все существуют)" }
+        # Eval-наборы скиллов (docs/skill-evals, E2 13.12.2026): у каждого скилла канона
+        # (+ корневой motion-craft) есть JSON-набор: парсится, should_trigger >= 8, should_not_trigger >= 4.
+        $kbEvals = Join-Path $aiRoot 'docs\skill-evals'
+        $kbSkills = @(Get-ChildItem -LiteralPath (Join-Path $root '.agents\skills') -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)
+        if (Test-Path -LiteralPath (Join-Path $aiRoot '.claude\skills\motion-craft')) { $kbSkills += 'motion-craft' }
+        $kbEvalOk = 0
+        foreach ($sk in $kbSkills) {
+            $ef = Join-Path $kbEvals "$sk.json"
+            if (!(Test-Path -LiteralPath $ef)) { $kbBad += "eval-набор отсутствует: docs/skill-evals/$sk.json"; continue }
+            try { $ev = Get-Content -LiteralPath $ef -Raw -Encoding utf8 | ConvertFrom-Json } catch { $kbBad += "eval-набор не парсится: $sk.json ($($_.Exception.Message))"; continue }
+            $nt = @($ev.should_trigger).Count; $nf = @($ev.should_not_trigger).Count
+            if ($nt -lt 8 -or $nf -lt 4) { $kbBad += "eval-набор $sk.json: should=$nt (надо >=8), should_not=$nf (надо >=4)" } else { $kbEvalOk++ }
+        }
+        if ($kbBad.Count) { Write-Host "FAIL kb-gate ($($kbBad.Count) проблем: индекс ссылок $kbChecked, eval-наборов ок $kbEvalOk)"; foreach ($p in $kbBad) { Write-Host "  - $p" }; $fail++ }
+        else { Write-Host "PASS kb-gate (индекс docs/README.md: $kbChecked ссылок, все существуют; eval-наборов: $kbEvalOk)" }
     } else { Write-Host "SKIP kb-gate (родитель $aiRoot — не живой корень D:\AI: нет AGENTS.md + app\ + docs\README.md)"; $skip++ }
 }
 # deny-gate (план восстановления docs/TODO_PATH.md, P1.1, 09.12.2026): cargo-deny —

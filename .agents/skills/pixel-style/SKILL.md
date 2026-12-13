@@ -1,6 +1,6 @@
 ---
 name: pixel-style
-description: Пиксель-стиль studio-rs: токены из theme/pixel.json, шаблоны блоков, сетка 2 px, дизер 4×4 Bayer, анти-слоп бан-лист. Применяется при написании или ревью любого UI-кода в crates/studio-ui и crates/studio-theme.
+description: Пиксель-стиль studio-rs: токены из theme/pixel.json, шаблоны блоков, сетка 2 px, дизер 4×4 Bayer, анти-слоп бан-лист. Применяется при написании или ревью любого UI-кода в crates/studio-ui и crates/studio-theme. Не использовать, когда нужны общие GPUI-дизайн-решения вне пиксель-стиля студии — для этого gpui-kit-design-guides; механика компонентов GPUI — gpui-kit.
 ---
 
 # Pixel style — studio-rs

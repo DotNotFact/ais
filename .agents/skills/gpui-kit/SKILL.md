@@ -1,6 +1,6 @@
 ---
 name: gpui-kit
-description: 'How to build desktop applications with GPUI Kit, the Rust framework published as the gpui-kit crate (GPUI plus gpui_kit::component, gpui_kit::base, gpui_kit::assets). Use when setting up a gpui-kit app, choosing or using a component (Button, Input, Select, Dialog, Sheet, Tabs, Sidebar, List, DataTable, Tree, Chart, etc.), handling component state, theming, or window overlays, and for GPUI mechanics: actions and keybindings, async tasks, contexts, custom elements, entities, events, focus, global state, layout and styling, ElementId, and tests including UI integration testing. Holds the normative Coding Guides: read them before any architecture, state-ownership, public API, naming, or testing decision. Pairs with the gpui-kit-design-guides skill for the Design Guides.'
+description: 'How to build desktop apps with GPUI Kit (gpui-kit crate: GPUI, gpui_kit::component, gpui_kit::base, gpui_kit::assets). Use when setting up gpui-kit app, using components (Button, Input, Select, Dialog, Sheet, Tabs, Sidebar, List, DataTable, Tree, Chart), theming, overlays, state, GPUI mechanics (actions/keybindings, async tasks, contexts, custom elements, ElementId, entities, events, focus, global state, layout/styling), architecture/public API/naming (Coding Guides), or tests/UI integration testing. Не использовать, когда нужны дизайн-решения экрана — для этого gpui-kit-design-guides.'
 ---
 
 # GPUI Kit
