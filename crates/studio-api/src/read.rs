@@ -989,6 +989,13 @@ impl ReadFacade {
         self.animations_enabled
     }
 
+    /// Есть ли идущая задача — дешёвый признак для тика окна (без сборки
+    /// полного [`Self::queue_snapshot`]).
+    #[must_use]
+    pub fn any_running(&self) -> bool {
+        self.queue.running()
+    }
+
     /// Общий живой прогресс с воркером демона (C# `Live`): цикл шага пишет,
     /// снапшот очереди читает для running-строки.
     #[must_use]

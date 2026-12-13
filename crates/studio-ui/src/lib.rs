@@ -285,7 +285,22 @@ impl Shell {
         // оболочки не апгрейдится (окно закрыто) — спама после закрытия нет.
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
+                // Задержка тика — политика loader::repaint_delay: 250 мс, пока
+                // идёт задача и анимации разрешены (конвейер движется живо),
+                // иначе 1 с (тосты/health дёшевы). Активность окна здесь не
+                // спросить (нет Window) — считаем активным; флаг окна оставит
+                // себе отдельную задачу, если появится.
+                let Some(entity) = this.upgrade() else {
+                    break;
+                };
+                let delay = entity.update(cx, |this, _| {
+                    loader::repaint_delay(
+                        this.facade.any_running(),
+                        this.facade.animations_enabled(),
+                        true,
+                    )
+                });
+                cx.background_executor().timer(delay).await;
                 let Some(this) = this.upgrade() else {
                     break;
                 };

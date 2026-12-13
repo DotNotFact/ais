@@ -7,9 +7,35 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px};
+use std::time::Duration;
 use studio_theme::Palette;
 
 use crate::{font, gpui_color, step};
+
+/// Задержка тика окна (`plans/12-loader-conveyor.md`, «Тик и бюджет»).
+///
+/// Пока идёт задача и анимации разрешены — 250 мс: конвейер и прогресс
+/// двигаются живо. Иначе 1 с: тосты и health дешёвы и без спешки.
+/// Неактивное окно опрашивается раз в 2 с (не будить систему зря),
+/// reduced-motion — 1 с (движение выключено по вкусу системы).
+#[must_use]
+pub const fn repaint_delay(
+    running: bool,
+    animations_enabled: bool,
+    window_active: bool,
+) -> Duration {
+    if !running {
+        return Duration::from_secs(1);
+    }
+    if !window_active {
+        return Duration::from_secs(2);
+    }
+    if animations_enabled {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(1)
+    }
+}
 
 /// Стадии конвейера задачи (пилюли сверху вниз по референсу владельца).
 pub const STAGES: [&str; 4] = ["Очередь", "Генерация", "Проверка", "Готово"];
@@ -225,5 +251,29 @@ mod tests {
     #[test]
     fn tokens_hold_stage_labels() {
         assert_eq!(STAGES, ["Очередь", "Генерация", "Проверка", "Готово"]);
+    }
+
+    #[test]
+    fn repaint_delay_policy() {
+        assert_eq!(
+            repaint_delay(false, true, true),
+            Duration::from_secs(1),
+            "покой — раз в секунду"
+        );
+        assert_eq!(
+            repaint_delay(true, true, true),
+            Duration::from_millis(250),
+            "идёт задача — живо"
+        );
+        assert_eq!(
+            repaint_delay(true, false, true),
+            Duration::from_secs(1),
+            "reduced-motion — реже"
+        );
+        assert_eq!(
+            repaint_delay(true, true, false),
+            Duration::from_secs(2),
+            "окно неактивно — реже всех"
+        );
     }
 }
