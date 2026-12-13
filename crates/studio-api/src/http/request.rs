@@ -105,7 +105,7 @@ impl Method {
 
 /// HTTP-запрос: метод, путь, query, заголовки (имена — в нижнем регистре), тело.
 /// Владеет данными (передаётся в поток-обработчик).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     method: Method,
     /// Исходный target (path + query) — для логов.

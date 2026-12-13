@@ -89,7 +89,7 @@ impl Default for MeshLevel {
 }
 
 /// Одна деталь конвейера: модель или программа (Recipes.cs:290–328).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Component {
     /// Роль: «рисует», «понимает текст», «декодер», «голос»…

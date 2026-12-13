@@ -59,7 +59,7 @@ use crate::settings::Settings;
 
 /// Ошибки реестра проектов — тексты дословно как C# (Projects.cs:123–132,142,166,176,187–189;
 /// SelfTest.cs:441).
-#[derive(Debug, Clone, PartialEq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ProjectsError {
     /// C#: «У проекта нужно имя.» (Projects.cs:123).
     #[error("У проекта нужно имя.")]
@@ -451,7 +451,7 @@ pub fn roots(s: &Settings, reg: &ProjectRegistry) -> Vec<String> {
 /// Тело запроса Add/Update (C# `JsonObject b` из окна — Dashboard.cs:184–185): присутствие
 /// поля = `Some`. Типизированное тело: неизвестные ключи игнорируются, явный `null` неотличим
 /// от отсутствия (отклонение 6).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectBody {
     pub name: Option<String>,
@@ -470,7 +470,7 @@ pub struct ProjectBody {
 /// `topicMatch` в теле запроса: массив строк или строка через `,`/`;`/перенос (C# `NormMatch`,
 /// Projects.cs:154–160: `JsonArray` или `ToString().Split`). Число/bool — ошибка разбора
 /// (C# сделал бы `ToString()`; отклонение 2).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TopicMatchInput {
     List(Vec<String>),

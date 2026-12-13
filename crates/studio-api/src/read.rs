@@ -215,7 +215,7 @@ pub struct QueueSnapshot {
 // ─────────────────────────── Bulk-правки (задача 7.3) ───────────────────────────
 
 /// Пропущенная bulk-правка (паритет C# QueueOps.cs:46: `{ id, name, reason }`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BulkSkipped {
     pub id: String,
     /// Название задачи (QueueOps.cs:52 `Title`): «тема/имя» у урока с именем (≠ «gen»),
@@ -227,7 +227,7 @@ pub struct BulkSkipped {
 /// Результат bulk-правки (паритет C# QueueOps.cs:9: `{ changed, skipped:[{id,name,reason}],
 /// voice, error }`). `voice`/`error` в JSON отсутствуют при `None` — C# не выставляет эти
 /// ключи для pause/unpause без ошибки (QueueOps.cs:17–39).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BulkOutcome {
     pub changed: usize,
     pub skipped: Vec<BulkSkipped>,
@@ -254,7 +254,7 @@ pub struct LevelInfo {
 /// Компонент рецепта в представлении UI — ридаут «модель, лицензия» вкладки «Создать»
 /// (`<design_system>`:210). `license_ok` — производная [`license_ok`] (Recipes.cs:300,
 /// решение C7): флаг «commercial» в recipes.json больше нет.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ComponentInfo {
     pub role: String,
     pub name: String,
@@ -303,7 +303,7 @@ pub struct RecipeInfo {
 /// Настройки в представлении UI (вкладка «Настройки»: «пути, порты, тема»,
 /// `<design_system>`:215). ВСЕ значения — из [`Settings`] (конфиг), фасад ничего не
 /// вычисляет и не хардкодит. Тема (палитры) — domain studio-theme, сюда не входит.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingsView {
     pub ai_root: String,
     pub app_dir: String,
@@ -322,7 +322,7 @@ pub struct SettingsView {
 }
 
 /// Проект в представлении UI (шапка проектов / «Настройки»).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectView {
     pub id: String,
     pub name: String,
@@ -337,7 +337,7 @@ pub struct ProjectView {
 
 /// Реестр проектов в представлении UI (паритет C# `State`, Projects.cs:61–66 —
 /// `GET /api/projects`, Dashboard.cs:183).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectsView {
     /// Id активного проекта («general», когда найти некого — `projects::state`).
     pub active: String,
@@ -349,7 +349,7 @@ pub struct ProjectsView {
 /// владельца». Формат — шапка `app/src/Reviews.cs` (вид 1 «пары» / вид 2 «набор»);
 /// решение пишет владелец (C#-окно/API) — фасад только читает (срез 6.3).
 /// Битый файл виден (`broken` дословно), а не молча пропускается (честность).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReviewCard {
     /// Имя файла (`app\reviews\<id>.json`).
     pub file: String,
@@ -367,7 +367,7 @@ pub struct ReviewCard {
 }
 
 /// Строка плана уборки (`Keep.Item`, Keep.cs:159): штамп и срок ухода.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeepPlanItem {
     /// Полный путь файла.
     pub path: String,
@@ -379,7 +379,7 @@ pub struct KeepPlanItem {
 
 /// Итог постановки refine-задачи (`POST /api/refine`, Dashboard.cs:310–355):
 /// `how` — ветка (look|mesh|size), `id` — новая задача, `error` — текст отказа C#.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefineOutcome {
     /// Ветка доработки, если выбрана.
     pub how: Option<String>,
@@ -391,7 +391,7 @@ pub struct RefineOutcome {
 
 /// Исход закрепления кандидата (`Lab.Promote`, Lab.cs:188–232): счёт всегда
 /// известен — CLI печатает его первой строкой, как C#.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabPromoteOutcome {
     /// Кандидат записан в цель, бэкап и строка `promote.log` сделаны.
     Promoted {
@@ -414,7 +414,7 @@ pub enum LabPromoteOutcome {
 }
 
 /// Причина отказа `Lab.Promote` — строки печатает CLI дословно (Lab.cs:195/204/215).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabRefusal {
     /// Кандидат не выигрывает (`B <= A` или `B == 0`, Lab.cs:193–197).
     NotWinning,
@@ -903,9 +903,23 @@ impl ReadFacade {
         self.settings_lock().clone()
     }
 
+    /// Хвост инцидентов watchdog из `<AiRoot>/logs/incidents.jsonl` (путь —
+    /// `AiRoot` из настроек фасада через [`crate::guard::logs_dir`]; файла нет
+    /// → пусто, битые строки пропускаются). Единый ридер снимка health —
+    /// второго канала для UI/HTTP нет.
+    #[must_use]
+    pub fn incidents_health(&self) -> crate::health::IncidentsHealth {
+        let ai_root = self.settings_lock().ai_root.clone();
+        crate::health::read_incidents(&ai_root)
+    }
+
     /// Положить свежий снимок health (его собирает cli поверх `studio-proc`;
     /// api proc не зовёт). Вызывается refresher-потоком демона/окна.
-    pub fn set_health_snapshot(&self, snapshot: crate::health::HealthSnapshot) {
+    /// `incidents` снимка фасад перезаполняет из СВОИХ настроек тем же
+    /// ридером ([`Self::incidents_health`]): путь журнала — только
+    /// `<AiRoot>/logs/incidents.jsonl` фасада, снимок — единственный канал.
+    pub fn set_health_snapshot(&self, mut snapshot: crate::health::HealthSnapshot) {
+        snapshot.incidents = self.incidents_health();
         let mut guard = self
             .health
             .lock()
@@ -5849,6 +5863,68 @@ mod tests {
         let facade = f.facade(&queue);
         owner_load(&facade, &queue);
         (f, queue, facade)
+    }
+
+    /// Минимальный снимок health для фасад-тестов инцидентов (пустые индикаторы
+    /// не нужны — проверяется только поле `incidents` канала снимка).
+    fn minimal_health_snapshot() -> crate::health::HealthSnapshot {
+        crate::health::HealthSnapshot {
+            gpu: None,
+            free_ram_gb: None,
+            disk_free_gb: None,
+            disk_name: String::new(),
+            comfy_alive: false,
+            comfy_proc_visible: false,
+            ollama_alive: false,
+            llm_loaded_gb: 0.0,
+            llm_loaded_names: Vec::new(),
+            net_ok: None,
+            processes: Vec::new(),
+            incidents: crate::health::IncidentsHealth::default(),
+        }
+    }
+
+    #[test]
+    fn health_snapshot_incidents_skip_broken_and_missing_is_empty() {
+        let f = Fixture::new("incidents");
+        f.with_recipes(RECIPES_JSON);
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+
+        // Файла нет → фасад отдаёт пусто (не «всё хорошо» выдумкой: просто 0 записей).
+        assert_eq!(
+            facade.incidents_health(),
+            crate::health::IncidentsHealth::default(),
+            "нет incidents.jsonl — пустая сводка"
+        );
+
+        // Две валидные записи в формате guard (AiRoot/logs, НЕ app/logs) + битая.
+        let logs = crate::guard::logs_dir(&f.ai_root);
+        fs::create_dir_all(&logs).expect("logs-каталог");
+        fs::write(
+            logs.join("incidents.jsonl"),
+            "{\"ts\":1000,\"kind\":\"watchdog\",\"channel\":\"mcp\",\"actor\":\"t\",\"action\":\"cancel\",\"count\":3,\"windowSec\":60,\"limit\":3}\n\
+             {битая строка\n\
+             {\"ts\":2000,\"kind\":\"watchdog\",\"channel\":\"acp\",\"actor\":\"s\",\"action\":\"prompt\",\"count\":5,\"windowSec\":60,\"limit\":5}\n",
+        )
+        .expect("incidents.jsonl пишется");
+
+        let direct = facade.incidents_health();
+        assert_eq!(direct.total, 2, "битая строка пропущена: {direct:?}");
+        assert_eq!(direct.recent.len(), 2);
+        assert_eq!(direct.recent[1].action, "prompt");
+
+        // Снимок — единственный канал: после set_health_snapshot фасад сам
+        // перезаполнил incidents из своего AiRoot тем же ридером.
+        facade.set_health_snapshot(minimal_health_snapshot());
+        let snapshot = facade.health_snapshot().expect("снимок положен");
+        assert_eq!(
+            snapshot.incidents.total, 2,
+            "снимок содержит 2: {snapshot:?}"
+        );
+        assert_eq!(snapshot.incidents.recent.len(), 2);
+        assert_eq!(snapshot.incidents.recent[0].action, "cancel");
+        assert_eq!(snapshot.incidents.recent[1].count, Some(5));
     }
 
     #[test]

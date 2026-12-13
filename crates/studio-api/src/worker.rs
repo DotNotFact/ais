@@ -28,7 +28,7 @@ use studio_queue::{JobQueue, QueueError};
 /// Результат движка: файлы + тексты стадий переписчика для телеметрии
 /// (`Telemetry.Record`: brief/prompt/rewriter/prompts — sink знает их из
 /// стадий `RunItem` 1–2; у фейков — пустые).
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SinkOutput {
     /// Созданные файлы результата.
     pub files: Vec<PathBuf>,

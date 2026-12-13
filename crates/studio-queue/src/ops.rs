@@ -18,7 +18,7 @@ pub enum BulkOp {
 }
 
 /// Результат bulk-операции (QueueOps.cs:9: `{ changed, skipped:[{id, name, reason}], voice }`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BulkResult {
     pub changed: usize,
     /// Пропущенные: id → причина отказа.

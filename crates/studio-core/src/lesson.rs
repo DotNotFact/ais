@@ -570,7 +570,7 @@ pub fn demo_lines(raw: &str) -> Vec<Value> {
 }
 
 /// Сценарий урока (`Script`, Lesson.cs:23): заголовок, сцены-объекты, предупреждения.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     /// Заголовок урока.
     pub title: String,

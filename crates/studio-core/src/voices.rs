@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Голос из библиотеки владельца (`app\voices\<id>.json`, Voices.cs:5–13).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Voice {
     /// Имя («Тёплая Аня»).

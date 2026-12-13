@@ -10,7 +10,7 @@ use serde::Serialize;
 use studio_core::Settings;
 
 /// GPU в снимке health (доступность — честно: нет nvidia-smi → строки нет).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct GpuHealth {
     /// Занято видеопамяти, МБ.
     pub used_mb: u64,
@@ -35,6 +35,125 @@ pub struct HealthProcess {
     pub what: String,
     /// RAM, МБ.
     pub ram_mb: u64,
+}
+
+/// Сколько последних инцидентов держит снимок (полный журнал остаётся файлом;
+/// в UI — только хвост для владельца, тостов/пушей нет).
+pub const INCIDENTS_TAIL: usize = 5;
+
+/// Один инцидент watchdog из `<AiRoot>/logs/incidents.jsonl` (формат пишет
+/// [`crate::guard`]: `ts` мс от эпохи, `kind`, `channel`, `actor`, `action`,
+/// `count`, `windowSec`, `limit` — краткая причина срабатывания).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IncidentEntry {
+    /// Когда сработал watchdog, мс от эпохи.
+    pub ts_ms: u64,
+    /// Вид инцидента (`watchdog`).
+    pub kind: String,
+    /// Канал вызова (`mcp`/`acp`/`http`).
+    pub channel: String,
+    /// Кто звал (имя клиента или id сессии).
+    pub actor: String,
+    /// Действие, которое зациклилось.
+    pub action: String,
+    /// Повторов за окно на момент срабатывания (`count` в файле).
+    pub count: Option<u64>,
+    /// Порог повторов из конфига на момент срабатывания.
+    pub limit: Option<u64>,
+    /// Окно watchdog, с.
+    pub window_sec: Option<u64>,
+}
+
+impl IncidentEntry {
+    /// Одна короткая строка причины для владельца (UI/HTTP): действие, кто,
+    /// повторы/лимит/окно — что есть в записи, без выдумок.
+    #[must_use]
+    pub fn summary(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if !self.action.is_empty() {
+            parts.push(self.action.clone());
+        }
+        if !self.kind.is_empty() {
+            parts.push(self.kind.clone());
+        }
+        if !self.channel.is_empty() || !self.actor.is_empty() {
+            parts.push(format!("{}/{}", self.channel, self.actor));
+        }
+        if let Some(count) = self.count {
+            match (self.limit, self.window_sec) {
+                (Some(limit), Some(window)) => {
+                    parts.push(format!("повторов {count} (лимит {limit}, окно {window} с)"));
+                }
+                _ => parts.push(format!("повторов {count}")),
+            }
+        }
+        parts.push(format!("ts={}", self.ts_ms));
+        parts.join(" · ")
+    }
+}
+
+/// Сводка инцидентов в снимке: всего валидных записей в файле + хвост последних.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct IncidentsHealth {
+    /// Всего валидных записей в `incidents.jsonl` (битые строки не считаются).
+    pub total: usize,
+    /// Последние [`INCIDENTS_TAIL`] записей в порядке файла (хронология).
+    pub recent: Vec<IncidentEntry>,
+}
+
+/// Прочитать хвост `<AiRoot>/logs/incidents.jsonl` (путь — [`crate::guard::logs_dir`]
+/// от `AiRoot` из настроек, НЕ хардкод и не `Settings::log_dir()` — у охраны свой
+/// каталог журналов). Файла нет / не читается → пустая сводка; битые строки
+/// пропускаются (журнал дописывает живой процесс — хвост может быть недописан).
+#[must_use]
+pub fn read_incidents(ai_root: &str) -> IncidentsHealth {
+    let path = crate::guard::logs_dir(ai_root).join("incidents.jsonl");
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse_incidents(&text),
+        Err(_) => IncidentsHealth::default(),
+    }
+}
+
+/// Разобрать текст журнала: не-объекты и не-JSON пропускаются; отсутствие
+/// отдельных полей — пусто/`None`, запись при этом считается валидной.
+#[must_use]
+pub fn parse_incidents(text: &str) -> IncidentsHealth {
+    let mut valid: Vec<IncidentEntry> = Vec::new();
+    for line in text.strip_prefix('\u{FEFF}').unwrap_or(text).lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(obj) = value.as_object() else {
+            continue;
+        };
+        let str_field = |key: &str| {
+            obj.get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let u64_field = |key: &str| obj.get(key).and_then(serde_json::Value::as_u64);
+        valid.push(IncidentEntry {
+            ts_ms: u64_field("ts").unwrap_or(0),
+            kind: str_field("kind"),
+            channel: str_field("channel"),
+            actor: str_field("actor"),
+            action: str_field("action"),
+            count: u64_field("count"),
+            limit: u64_field("limit"),
+            window_sec: u64_field("windowSec"),
+        });
+    }
+    let total = valid.len();
+    let skip = total.saturating_sub(INCIDENTS_TAIL);
+    IncidentsHealth {
+        total,
+        recent: valid.into_iter().skip(skip).collect(),
+    }
 }
 
 /// Снимок состояния ПК/движков на момент сбора (наполняет cli из studio-proc).
@@ -62,6 +181,11 @@ pub struct HealthSnapshot {
     pub net_ok: Option<bool>,
     /// Процессы студии (роли) на момент сбора.
     pub processes: Vec<HealthProcess>,
+    /// Инциденты watchdog (хвост `incidents.jsonl`): тот же снимок — второго
+    /// канала для UI/HTTP нет. Наполняет ридер [`read_incidents`] (cli при
+    /// сборе; фасад перезаполняет из своих `Settings` при приёме снимка).
+    #[serde(default)]
+    pub incidents: IncidentsHealth,
 }
 
 /// Уровень индикатора (Health.cs `Level`: ok|warn|bad).
@@ -78,7 +202,7 @@ pub enum HealthLevel {
 
 /// Один значок состояния (Health.cs `Indicator`): подпись текстом + уровень;
 /// кнопок-действий в Rust нет (правило 4 — действия владельца вне индикаторов).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HealthIndicator {
     /// Ключ (`vram`/`temp`/`ram`/`disk`/`net`/`comfy`/`llm`).
     pub key: &'static str,
@@ -293,11 +417,30 @@ fn pc_indicators(snap: &HealthSnapshot, settings: &Settings, list: &mut Vec<Heal
             },
         });
     }
+    // Инциденты watchdog (logs/incidents.jsonl): видны всегда — пустой журнал это тоже ответ.
+    let inc = &snap.incidents;
+    list.push(HealthIndicator {
+        key: "incidents",
+        label: "Инциденты",
+        level: if inc.total == 0 {
+            HealthLevel::Ok
+        } else {
+            HealthLevel::Warn
+        },
+        value: if inc.total == 0 {
+            "нет".to_owned()
+        } else if let Some(last) = inc.recent.last() {
+            format!("{} · последний: {}", inc.total, last.summary())
+        } else {
+            format!("всего {}", inc.total)
+        },
+        tip: "Журнал срабатываний watchdog: logs/incidents.jsonl. Зацикленные вызовы охрана блокирует сама; подробности по каждому срабатыванию — в файле журнала.".to_owned(),
+    });
 }
 
 /// Карточка службы «Что работает» (Health.cs `ServicesAsync` Card): без
 /// emoji-иконок C# (анти-слоп порта) и без кнопок-действий (правило 4).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ServiceCard {
     /// Ключ службы (`comfy`/`llm`/`tts`/pid).
     pub key: String,
@@ -445,6 +588,7 @@ mod tests {
                 what: "синтез".to_owned(),
                 ram_mb: 100,
             }],
+            incidents: IncidentsHealth::default(),
         }
     }
 
@@ -487,6 +631,27 @@ mod tests {
         assert!(
             list.iter()
                 .all(|i| !matches!(i.key, "vram" | "temp" | "ram" | "disk"))
+        );
+    }
+
+    #[test]
+    fn parse_incidents_skips_broken_lines_and_keeps_tail() {
+        let text = "\
+{\"ts\":1000,\"kind\":\"watchdog\",\"channel\":\"mcp\",\"actor\":\"a\",\"action\":\"cancel\",\"count\":3,\"windowSec\":60,\"limit\":3}\n\
+{битая строка\n\
+{\"ts\":2000,\"kind\":\"watchdog\",\"channel\":\"acp\",\"actor\":\"s1\",\"action\":\"prompt\",\"count\":5,\"windowSec\":30,\"limit\":5}\n\
+[не объект]\n";
+        let parsed = parse_incidents(text);
+        assert_eq!(parsed.total, 2, "битая и не-объект пропущены: {parsed:?}");
+        assert_eq!(parsed.recent.len(), 2);
+        let last = &parsed.recent[1];
+        assert_eq!(last.action, "prompt");
+        assert_eq!(last.count, Some(5));
+        assert_eq!(last.window_sec, Some(30));
+        assert!(
+            last.summary().contains("prompt") && last.summary().contains("повторов 5"),
+            "краткая причина: {}",
+            last.summary()
         );
     }
 

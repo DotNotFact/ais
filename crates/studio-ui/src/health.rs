@@ -77,6 +77,7 @@ mod tests {
             llm_loaded_names: Vec::new(),
             net_ok: Some(true),
             processes: Vec::new(),
+            incidents: studio_api::health::IncidentsHealth::default(),
         });
         assert_eq!(state(&facade), HealthState::Live);
         let indicators = facade.health_indicators();

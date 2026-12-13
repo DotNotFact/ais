@@ -1080,6 +1080,7 @@ fn health_tab_renders_injected_snapshot(cx: &mut TestAppContext) {
         llm_loaded_names: Vec::new(),
         net_ok: Some(true),
         processes: Vec::new(),
+        incidents: studio_api::health::IncidentsHealth::default(),
     });
     let handle = open_shell_with(cx, facade);
     let _ = cx.update_window(handle, |_, window, cx| {

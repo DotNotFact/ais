@@ -12,7 +12,7 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -71,11 +71,25 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
+/// Лог автозапущенного демона: `<AiRoot>/logs/daemon.log` — тот же каталог, что
+/// журналы охраны (`audit.jsonl`/`incidents.jsonl`, [`crate::guard::logs_dir`]);
+/// имя — в ряду существующих `*.log`. Каталог `app/logs` из
+/// [`Settings::log_dir`] не подходит: там живут C#-наследованные логи приложения,
+/// а `logs/` корня `AiRoot` — журналы самой студии (аудит, инциденты, пермишены ACP).
+#[must_use]
+pub fn daemon_log_path(ai_root: &str) -> PathBuf {
+    crate::guard::logs_dir(ai_root).join("daemon.log")
+}
+
 /// Клиент демона: адрес — `Settings::daemon_port` (только loopback; D-P7-1).
 #[derive(Debug, Clone)]
 pub struct Client {
     addr: SocketAddr,
     timeout: Duration,
+    /// Куда писать stdout/stderr автозапущенного демона ([`daemon_log_path`] от
+    /// `Settings::ai_root`): клиент строится из настроек, поэтому КАЖДЫЙ мост
+    /// (CLI/MCP/ACP) получает видимый лог старта без отдельного параметра.
+    daemon_log: PathBuf,
 }
 
 impl Client {
@@ -86,6 +100,7 @@ impl Client {
         Self {
             addr: SocketAddr::from((Ipv4Addr::LOCALHOST, settings.daemon_port)),
             timeout: bridge_timeout(settings),
+            daemon_log: daemon_log_path(&settings.ai_root),
         }
     }
 
@@ -96,6 +111,7 @@ impl Client {
         Self {
             addr,
             timeout: bridge_timeout(settings),
+            daemon_log: daemon_log_path(&settings.ai_root),
         }
     }
 
@@ -263,8 +279,44 @@ pub fn url_encode(s: &str) -> String {
     out
 }
 
+/// Открыть лог демона в append-режиме: пара ручек одного файла (stdout + stderr).
+/// Родительский каталог создаётся при необходимости (`logs/` может ещё не быть:
+/// `ensure_dirs` создаёт `app/logs`, а не корневой `logs/`).
+fn open_daemon_log(log_path: &Path) -> io::Result<(std::fs::File, std::fs::File)> {
+    if let Some(parent) = log_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let out = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    let err = out.try_clone()?;
+    Ok((out, err))
+}
+
+/// Stdio дочернего демона: stdout и stderr — в лог ([`Client::daemon_log`]),
+/// чтобы старт и ошибки демона были видны без ручного `--no-window`.
+/// Ошибка открытия лога старт НЕ роняет: вывод уходит в null, а предупреждение
+/// пишется в stderr родителя (у мостов stderr — канал логов, протокол не ломает).
+fn daemon_stdio(log_path: &Path) -> (Stdio, Stdio) {
+    match open_daemon_log(log_path) {
+        Ok((out, err)) => (Stdio::from(out), Stdio::from(err)),
+        Err(err) => {
+            eprintln!(
+                "демон: не удалось открыть лог {} ({err}) — вывод демона направлен в null",
+                log_path.display()
+            );
+            (Stdio::null(), Stdio::null())
+        }
+    }
+}
+
 /// Поднять демон, если он не отвечает (паритет C# `EnsureServer`, Mcp.cs:321–328):
-/// `exe --no-window` в фоне → опрос `/api/health` 30 × 500 мс.
+/// `exe --no-window` в фоне → опрос `/api/health` 30 × 500 мс. Вывод дочернего
+/// демона — в `logs/daemon.log` ([`daemon_stdio`]); если демон уже жив, файл не
+/// трогается.
 ///
 /// # Errors
 ///
@@ -273,11 +325,12 @@ pub fn ensure_daemon(api: &Client, exe: &Path) -> Result<(), String> {
     if api.get_json("/api/health").is_ok() {
         return Ok(());
     }
+    let (stdout, stderr) = daemon_stdio(&api.daemon_log);
     std::process::Command::new(exe)
         .arg("--no-window")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
         .spawn()
         .map_err(|err| format!("не удалось запустить демон ({}): {err}", exe.display()))?;
     for _ in 0..AUTOSTART_POLLS {
@@ -331,5 +384,83 @@ mod tests {
         let settings = Settings::default();
         let client = Client::at(SocketAddr::from((Ipv4Addr::LOCALHOST, 8191)), &settings);
         assert_eq!(client.origin(), "http://127.0.0.1:8191");
+    }
+
+    /// Временный `AiRoot` (PID + наносекунды — параллельные тесты не мешают друг другу).
+    fn tmp_ai_root(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "studio-api-daemon-log-{}-{nanos}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("временный AiRoot");
+        dir
+    }
+
+    #[test]
+    fn daemon_log_path_is_ai_root_logs_daemon_log() {
+        assert_eq!(
+            daemon_log_path(r"D:\AI"),
+            PathBuf::from(r"D:\AI").join("logs").join("daemon.log")
+        );
+        // Клиент берёт путь из тех же настроек — тестовый AiRoot, не живой D:\AI.
+        let root = tmp_ai_root("path");
+        let mut settings = Settings::default();
+        settings.ai_root = root.to_string_lossy().into_owned();
+        let client = Client::new(&settings);
+        assert_eq!(client.daemon_log, root.join("logs").join("daemon.log"));
+    }
+
+    /// Лог автозапуска создаётся в тестовом `AiRoot` и дописывается (append):
+    /// прежнее содержимое сохраняется, обе ручки (stdout/stderr) пишут в него.
+    #[test]
+    fn open_daemon_log_creates_and_appends_in_test_ai_root() {
+        let root = tmp_ai_root("append");
+        let log_path = daemon_log_path(&root.to_string_lossy());
+        std::fs::create_dir_all(log_path.parent().expect("logs/")).expect("каталог logs");
+        std::fs::write(&log_path, "прежний старт\n").expect("прежний лог");
+
+        let (mut out, mut err) = open_daemon_log(&log_path).expect("лог открывается");
+        writeln!(out, "aistudio-rs демон: слушаю http://127.0.0.1:0").expect("stdout в лог");
+        writeln!(err, "демон: ошибка приёма").expect("stderr в лог");
+        drop(out);
+        drop(err);
+
+        let text = std::fs::read_to_string(&log_path).expect("лог читается");
+        assert_eq!(
+            text,
+            "прежний старт\naistudio-rs демон: слушаю http://127.0.0.1:0\nдемон: ошибка приёма\n"
+        );
+    }
+
+    /// Нет каталога `logs/` — `open_daemon_log` его создаёт (`ensure_dirs` его не делает).
+    #[test]
+    fn open_daemon_log_creates_missing_logs_dir() {
+        let root = tmp_ai_root("mkdir");
+        let log_path = daemon_log_path(&root.to_string_lossy());
+        assert!(!log_path.parent().expect("logs/").exists());
+        let _handles = open_daemon_log(&log_path).expect("лог открывается с созданием каталога");
+        assert!(log_path.is_file(), "daemon.log создан в тестовом AiRoot");
+    }
+
+    /// Открыть лог нельзя (родитель — обычный файл) → ошибка пробрасывается из
+    /// `open_daemon_log`, а `daemon_stdio` НЕ паникует и не роняет старт:
+    /// возвращает пару null с предупреждением в stderr родителя.
+    #[test]
+    fn daemon_stdio_falls_back_to_null_when_log_unopenable() {
+        let root = tmp_ai_root("blocked");
+        let blocker = root.join("blocker");
+        std::fs::write(&blocker, "файл вместо каталога").expect("блокер");
+        let log_path = blocker.join("logs").join("daemon.log");
+
+        assert!(
+            open_daemon_log(&log_path).is_err(),
+            "открытие честно падает"
+        );
+        let _stdio = daemon_stdio(&log_path); // не паника — fallback в null
+        assert!(!log_path.exists(), "лог не создан, старт не уронен");
     }
 }

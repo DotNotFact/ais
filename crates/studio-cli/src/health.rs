@@ -66,6 +66,9 @@ pub fn collect_snapshot(
         llm_loaded_names,
         net_ok,
         processes,
+        // Тот же снимок — без второго канала: ридер api читает только
+        // <AiRoot>/logs/incidents.jsonl (guard::logs_dir от ai_root настроек).
+        incidents: studio_api::health::read_incidents(&settings.ai_root),
     }
 }
 

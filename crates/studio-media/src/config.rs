@@ -15,7 +15,7 @@
 /// Таймауты, интервалы и ретраи адаптеров — дословно C#-хардкоды (якоря в комментариях).
 ///
 /// Все поля тестируемые: тесты подставляют короткие значения (инъекция конфига, без моков).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaConfig {
     // ── ComfyUI (Comfy.cs) ──
     /// Общий таймаут HTTP-клиента `ComfyUI`: `TimeSpan.FromSeconds(60)` (Comfy.cs:20).
