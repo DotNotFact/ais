@@ -1542,6 +1542,27 @@ fn theme_toggle_reachable_via_tab(cx: &mut TestAppContext) {
     });
 }
 
+/// Стартовый тост: инциденты watchdog из прошлых запусков видны сразу при открытии окна.
+#[gpui_kit::test]
+fn startup_toast_shows_past_incidents(cx: &mut TestAppContext) {
+    let root = fixture_root("toast-incidents");
+    std::fs::create_dir_all(root.join("logs")).expect("logs");
+    std::fs::write(
+        root.join("logs").join("incidents.jsonl"),
+        "{\"ts\":1,\"kind\":\"watchdog\",\"channel\":\"mcp\",\"actor\":\"t\",\"action\":\"generate\",\"count\":21,\"limit\":20,\"windowSec\":60}\n",
+    )
+    .expect("incidents.jsonl");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("toast").is_empty(),
+            "стартовый тост инцидентов виден"
+        );
+    });
+}
+
 // ── Каркас UIX: навигация слева, инспектор, статус-строка, 375 / 768 / 1280 ──
 
 /// 1280 px: навигация слева, инспектор 320 и статус-строка внизу.

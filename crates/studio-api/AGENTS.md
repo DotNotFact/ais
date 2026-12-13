@@ -83,9 +83,12 @@
 - ОБЯЗАНЫ exposed: `/api/queue/bulk` + `/api/bye` (parity-map:73 — два FINDING: в
   известном whitelist C# их не значилось, но index.html дёргает — 1960/3095).
 - НЕ выставляются (правило 4, decisions:76–77; ▶ только владелец):
-  `/api/queue/{start,pause,stopnow,retry,remove,move}`, `/api/webtask`, `/api/free`,
+  `/api/queue/{start,pause,stopnow,retry,remove,move}`, `/api/webtask`,
   `/api/launch`, `/api/action` и прочие C# action-эндпоинты — НЕ регистрируются в
   `Router` → 405 (GET, whitelist) / 404 (POST) автоматически.
+- Исключение (7.5, осознанное изменение границы — TODO): `POST /api/free` exposed
+  как путь MCP `free_pc` (отмена идущего прогона + выгрузка + proc-kill ролей;
+  не запуск). Origin-гейт POST — как у всех; в routes-gate плана FORBID → POST.
 - `/api/run` → `ReadFacade::enqueue` (BuildJob — единая точка входа; фасад НЕ дублирует
   песочницу/лицензии; G10: auto-политика как в фасаде, decisions:148 п.4): 200
   `{error:null, id, group}` (id = LastId, 8 hex — Queue.cs:30) / 409 при отказе BuildJob
@@ -118,8 +121,9 @@
   очередь, ▶ у владельца), `queue_status` (`/api/queue`, фильтр по `id`), `cancel`
   (`POST /api/queue/cancel?id=`); голоса/словарь (`voices_*`, `tts_prepare`, `dict_add`);
   поверх доменов (12.12.2026): `pc_health`/`whats_running` (снимок health), `recent_files`
-  (Gallery), `review_create`/`review_result` (Reviews). Не портирован только `free_pc`
-  (action-путь владельца, TODO 7.5). Все — тонкий мост в демона по HTTP.
+  (Gallery), `review_create`/`review_result` (Reviews), `free_pc` (7.5: POST
+  `/api/free` — отмена/выгрузка/proc-kill на демоне; protected у guard).
+  Все — тонкий мост в демона по HTTP.
 - Мост — тонкий адаптер к ЖИВОМУ демону по HTTP (D-P7-4): не пишет `queue.json` и не строит
   `Job`; `BuildJob` и песочница — на сервере. Демон не поднят → `--no-window` + опрос
   `/api/health` (Mcp.cs:321–328). `Origin` обязателен — [`http::Client`] (D-P7-2).
@@ -167,7 +171,7 @@
 - `Guard` (`src/guard.rs`) — ОДИН слой на три входа. `check(channel, actor, action, args, protected)`
   зовётся ДО действия: watchdog (имя + канонический JSON аргументов; `WatchdogRepeatLimit` за
   `WatchdogWindowSec`, скользящее окно) и запрет `ToolPolicy: deny` для `protected` (опасные —
-  [`is_protected`]: `generate`/`prompt`/`run`/`verify`). `needs_ask(protected)` — политика `ask`
+  [`is_protected`]: `generate`/`prompt`/`run`/`verify`/`free_pc`). `needs_ask(protected)` — политика `ask`
   (канал решает, как спросить: умеет только ACP). `record(...)`/`note(...)` — строка аудита после
   решения. Числа — ТОЛЬКО из `Settings` (D-P7-8); неизвестная политика → `ask` (fail-safe).
 - Журналы — `<AiRoot>/logs/audit.jsonl` (когда, канал, кто, действие, хеш + начало аргументов,

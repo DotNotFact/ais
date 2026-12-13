@@ -211,6 +211,10 @@ pub struct Shell {
     /// Клавиатурный выбор команды палитры (↑↓ + Enter): индекс в текущем
     /// отфильтрованном списке; ввод текста сбрасывает его на первую команду.
     palette_selected: usize,
+    /// Тост (автоскрытие 6 с): новые инциденты watchdog со старта окна.
+    toast: Option<(String, std::time::Instant)>,
+    /// Сколько инцидентов уже учтено тостом/стартом (детект роста в секундном цикле).
+    incidents_seen: usize,
     wish_input: Entity<InputState>,
     wish_status: SharedString,
     /// Выбор карточки «Сравнить» (Reviews): файл детали + статус операций.
@@ -265,10 +269,23 @@ impl Shell {
                 let Some(this) = this.upgrade() else {
                     break;
                 };
-                this.update(cx, |_, cx| cx.notify());
+                this.update(cx, |this, cx| {
+                    this.check_incidents_toast();
+                    cx.notify();
+                });
             }
         })
         .detach();
+        // Стартовый тост: инциденты из прошлых запусков видны сразу, а не только в health.
+        let incidents_total = facade.incidents_health().total;
+        let toast = (incidents_total > 0).then(|| {
+            (
+                format!(
+                    "Инцидентов watchdog из прошлых запусков: {incidents_total} — журнал logs/incidents.jsonl"
+                ),
+                std::time::Instant::now(),
+            )
+        });
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
@@ -290,6 +307,8 @@ impl Shell {
             palette_open: false,
             palette_input: cx.new(|cx| InputState::new(window, cx)),
             palette_selected: 0,
+            toast,
+            incidents_seen: incidents_total,
             wish_input: cx.new(|cx| InputState::new(window, cx)),
             wish_status: SharedString::new(""),
             compare_selected: None,
@@ -350,6 +369,27 @@ impl Shell {
             self.tab.label(),
             theme_label(self.theme)
         ))
+    }
+
+    /// Тост по росту числа инцидентов watchdog (секундный цикл окна): новые записи
+    /// в журнале всплывают один раз и гаснут через 6 секунд; стартовая пачка — в `new()`.
+    fn check_incidents_toast(&mut self) {
+        let total = self.facade.incidents_health().total;
+        if total > self.incidents_seen {
+            let n = total - self.incidents_seen;
+            self.incidents_seen = total;
+            self.toast = Some((
+                format!("Watchdog: новых инцидентов {n} — подробности в «Что работает»"),
+                std::time::Instant::now(),
+            ));
+        }
+        if self
+            .toast
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6))
+        {
+            self.toast = None;
+        }
     }
 
     /// Tab-остановка контрола по стабильному ключу: тот же ключ — тот же
@@ -4003,6 +4043,24 @@ impl Shell {
                             .child(summary),
                     ),
             )
+            .when(self.toast.is_some(), |row| {
+                let (text, _) = self.toast.as_ref().expect("toast задан веткой when");
+                row.child(
+                    div()
+                        .id("toast")
+                        .role(gpui_kit::Role::Alert)
+                        .test_support()
+                        .aria_label(text.clone())
+                        .px(step(2))
+                        .py(step(1))
+                        .bg(gpui_color(palette.bg2))
+                        .border_1()
+                        .border_color(gpui_color(palette.line))
+                        .text_size(font(0))
+                        .text_color(gpui_color(palette.text))
+                        .child(text.clone()),
+                )
+            })
             .child(
                 div()
                     .id("status")

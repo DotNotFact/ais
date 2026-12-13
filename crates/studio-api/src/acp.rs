@@ -13,7 +13,7 @@
 //!
 //! Контракт v1 baseline (скоуп 7.6):
 //!
-//! - `initialize` → `protocolVersion: "1"`, `agentCapabilities` (`loadSession: false`,
+//! - `initialize` → `protocolVersion: "1"`, `agentCapabilities` (`loadSession: true`,
 //!   `promptCapabilities` без image/audio/embeddedContext, `mcpCapabilities` без http/sse,
 //!   пустые `sessionCapabilities`), `agentInfo`, `authMethods: []` (авторизации нет —
 //!   локальная студия). До `initialize` прочие запросы → `-32600` (кроме `ping`).
@@ -21,6 +21,16 @@
 //!   (`AiRoot` — паритет MCP `text_file`). `mcpServers` непустой → `-32602`: запуск
 //!   произвольных процессов из клиентского запроса — поверхность атаки.
 //!   `_meta.recipe` — рецепт сессии (по умолчанию [`DEFAULT_RECIPE`]).
+//! - `session/load` → `{}` (пустой результат). Параметры — как `session/new`
+//!   (`cwd` валидируется той же проверкой песочницы, непустой `mcpServers` → `-32602`),
+//!   плюс `sessionId` сохранённой сессии. Транскрипт читается с диска (см. «Персистентность
+//!   сессий» ниже): сессия восстанавливается в память, а события хода пересылаются клиенту
+//!   уведомлениями `session/update` в исходном порядке — пользовательские сообщения как
+//!   `user_message_chunk`, агентские чанки и `tool_call` — дословно теми же update-объектами,
+//!   что шли в live-ходе. Финального ответа хода в replay нет (load отвечает `{}`).
+//!   Отсутствует файл сессии → `-32602` «Session not found: \<id\>»; `cwd` не совпал с
+//!   сохранённым → `-32602` с текстом о несовпадении. Повторный load уже загруженной в
+//!   память сессии — идемпотентный `{}` без повторного replay.
 //! - `session/prompt` → `{stopReason}`. Поблочно: `text` → текст задачи, `resource_link`
 //!   (путь `file://`, внутри песочницы; первая картинка → `image`) → вход задачи.
 //!   Семантика хода — ВАРИАНТ 1 плана: задача встаёт в очередь, ответ `end_turn` сразу
@@ -35,8 +45,25 @@
 //!   таймауту, но без ожидания капа (аудит: `permission_cancelled`).
 //!
 //! Ошибки: `-32700` битый JSON, `-32600` не объект/неизвестное состояние (до
-//! `initialize`), `-32601` неизвестный метод, `-32602` параметры (cwd, prompt, sessionId),
-//! `-32603` транспорт демона.
+//! `initialize`), `-32601` неизвестный метод, `-32602` параметры (cwd, prompt, sessionId;
+//! включая «Session not found» у `session/load`), `-32603` транспорт демона.
+//!
+//! Персистентность сессий (остаток 7.6): транскрипт каждой сессии — append-only JSONL в
+//! `<AiRoot>/logs/acp-sessions/<sessionId>.jsonl` (каталог — [`crate::guard::logs_dir`] от
+//! `AiRoot`, как `acp-permissions.json`; одна строка — одно JSON-событие):
+//!
+//! - `{"type":"session_new","cwd":…,"recipe":…}` — первая строка файла (пишется с
+//!   усечением при `session/new`, чтобы переиспользованный id не смешивал транскрипты);
+//! - `{"type":"user_prompt","text":…,"image":…}` — разобранный ход клиента (тексты блоков
+//!   после [`prompt_text`]; `image` — путь первой картинки или `null`);
+//! - `{"type":"update","update":{…}}` — update-объект ровно как отправлялся клиенту в
+//!   live-ходе (`agent_message_chunk` / `tool_call`); replay шлёт его дословно;
+//! - `{"type":"turn_end","stopReason":…}` — исход хода (`end_turn`/`refusal`/`cancelled`);
+//!   в replay не уходит (это был ответ на запрос, не уведомление).
+//!
+//! Запись — best-effort: сбой диска не ломает ход, причина пишется в stderr (stdout —
+//! только протокол). Счётчик id при старте продолжает номера существующих файлов, чтобы
+//! перезапуск агента не переиспользовал id сохранённой сессии.
 //!
 //! Охрана вызовов (задача 7.9, общая с MCP/HTTP — [`crate::guard`]):
 //!
@@ -91,6 +118,10 @@ const IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 /// Файл персистентных правил `allow_always` (TODO 7.9) — рядом с журналом охраны
 /// (`audit.jsonl`/`incidents.jsonl` в `<AiRoot>/logs`, [`crate::guard::logs_dir`]).
 const PERMISSIONS_FILE: &str = "acp-permissions.json";
+
+/// Подкаталог транскриптов сессий внутри `<AiRoot>/logs`: `<sessionId>.jsonl`
+/// (формат — модуль-документация, раздел «Персистентность сессий»).
+const SESSIONS_DIR: &str = "acp-sessions";
 
 /// Канал/действие единственного вопроса разрешений ACP (вызовы `guard.note`/`check`
 /// в `session_prompt`/`permission_refusal`) и scope персистентного правила: ровно
@@ -164,6 +195,8 @@ impl RpcError {
 /// Состояние ACP-сессии: рабочая папка клиента, рецепт, последняя задача, флаг отмены.
 #[derive(Debug)]
 struct Session {
+    // Нормализованный `cwd` сессии в памяти не держим: он нужен только заголовком
+    // транскрипта (`session_new`) и сверкой при `session/load` — оба раза читается с диска.
     /// Рецепт сессии (`_meta.recipe` в `session/new`, иначе [`DEFAULT_RECIPE`]).
     recipe: String,
     /// `session/cancel` пришёл: следующий/текущий ход закроется `cancelled`.
@@ -200,6 +233,9 @@ pub struct AcpServer {
     /// Правила из файла, загруженные при создании сервера (переживают сессии и
     /// перезапуск агента; `allow_always` дописывает их атомарно на диск).
     permission_rules: Mutex<Vec<PermissionRule>>,
+    /// Каталог транскриптов `<AiRoot>/logs/acp-sessions` — `session/load` читает оттуда,
+    /// `session/new`/`session/prompt` туда append'ятся (best-effort, см. модуль-док).
+    sessions_dir: PathBuf,
 }
 
 impl AcpServer {
@@ -210,13 +246,17 @@ impl AcpServer {
         // охраны), не хардкод: корень студии может быть не `D:\AI`.
         let permissions_file = permissions_path(&settings.ai_root);
         let (rules, load_warning) = load_permission_rules(&permissions_file);
+        let sessions_dir = sessions_dir(&settings.ai_root);
+        // Продолжить нумерацию id существующих транскриптов: иначе перезапуск дал бы
+        // новой сессии id сохранённой — и `session/load` нашёл бы не тот файл.
+        let next_id = initial_ids_counter(&sessions_dir);
         let guard = crate::guard::Guard::new(settings);
         let server = Self {
             api: Client::new(settings),
             ai_root: settings.ai_root.clone(),
             exe: std::env::current_exe().ok(),
             sessions: Mutex::new(HashMap::new()),
-            ids: AtomicU64::new(0),
+            ids: AtomicU64::new(next_id),
             initialized: AtomicBool::new(false),
             guard,
             pending: Mutex::new(HashMap::new()),
@@ -229,6 +269,7 @@ impl AcpServer {
             ),
             permissions_file,
             permission_rules: Mutex::new(rules),
+            sessions_dir,
         };
         // Невалидный файл правил — пустой набор (не падаем), но след в аудите есть.
         if let Some(warning) = load_warning {
@@ -365,6 +406,7 @@ impl AcpServer {
             "initialize" => Ok(self.initialize(&params)),
             "ping" => Ok(json!({})),
             "session/new" => self.session_new(&params),
+            "session/load" => self.session_load(&params, out),
             "session/prompt" => self.session_prompt(&params, out),
             _ => Err(RpcError::new(-32601, "Method not found")),
         };
@@ -380,8 +422,9 @@ impl AcpServer {
         json!({
             "protocolVersion": PROTOCOL_VERSION,
             "agentCapabilities": {
-                // Сессии не восстанавливаются после перезапуска (очередь — у владельца).
-                "loadSession": false,
+                // Сессии восстанавливаются `session/load` из транскриптов в
+                // `<AiRoot>/logs/acp-sessions` (см. модуль-док).
+                "loadSession": true,
                 // Картинки/аудио в prompt не принимаются; вложения — resource_link.
                 "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false },
                 "mcpCapabilities": { "http": false, "sse": false },
@@ -395,6 +438,36 @@ impl AcpServer {
 
     /// `session/new`: `cwd` в песочнице, `mcpServers` пустой → `sessionId`.
     fn session_new(&self, params: &Value) -> Result<Value, RpcError> {
+        let full = self.validate_cwd(params)?;
+        validate_mcp_servers(params)?;
+        let recipe = params
+            .get("_meta")
+            .and_then(|meta| meta.get("recipe"))
+            .and_then(Value::as_str)
+            .filter(|key| !key.is_empty())
+            .unwrap_or(DEFAULT_RECIPE)
+            .to_string();
+        let cwd = full.to_string_lossy().into_owned();
+        let n = self.ids.fetch_add(1, Ordering::SeqCst) + 1;
+        let session_id = format!("acp-{n:06x}");
+        lock(&self.sessions).insert(
+            session_id.clone(),
+            Session {
+                recipe: recipe.clone(),
+                cancelled: false,
+                last_job: None,
+                allowed: false,
+            },
+        );
+        // Первая строка транскрипта — с усечением: переиспользованный id (перезапуск с
+        // уже удалённым каталогом и т.п.) не должен смешивать два транскрипта в один файл.
+        self.write_session_header(&session_id, &cwd, &recipe);
+        Ok(json!({ "sessionId": session_id }))
+    }
+
+    /// `cwd` из параметров: обязателен, абсолютен, внутри песочницы (`AiRoot`).
+    /// Общий для `session/new` и `session/load` (паритет проверок дословно).
+    fn validate_cwd(&self, params: &Value) -> Result<PathBuf, RpcError> {
         let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
         if cwd.trim().is_empty() {
             return Err(RpcError::new(-32602, "Invalid params: cwd обязателен"));
@@ -412,40 +485,162 @@ impl AcpServer {
                 format!("cwd вне песочницы студии: {}", full.display()),
             ));
         }
-        // Клиентский MCP-сервер = запуск процесса по запросу клиента — не принимаем.
-        if params
-            .get("mcpServers")
-            .and_then(Value::as_array)
-            .is_some_and(|servers| !servers.is_empty())
-        {
+        Ok(full)
+    }
+
+    /// `session/load`: восстановить сессию из транскрипта и replay'нуть события хода
+    /// уведомлениями `session/update` в исходном порядке, затем пустой результат `{}`.
+    ///
+    /// Порядок проверок: `sessionId` → `cwd` (как `session/new`) → `mcpServers` → файл →
+    /// совпадение `cwd` с сохранённым. Нет файла/нет заголовка `session_new` → `-32602`
+    /// «Session not found: \<id\>». Replay: `user_prompt` → `user_message_chunk`,
+    /// `update` → дословно, `turn_end` пропускается (ответа хода при load нет — по спеке
+    /// load отвечает `{}` после всех уведомлений).
+    fn session_load<W: Write>(&self, params: &Value, out: &Mutex<W>) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        else {
+            return Err(RpcError::new(-32602, "Invalid params: sessionId"));
+        };
+        let full = self.validate_cwd(params)?;
+        validate_mcp_servers(params)?;
+        // Уже загружена в этом процессе: повторный load — `{}` без второго replay.
+        if lock(&self.sessions).contains_key(session_id) {
+            return Ok(json!({}));
+        }
+        let not_found = || RpcError::new(-32602, format!("Session not found: {session_id}"));
+        let Some(path) = session_file_path(&self.sessions_dir, session_id) else {
+            return Err(not_found());
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Err(not_found());
+        };
+        // Битые строки пропускаем (хвост мог оборваться на сбое записи); заголовок обязателен.
+        let events: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let header = events
+            .first()
+            .filter(|event| event.get("type").and_then(Value::as_str) == Some("session_new"));
+        let (Some(stored_cwd), Some(recipe)) = header.map_or((None, None), |header| {
+            (
+                header.get("cwd").and_then(Value::as_str),
+                header.get("recipe").and_then(Value::as_str),
+            )
+        }) else {
+            return Err(not_found());
+        };
+        if !same_path(&full, stored_cwd) {
             return Err(RpcError::new(
                 -32602,
-                "mcpServers: запуск внешних MCP-серверов не поддерживается",
+                format!(
+                    "Invalid params: cwd не совпадает с сохранённой папкой сессии \
+                     {session_id}: было «{stored_cwd}», запрошено «{}»",
+                    full.display()
+                ),
             ));
         }
-        let recipe = params
-            .get("_meta")
-            .and_then(|meta| meta.get("recipe"))
-            .and_then(Value::as_str)
-            .filter(|key| !key.is_empty())
-            .unwrap_or(DEFAULT_RECIPE)
-            .to_string();
-        let n = self.ids.fetch_add(1, Ordering::SeqCst) + 1;
-        let session_id = format!("acp-{n:06x}");
+        let last_job = events.iter().rev().find_map(|event| {
+            event
+                .get("update")
+                .and_then(|update| update.get("toolCallId"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let recipe = recipe.to_string();
         lock(&self.sessions).insert(
-            session_id.clone(),
+            session_id.to_string(),
             Session {
                 recipe,
                 cancelled: false,
-                last_job: None,
+                last_job,
                 allowed: false,
             },
         );
-        Ok(json!({ "sessionId": session_id }))
+        // Номер загруженной сессии не должен переиспользоваться для новой в этом процессе.
+        if let Some(n) = session_id
+            .strip_prefix("acp-")
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+        {
+            self.ids.fetch_max(n, Ordering::SeqCst);
+        }
+        replay_transcript(out, session_id, &events);
+        Ok(json!({}))
+    }
+
+    /// Записать заголовок транскрипта (`session_new`) с усечением файла (best-effort).
+    fn write_session_header(&self, session_id: &str, cwd: &str, recipe: &str) {
+        let event = json!({ "type": "session_new", "cwd": cwd, "recipe": recipe });
+        let Some(path) = session_file_path(&self.sessions_dir, session_id) else {
+            return;
+        };
+        if let Err(err) = write_session_event(&path, &event, true) {
+            eprintln!(
+                "acp: не создать транскрипт сессии {session_id} в {}: {err}",
+                path.display()
+            );
+        }
+    }
+
+    /// Дописать событие в транскрипт сессии (best-effort): сбой диска — строка в stderr,
+    /// ход не ломается (stdout — только протокол).
+    fn append_session_event(&self, session_id: &str, event: &Value) {
+        let Some(path) = session_file_path(&self.sessions_dir, session_id) else {
+            return;
+        };
+        if let Err(err) = write_session_event(&path, event, false) {
+            eprintln!(
+                "acp: не записать событие сессии {session_id} в {}: {err}",
+                path.display()
+            );
+        }
+    }
+
+    /// Отправить update-объект клиенту И записать его в транскрипт (live-половина replay:
+    /// порядок уведомлений клиенту и строк в файле совпадает).
+    fn notify<W: Write>(&self, out: &Mutex<W>, session_id: &str, update: &Value) {
+        self.append_session_event(session_id, &json!({ "type": "update", "update": update }));
+        send_update(out, session_id, update);
+    }
+
+    /// Текстовый чанк ассистента (`agent_message_chunk`) с записью в транскрипт.
+    fn chunk<W: Write>(&self, out: &Mutex<W>, session_id: &str, text: &str) {
+        self.notify(
+            out,
+            session_id,
+            &json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": text },
+            }),
+        );
     }
 
     /// `session/prompt`: задача в очередь демона, ответ — `stopReason` (ВАРИАНТ 1).
+    /// Обёртка дописывает `turn_end` в транскрипт по результату хода (replay его пропускает).
     fn session_prompt<W: Write>(&self, params: &Value, out: &Mutex<W>) -> Result<Value, RpcError> {
+        let result = self.session_prompt_inner(params, out);
+        if let Ok(value) = &result {
+            if let (Some(session_id), Some(stop_reason)) = (
+                params.get("sessionId").and_then(Value::as_str),
+                value.get("stopReason").and_then(Value::as_str),
+            ) {
+                self.append_session_event(
+                    session_id,
+                    &json!({ "type": "turn_end", "stopReason": stop_reason }),
+                );
+            }
+        }
+        result
+    }
+
+    fn session_prompt_inner<W: Write>(
+        &self,
+        params: &Value,
+        out: &Mutex<W>,
+    ) -> Result<Value, RpcError> {
         let Some(session_id) = params.get("sessionId").and_then(Value::as_str) else {
             return Err(RpcError::new(-32602, "Invalid params: sessionId"));
         };
@@ -457,6 +652,12 @@ impl AcpServer {
             (session.recipe.clone(), session.cancelled)
         };
         let (text, image) = prompt_text(params.get("prompt"), &self.ai_root)?;
+        // Ход разобран — в транскрипт до проверок охраны: replay должен показать и
+        // отказанные/отменённые ходы, а не только дошедшие до очереди.
+        self.append_session_event(
+            session_id,
+            &json!({ "type": "user_prompt", "text": text, "image": image }),
+        );
         if cancelled {
             self.take_cancel(session_id);
             return Ok(json!({ "stopReason": "cancelled" }));
@@ -468,7 +669,7 @@ impl AcpServer {
             .guard
             .check("acp", session_id, "prompt", &audit_args, protected)
         {
-            send_chunk(out, session_id, &block.to_string());
+            self.chunk(out, session_id, &block.to_string());
             return Ok(json!({ "stopReason": "refusal" }));
         }
         if let Some(refusal) = self.permission_refusal(out, session_id)? {
@@ -490,7 +691,7 @@ impl AcpServer {
             // Отказ BuildJob — текст дословно клиенту, ход закрыт (не ошибка RPC).
             self.guard
                 .record("acp", session_id, "prompt", &audit_args, "refused");
-            send_chunk(out, session_id, err);
+            self.chunk(out, session_id, err);
             return Ok(json!({ "stopReason": "refusal" }));
         }
         if status != 200 {
@@ -509,17 +710,17 @@ impl AcpServer {
         if self.note_job(session_id, &job) {
             // Отмена пришла, пока шёл POST: задача уже в очереди — снимаем её.
             let _ = self.cancel_job(&job);
-            send_chunk(out, session_id, "Отменено");
+            self.chunk(out, session_id, "Отменено");
             return Ok(json!({ "stopReason": "cancelled" }));
         }
-        send_chunk(
+        self.chunk(
             out,
             session_id,
             &format!(
                 "В очереди: id {job}, группа «{group}» — ждёт ▶ владельца во вкладке «Очередь»."
             ),
         );
-        send_update(
+        self.notify(
             out,
             session_id,
             &json!({
@@ -567,7 +768,7 @@ impl AcpServer {
                     "prompt",
                     &format!("permission_rejected:{option}"),
                 );
-                send_chunk(
+                self.chunk(
                     out,
                     session_id,
                     &format!("Клиент не разрешил действие ({option}) — задача не поставлена."),
@@ -577,7 +778,7 @@ impl AcpServer {
             PermissionAnswer::TimedOut => {
                 self.guard
                     .note("acp", session_id, "prompt", "permission_timeout");
-                send_chunk(out, session_id, &crate::guard::Block::NoAnswer.to_string());
+                self.chunk(out, session_id, &crate::guard::Block::NoAnswer.to_string());
                 Ok(Some(refusal))
             }
             PermissionAnswer::Cancelled => {
@@ -588,7 +789,7 @@ impl AcpServer {
                 self.take_cancel(session_id);
                 self.guard
                     .note("acp", session_id, "prompt", "permission_cancelled");
-                send_chunk(
+                self.chunk(
                     out,
                     session_id,
                     "Ожидание разрешения отменено — задача не поставлена.",
@@ -885,6 +1086,50 @@ fn job_payload(recipe: &str, text: &str, image: Option<String>, meta: Option<&Va
     Value::Object(payload)
 }
 
+/// Replay транскрипта при `session/load`: события — уведомлениями `session/update`
+/// в исходном порядке. `user_prompt` → `user_message_chunk` (текст; пустой текст с
+/// картинкой → «Файл: \<путь\>»), `update` — дословно как шёл live, `session_new`/
+/// `turn_end` пропускаются (ответа хода при load нет). Пишется напрямую, без записи
+/// в файл: `notify`/`chunk` здесь не годятся — replay не должен дублировать транскрипт.
+fn replay_transcript<W: Write>(out: &Mutex<W>, session_id: &str, events: &[Value]) {
+    for event in events {
+        match event.get("type").and_then(Value::as_str) {
+            Some("user_prompt") => {
+                let mut text = event
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                if text.is_empty() {
+                    if let Some(image) = event
+                        .get("image")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        text = format!("Файл: {image}");
+                    }
+                }
+                if !text.is_empty() {
+                    send_update(
+                        out,
+                        session_id,
+                        &json!({
+                            "sessionUpdate": "user_message_chunk",
+                            "content": { "type": "text", "text": text },
+                        }),
+                    );
+                }
+            }
+            Some("update") => {
+                if let Some(update) = event.get("update") {
+                    send_update(out, session_id, update);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Уведомление `session/update` (без `id` — ответа не ждёт).
 fn send_update<W: Write>(out: &Mutex<W>, session_id: &str, update: &Value) {
     let msg = json!({
@@ -895,16 +1140,85 @@ fn send_update<W: Write>(out: &Mutex<W>, session_id: &str, update: &Value) {
     let _ = write_msg(out, &msg);
 }
 
-/// Текстовый чанк ассистента (`agent_message_chunk`).
-fn send_chunk<W: Write>(out: &Mutex<W>, session_id: &str, text: &str) {
-    send_update(
-        out,
-        session_id,
-        &json!({
-            "sessionUpdate": "agent_message_chunk",
-            "content": { "type": "text", "text": text },
-        }),
-    );
+/// Непустой `mcpServers` у `session/new`/`session/load` — запуск процесса по запросу
+/// клиента, поверхность атаки: отказываем одинаково в обоих методах.
+fn validate_mcp_servers(params: &Value) -> Result<(), RpcError> {
+    if params
+        .get("mcpServers")
+        .and_then(Value::as_array)
+        .is_some_and(|servers| !servers.is_empty())
+    {
+        return Err(RpcError::new(
+            -32602,
+            "mcpServers: запуск внешних MCP-серверов не поддерживается",
+        ));
+    }
+    Ok(())
+}
+
+/// Каталог транскриптов: `<AiRoot>/logs/acp-sessions` (тот же [`crate::guard::logs_dir`],
+/// что у правил разрешений и журнала охраны).
+fn sessions_dir(ai_root: &str) -> PathBuf {
+    crate::guard::logs_dir(ai_root).join(SESSIONS_DIR)
+}
+
+/// Файл транскрипта сессии. `sessionId` приходит от клиента и становится именем файла —
+/// допускаются только `[A-Za-z0-9_-]` (наши id — `acp-<hex>`): разделители/`..` отрезаны,
+/// иначе load читал бы произвольные `<id>.jsonl` вне каталога сессий.
+fn session_file_path(dir: &Path, session_id: &str) -> Option<PathBuf> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some(dir.join(format!("{session_id}.jsonl")))
+}
+
+/// Одна строка события транскрипта: `truncate` — заголовок при `session/new`, иначе append.
+fn write_session_event(path: &Path, event: &Value, truncate: bool) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    }
+    let line = format!("{event}\n");
+    let write = || -> io::Result<()> {
+        if truncate {
+            std::fs::write(path, &line)
+        } else {
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)?;
+            file.write_all(line.as_bytes())
+        }
+    };
+    write().map_err(|err| err.to_string())
+}
+
+/// Стартовый счётчик id сессий: максимум номера существующих файлов `acp-<hex>.jsonl`
+/// (нет каталога — 0). Перезапуск агента не переиспользует id сохранённой сессии.
+fn initial_ids_counter(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.strip_prefix("acp-")
+                .and_then(|rest| rest.strip_suffix(".jsonl"))
+                .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Совпадение путей с учётом Windows-регистра: нормализованные `full_path` равны либо
+/// строково равны без учёта ASCII-регистра (клиент мог прислать другой регистр букв).
+fn same_path(full: &Path, stored: &str) -> bool {
+    full == studio_core::sandbox::full_path(stored)
+        || full.to_string_lossy().eq_ignore_ascii_case(stored)
 }
 
 /// Запись одного сообщения: одна строка JSON + перевод строки, под мьютексом.
@@ -1073,7 +1387,9 @@ mod tests {
                 ai_root: self.settings.ai_root.clone(),
                 exe: None,
                 sessions: Mutex::new(HashMap::new()),
-                ids: AtomicU64::new(0),
+                // Как в проде (`AcpServer::new`): номера id продолжаются от файлов
+                // транскриптов на диске, иначе пересозданный сервер переиспользовал бы id.
+                ids: AtomicU64::new(initial_ids_counter(&sessions_dir(&self.settings.ai_root))),
                 initialized: AtomicBool::new(false),
                 guard,
                 pending: Mutex::new(HashMap::new()),
@@ -1081,6 +1397,7 @@ mod tests {
                 permission_timeout: Duration::from_secs(permission_timeout_sec),
                 permissions_file,
                 permission_rules: Mutex::new(rules),
+                sessions_dir: sessions_dir(&self.settings.ai_root),
             })
         }
 
@@ -1162,7 +1479,7 @@ mod tests {
         assert_eq!(result["protocolVersion"], PROTOCOL_VERSION);
         assert_eq!(result["agentInfo"]["name"], AGENT_NAME);
         assert_eq!(result["authMethods"], json!([]), "авторизации нет");
-        assert_eq!(result["agentCapabilities"]["loadSession"], false);
+        assert_eq!(result["agentCapabilities"]["loadSession"], true);
         assert_eq!(
             result["agentCapabilities"]["mcpCapabilities"],
             json!({ "http": false, "sse": false }),
@@ -1757,6 +2074,9 @@ mod tests {
         assert!(text.contains("\"scope\": \"always\""), "{text}");
 
         // Второй сервер на том же AiRoot: ход проходит БЕЗ запроса разрешения.
+        // id новой сессии — acp-000002, не 000001: счётчик продолжается от номера
+        // существующего файла транскрипта (session/load, остаток 7.6) — семантика
+        // изменилась осознанно, пин обновлён точечно.
         let (mut reader, mut writer, handle) = spawn_duplex(env.server_with("ask", 5, 100));
         send(
             &mut writer,
@@ -1770,11 +2090,11 @@ mod tests {
             &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
                 "params": { "cwd": cwd, "mcpServers": [] } }),
         );
-        assert_eq!(read_msg(&mut reader)["result"]["sessionId"], "acp-000001");
+        assert_eq!(read_msg(&mut reader)["result"]["sessionId"], "acp-000002");
         send(
             &mut writer,
             &json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
-                "params": { "sessionId": "acp-000001", "prompt": [
+                "params": { "sessionId": "acp-000002", "prompt": [
                     { "type": "text", "text": "нормальный текст задачи" } ] } }),
         );
         loop {
@@ -1838,5 +2158,241 @@ mod tests {
             .as_str()
             .unwrap_or_default();
         assert!(text.contains("запрещено"), "{text}");
+    }
+
+    /// Остаток 7.6 (а): ход на первом сервере → новый `AcpServer` на том же `AiRoot` →
+    /// `session/load` replay'ит user prompt и `tool_call` с тем же id задачи, затем новый
+    /// prompt в восстановленной сессии работает.
+    #[test]
+    #[allow(clippy::too_many_lines)] // Полный дуплекс-сценарий одним тестом: ход → load/replay → новый ход.
+    fn session_load_replays_transcript_and_new_prompt_works() {
+        let env = Env::new("load-replay");
+        let cwd = env.cwd();
+
+        // Сервер 1: рукопожатие, сессия, один успешный ход.
+        let (mut reader, mut writer, handle) = spawn_duplex(env.server());
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new",
+                "params": { "cwd": cwd, "mcpServers": [] } }),
+        );
+        let session_id = read_msg(&mut reader)["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                "params": { "sessionId": session_id, "prompt": [
+                    { "type": "text", "text": "нормальный текст задачи" } ] } }),
+        );
+        let mut job_id = String::new();
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg["params"]["update"]["sessionUpdate"] == "tool_call" {
+                job_id = msg["params"]["update"]["toolCallId"]
+                    .as_str()
+                    .expect("toolCallId")
+                    .to_string();
+            }
+            if msg.get("id").and_then(Value::as_u64) == Some(3) {
+                assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg:?}");
+                break;
+            }
+        }
+        assert_eq!(job_id.len(), 8, "id задачи в tool_call");
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+        assert_eq!(env.items().len(), 1);
+
+        // Транскрипт на диске: заголовок + user_prompt + update + turn_end.
+        let transcript_path =
+            sessions_dir(&env.settings.ai_root).join(format!("{session_id}.jsonl"));
+        let transcript = std::fs::read_to_string(&transcript_path).expect("транскрипт сессии");
+        assert!(
+            transcript.contains("\"type\":\"session_new\""),
+            "{transcript}"
+        );
+        assert!(
+            transcript.contains("\"type\":\"user_prompt\""),
+            "{transcript}"
+        );
+        assert!(transcript.contains("\"type\":\"turn_end\""), "{transcript}");
+
+        // Сервер 2 (новый экземпляр на том же AiRoot): load → replay до ответа {}.
+        let (mut reader, mut writer, handle) = spawn_duplex(env.server());
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "1", "clientCapabilities": {},
+                    "clientInfo": { "name": "test", "version": "1" } } }),
+        );
+        assert_eq!(read_msg(&mut reader)["id"], 1);
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/load",
+                "params": { "sessionId": session_id, "cwd": cwd, "mcpServers": [] } }),
+        );
+        let mut replay: Vec<Value> = Vec::new();
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("id").and_then(Value::as_u64) == Some(2) {
+                assert_eq!(msg["result"], json!({}), "load отвечает пустым результатом");
+                assert!(msg.get("error").is_none(), "{msg:?}");
+                break;
+            }
+            replay.push(msg);
+        }
+        let kinds: Vec<&str> = replay
+            .iter()
+            .map(|msg| {
+                msg["params"]["update"]["sessionUpdate"]
+                    .as_str()
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["user_message_chunk", "agent_message_chunk", "tool_call"],
+            "replay в исходном порядке хода: {replay:?}"
+        );
+        assert!(
+            replay[0]["params"]["update"]["content"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("нормальный текст задачи")),
+            "user prompt в replay: {:?}",
+            replay[0]
+        );
+        assert_eq!(
+            replay[2]["params"]["update"]["toolCallId"].as_str(),
+            Some(job_id.as_str()),
+            "tool_call replay'ится с тем же id задачи"
+        );
+        assert_eq!(replay[2]["params"]["sessionId"], session_id);
+
+        // Новый prompt в восстановленной сессии работает и ставит вторую задачу.
+        send(
+            &mut writer,
+            &json!({ "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                "params": { "sessionId": session_id, "prompt": [
+                    { "type": "text", "text": "вторая задача после load" } ] } }),
+        );
+        loop {
+            let msg = read_msg(&mut reader);
+            if msg.get("id").and_then(Value::as_u64) == Some(3) {
+                assert_eq!(msg["result"]["stopReason"], "end_turn", "{msg:?}");
+                break;
+            }
+        }
+        assert_eq!(env.items().len(), 2, "ход после load дошёл до очереди");
+        drop(reader);
+        drop(writer);
+        let _ = handle.join();
+    }
+
+    /// Остаток 7.6 (б): load несуществующей сессии → `-32602` «Session not found».
+    #[test]
+    fn session_load_unknown_session_is_not_found() {
+        let env = Env::new("load-missing");
+        let cwd = env.cwd();
+        let messages = run(
+            &env.server(),
+            &format!(
+                "{}{}",
+                init_line(1),
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"sessionId\":\"acp-ffffff\",\"cwd\":\"".to_string()
+                    + &cwd
+                    + "\",\"mcpServers\":[]}}\n"
+            ),
+        );
+        assert_eq!(reply(&messages, 2)["error"]["code"], -32602);
+        assert!(
+            reply(&messages, 2)["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Session not found: acp-ffffff")),
+            "{:?}",
+            reply(&messages, 2)["error"]
+        );
+        // Без sessionId — тот же -32602, но про параметры.
+        let messages = run(
+            &env.server(),
+            &format!(
+                "{}{}",
+                init_line(1),
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/load\",\"params\":{\"cwd\":\""
+                    .to_string()
+                    + &cwd
+                    + "\",\"mcpServers\":[]}}\n"
+            ),
+        );
+        assert_eq!(reply(&messages, 2)["error"]["code"], -32602);
+    }
+
+    /// Остаток 7.6 (в): load с cwd вне песочницы отклоняется как `session/new`;
+    /// cwd внутри песочницы, но не совпавший с сохранённым, — тоже `-32602`.
+    #[test]
+    fn session_load_rejects_foreign_and_mismatched_cwd() {
+        let env = Env::new("load-cwd");
+        let cwd = env.cwd();
+        // Создаём настоящую сохранённую сессию первым сервером.
+        let created = run(
+            &env.server(),
+            &format!("{}{}", init_line(1), new_session_line(2, &cwd)),
+        );
+        let session_id = reply(&created, 2)["result"]["sessionId"]
+            .as_str()
+            .expect("sessionId созданной сессии")
+            .to_string();
+
+        // Чужой cwd вне AiRoot (родитель временного корня студии).
+        let outside = std::env::temp_dir().to_string_lossy().replace('\\', "/");
+        let load_line = |id: u64, load_cwd: &str| {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"session/load\",\"params\":{{\"sessionId\":\"{session_id}\",\"cwd\":\"{load_cwd}\",\"mcpServers\":[]}}}}\n"
+            )
+        };
+        let messages = run(
+            &env.server(),
+            &format!("{}{}", init_line(1), load_line(2, &outside)),
+        );
+        assert_eq!(
+            reply(&messages, 2)["error"]["code"],
+            -32602,
+            "cwd вне песочницы"
+        );
+        assert!(
+            reply(&messages, 2)["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("вне песочницы")),
+            "{:?}",
+            reply(&messages, 2)["error"]
+        );
+
+        // Cwd внутри песочницы, но не тот, что сохранён.
+        let other = format!("{cwd}/other");
+        let messages = run(
+            &env.server(),
+            &format!("{}{}", init_line(1), load_line(2, &other)),
+        );
+        assert_eq!(
+            reply(&messages, 2)["error"]["code"],
+            -32602,
+            "cwd не совпал с сохранённым"
+        );
+        assert!(
+            reply(&messages, 2)["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("не совпадает")),
+            "{:?}",
+            reply(&messages, 2)["error"]
+        );
     }
 }

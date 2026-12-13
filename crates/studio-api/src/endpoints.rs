@@ -7,14 +7,21 @@
 //!   `/api/queue/state`, `/api/projects`, `/api/version`, `/api/health`, `/api/file?path=`,
 //!   `/api/thumb?path=` — данные ТОЛЬКО через фасад (REST не дублирует логику: очередь —
 //!   [`studio_queue::JobQueue`], генерация — [`studio_core::build_job`], studio-api/AGENTS.md);
-//! - POST (4): `/api/run`, `/api/queue/cancel`, `/api/bye`, `/api/queue/bulk`;
+//! - POST (4 на 7.3 + срезы доменов + `/api/free` 7.5): `/api/run`, `/api/queue/cancel`,
+//!   `/api/bye`, `/api/queue/bulk`, …, `/api/free`;
 //! - ОБЯЗАНЫ exposed: `/api/queue/bulk` + `/api/bye` (parity-map:73 — два FINDING: в
 //!   известном whitelist C# их не значилось, но index.html дёргает — 1960/3095);
 //! - НЕ выставляются (правило 4, decisions:76–77; ▶ только владелец):
-//!   `/api/queue/{start,pause,stopnow,retry,remove,move}`, `/api/webtask`, `/api/free`,
+//!   `/api/queue/{start,pause,stopnow,retry,remove,move}`, `/api/webtask`,
 //!   `/api/launch`, `/api/action` и прочие C# action-эндпоинты — НЕ регистрируются в
 //!   [`Router`] → 405 (GET, whitelist Dashboard.cs:132) / 404 (POST, Dashboard.cs:387–389)
 //!   автоматически (router.rs:111–124); Origin-гейт и таймауты — уже в ядре 7.2 (D-P7-2).
+//! - ИСКЛЮЧЕНИЕ из правила 4 (задача 7.5, осознанное изменение границы — TODO 7.5):
+//!   `POST /api/free` зарегистрирован: C# Mcp.cs:295–297 зовёт его из `free_pc`, а без
+//!   action-пути владельца инструмент не портируется. Это НЕ запуск генерации (▶ нет):
+//!   отмена идущего прогона + выгрузка + proc-kill по ролям; Origin-гейт POST — как у
+//!   всех (D-P7-2). В routes-gate плана маршрут переехал FORBID → POST (гейт читает
+//!   FORBID из плана — verify.ps1 не тронут).
 //!
 //! Тело запроса → [`Request::json_object`] (`serde_json::Map` — паритет C# `JsonObject`,
 //! Dashboard.cs:422–427); ответ — [`Response::json`] (Cache-Control no-store — 7.2) либо
@@ -42,7 +49,7 @@ use crate::guard::Guard;
 use crate::http::{HttpError, Request, Response, Router};
 use crate::read::{ApiError, ReadFacade};
 
-/// Таблица маршрутов 7.3 + health/reviews/voices/dashboard/keep срезы: 20 GET + 27 POST (см. модуль-док). Обработчики — замыкания над
+/// Таблица маршрутов 7.3 + health/reviews/voices/dashboard/keep срезы + `/api/free` (7.5): 20 GET + 28 POST = 48 (см. модуль-док). Обработчики — замыкания над
 /// [`Arc<ReadFacade>`] (фасад Send+Sync: очередь — [`Arc<JobQueue>`], мьютекс studio-queue).
 /// Ссылка на `Arc` — владелец (демон 7.4) остаётся владельцем фасада; замыкания клонируют
 /// `Arc` себе (`'static` для потоков обработчиков).
@@ -242,6 +249,12 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
         .post("/api/refine", {
             let f = Arc::clone(facade);
             move |req| handle_refine(&f, req)
+        })
+        // ── 7.5: /api/free — осознанное исключение из FORBID правила 4 (см. модуль-док):
+        // путь инструмента free_pc (Mcp.cs:295–297), НЕ запуск. Origin — гейт Router.
+        .post("/api/free", {
+            let f = Arc::clone(facade);
+            move |req| Ok(handle_free(&f, req))
         })
 }
 
@@ -835,6 +848,24 @@ fn handle_cancel(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
 /// JSON: sendBeacon шлёт не-JSON (`"bye"`, text/plain). Возврат — не `Result` (см. `handle_version`).
 fn handle_bye(_f: &ReadFacade, _req: &Request) -> Response {
     Response::json(200, &json!({}))
+}
+
+/// `POST /api/free` — освободить ПК (C# Dashboard.cs:393: `Live.Cancel` + `FreeAll`;
+/// зовёт инструмент `free_pc`, Mcp.cs:295–297; задача 7.5 — осознанное исключение
+/// из FORBID правила 4, см. модуль-док). Тело НЕ разбирается (C# шлёт пустое).
+/// Ответ `{stopped, freed, killed}` — что реально сделано (богаче C# `{}`: MCP-мост
+/// показывает сводку дословно, а не фиксированную строку). Не `Result` (см. `handle_bye`:
+/// ошибок у хендлера нет — фасад сбои выгрузки глушит сам, сводка честна).
+fn handle_free(f: &ReadFacade, _req: &Request) -> Response {
+    let summary = f.free_pc();
+    Response::json(
+        200,
+        &json!({
+            "stopped": summary.stopped,
+            "freed": summary.freed,
+            "killed": summary.killed,
+        }),
+    )
 }
 
 /// `/api/queue/bulk` — массовая правка не начатых задач (Dashboard.cs:182; QueueOps.cs:11–72):
@@ -1667,6 +1698,44 @@ mod tests {
     }
 
     #[test]
+    fn free_pc_http_origin_gate_and_empty_summary_on_dead_engines() {
+        // Задача 7.5, тест (в): POST /api/free без Origin → 403 (гейт POST как у всех,
+        // D-P7-2); со своим Origin на мёртвых портах движков (:9) → 200 и пустая
+        // сводка {stopped: null, freed: [], killed: []} — free/unload = no-op пути.
+        // Отдельный фикстур с :9 обязателен: фикстур по умолчанию смотрит в живые
+        // порты владельца — тест не должен выгружать его модели.
+        let f = Fixture::new(
+            "free-pc",
+            "\"ComfyUrl\": \"http://127.0.0.1:9\", \"OllamaUrl\": \"http://127.0.0.1:9\"",
+        );
+        let addr = f.spawn_server();
+        assert_eq!(
+            post(addr, "/api/free", None, b"").0,
+            403,
+            "без Origin — 403 (тест 7.5в)"
+        );
+        assert_eq!(
+            post(addr, "/api/free", Some("http://evil.example"), b"").0,
+            403,
+            "чужой Origin — 403"
+        );
+        let (status, _, body) = post(addr, "/api/free", Some(&origin(addr, "localhost")), b"");
+        assert_eq!(status, 200, "свой Origin — гейт пройден");
+        let v = json_body(&body);
+        assert_eq!(v["stopped"], Value::Null, "идущей задачи нет: {v}");
+        assert_eq!(
+            v["freed"],
+            json!([]),
+            "движки мертвы — выгружать нечего: {v}"
+        );
+        assert_eq!(
+            v["killed"],
+            json!([]),
+            "proc-kill не инжектится тестовым фасадом: {v}"
+        );
+    }
+
+    #[test]
     fn origin_gate_on_all_post_endpoints() {
         // D-P7-2 (Rust СТРОЖЕ C#): все POST — нет Origin / чужой Origin → 403;
         // свой Origin — гейт пройден (не 403). Origin-гейт — в Router (7.2), эндпоинты
@@ -1720,7 +1789,9 @@ mod tests {
             "/api/queue/remove",
             "/api/queue/move",
             "/api/webtask",
-            "/api/free",
+            // /api/free здесь НЕТ (задача 7.5): осознанно exposed как путь free_pc —
+            // см. тест free_pc_http_*_on_dead_engines ниже; в routes-gate плана
+            // маршрут переехал FORBID → POST.
             "/api/launch",
             "/api/action",
         ];
@@ -1733,7 +1804,7 @@ mod tests {
             );
         }
         // POST-only эндпоинты 7.3 на GET → 405 (не в GET-whitelist).
-        for path in ["/api/run", "/api/queue/bulk", "/api/bye"] {
+        for path in ["/api/run", "/api/queue/bulk", "/api/bye", "/api/free"] {
             assert_eq!(get(addr, path).0, 405, "GET {path}");
         }
         // GET-only эндпоинты на POST → 404 (/api/settings — GET+POST в C#, не здесь).

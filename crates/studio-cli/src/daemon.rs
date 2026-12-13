@@ -2,8 +2,9 @@
 //! [`ReadFacade`] — владелец очереди (`Arc<JobQueue>`) и фасада один, в этом процессе.
 //!
 //! Что заменило скелет фазы 2: вместо «минимальный HTTP-200 на любой запрос» — настоящий
-//! API (7.2-ядро + эндпоинты 7.3): `/api/run` ставит задачи через `BuildJob`, `/api/queue`
-//! отдаёт снимок очереди, `/api/*` вне таблицы — 405/404 (правило 4: тяги ▶ нет).
+//! API (7.2-ядро + эндпоинты 7.3 + `/api/free` 7.5): `/api/run` ставит задачи через
+//! `BuildJob`, `/api/queue` отдаёт снимок очереди, `/api/*` вне таблицы — 405/404
+//! (правило 4: тяги ▶ нет; `/api/free` — не запуск, а путь `free_pc`, см. endpoints).
 //!
 //! Порт — `Settings::daemon_port` (D-P7-8: числа из конфига, не константа `DAEMON_PORT`).
 //! PID-лок — `harness\service.pid`: тот же файл, что пишет `START.bat` и читает `STOP.bat`
@@ -101,6 +102,24 @@ pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
         .load(&|payload: &Value| make::restore_job(payload, &settings, &recipes))
         .context("демон: не удалось прочитать queue.json")?;
     let facade = Arc::new(ReadFacade::open(settings.clone(), queue));
+    // free_pc (7.5): proc-kill колбэк в фасад — api proc не зовёт (decisions 08.12),
+    // закрывает только роли ComfyUI/Озвучка (C# FreeAll; тот же отбор, что `free` CLI).
+    // Образец инъекции — health-снимок (health::spawn_refresher в run()).
+    {
+        let cfg_path = settings_path.to_path_buf();
+        facade.set_proc_kill(Arc::new(move || {
+            let cfg = studio_proc::ProcConfig::load(&cfg_path);
+            let mut killed = Vec::new();
+            if let Ok(list) = studio_proc::studio_processes(&cfg) {
+                for proc in crate::ps::free_kill_roles(&list) {
+                    if studio_proc::kill_studio_process(proc.pid, &cfg).is_ok() {
+                        killed.push(format!("{} (PID {})", proc.role.as_str(), proc.pid));
+                    }
+                }
+            }
+            killed
+        }));
+    }
     // Автоуборка при старте (Keep.AutoClean при запуске AI Studio) — в фоне,
     // итог виден в «Что работает» (keep/info lastClean) и логе autoclean.log.
     {

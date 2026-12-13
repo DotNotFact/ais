@@ -39,8 +39,10 @@ const AUDIT_ARGS_PREFIX: usize = 200;
 
 /// Опасные действия (тратят ресурсы владельца): имена действий у мостов.
 /// `generate`/`prompt`/`run` — постановка задачи (GPU ждёт ▶), `verify` — прогон харнеса
-/// (сборка/тесты). Чтение и отмена — не опасные.
-const PROTECTED_ACTIONS: [&str; 4] = ["generate", "prompt", "run", "verify"];
+/// (сборка/тесты), `free_pc` — освобождение ПК (7.5: останавливает идущую задачу и
+/// выгружает модели — разрушительно, политика ask/deny обязана его видеть).
+/// Чтение и отмена задачи — не опасные.
+const PROTECTED_ACTIONS: [&str; 5] = ["generate", "prompt", "run", "verify", "free_pc"];
 
 /// Тратит ли действие ресурсы владельца (на него действует политика `deny`).
 #[must_use]
@@ -433,7 +435,7 @@ mod tests {
 
     #[test]
     fn protected_actions_are_resource_actions() {
-        for action in ["generate", "prompt", "run", "verify"] {
+        for action in ["generate", "prompt", "run", "verify", "free_pc"] {
             assert!(is_protected(action), "{action} тратит ресурсы");
         }
         for action in ["queue_status", "repo_snapshot", "cancel"] {

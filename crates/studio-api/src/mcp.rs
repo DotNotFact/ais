@@ -10,8 +10,11 @@
 //! (`voices_list`, `voices_add`, `tts_prepare`, `dict_add`) + поверх портированных
 //! доменов: `pc_health`/`whats_running` (снимок health поверх studio-proc приносит
 //! cli — api proc не зовёт, decisions:85–87), `recent_files` (Gallery), `review_create`/
-//! `review_result` (Reviews). Из 13 паритет-инструментов C# (parity-map:61) не
-//! портирован только `free_pc` — нужен action-путь владельца (TODO 7.5).
+//! `review_result` (Reviews). Все 13 паритет-инструментов C# (parity-map:61)
+//! портированы: `free_pc` (7.5, остаток) — POST `/api/free` (отмена идущего прогона +
+//! выгрузка + proc-kill по ролям на стороне демона; осознанное исключение из FORBID
+//! правила 4 — см. endpoints). Инструмент защищён guard-политикой [`crate::guard`]
+//! (как `generate`: ask+elicitation спрашивает, без capability — note+выполнение).
 //!
 //! Протокол: построчный JSON-RPC 2.0 (одно сообщение — одна строка; `notifications/*`
 //! без `id` ответа не ждут — Mcp.cs:144). stdout — только сообщения протокола, логи —
@@ -474,7 +477,7 @@ impl McpServer {
             "verify" => self.verify(args),
             "generate" | "queue_status" | "cancel" | "voices_list" | "voices_add"
             | "tts_prepare" | "dict_add" | "pc_health" | "whats_running" | "recent_files"
-            | "review_create" | "review_result" => {
+            | "free_pc" | "review_create" | "review_result" => {
                 if let Err(why) = self.ensure_daemon() {
                     return Ok(ToolResult::error(why).json());
                 }
@@ -488,6 +491,7 @@ impl McpServer {
                     "pc_health" => self.pc_health(),
                     "whats_running" => self.whats_running(),
                     "recent_files" => self.recent_files(args),
+                    "free_pc" => self.free_pc(),
                     "review_create" => self.review_create(args),
                     "review_result" => self.review_result(args),
                     _ => self.cancel(args),
@@ -850,6 +854,51 @@ impl McpServer {
                 )
             })
             .collect();
+        Ok(lines.join("\n"))
+    }
+
+    /// `free_pc` → POST `/api/free` → сводка строками (C# Mcp.cs:295–297 →
+    /// Dashboard.cs:393: `Live.Cancel` + `FreeAll`). C# отвечал фиксированной
+    /// «Модели выгружены, `ComfyUI` закрыт» — Rust показывает фактическую сводку
+    /// демона {stopped, freed, killed} (пустая — ПК уже свободен, не выдумка).
+    fn free_pc(&self) -> Result<String, String> {
+        let (status, body) = self
+            .api
+            .post_json("/api/free", &json!({}))
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            return Err(format!("демон вернул HTTP {status}"));
+        }
+        let strings = |key: &str| -> Vec<String> {
+            body.get(key)
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+        };
+        let stopped = body.get("stopped").and_then(Value::as_str);
+        let freed = strings("freed");
+        let killed = strings("killed");
+        if stopped.is_none() && freed.is_empty() && killed.is_empty() {
+            return Ok(
+                "ПК уже свободен: идущей задачи нет, модели не загружены, процессы ComfyUI/Озвучки не найдены."
+                    .to_string(),
+            );
+        }
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(id) = stopped {
+            lines.push(format!("Остановлена идущая задача: {id}"));
+        }
+        if !freed.is_empty() {
+            lines.push(format!("Модели выгружены: {}", freed.join(", ")));
+        }
+        if !killed.is_empty() {
+            lines.push(format!("Закрыты процессы: {}", killed.join(", ")));
+        }
         Ok(lines.join("\n"))
     }
 
@@ -1342,6 +1391,12 @@ impl McpServer {
                 },
             },
             {
+                // Дословно C# Mcp.cs:60 (описание и пустая схема).
+                "name": "free_pc",
+                "description": "Освободить ПК: выгрузить модели, закрыть ComfyUI (идущую задачу остановит).",
+                "inputSchema": { "type": "object", "properties": {} },
+            },
+            {
                 "name": "review_create",
                 "description": "Попросить владельца сравнить или утвердить результаты во вкладке «Сравнить» окна AI Studio (A слева, B справа, можно слушать/смотреть одновременно). Используй, когда нужен выбор человека: какой голос/картинка/видео лучше, утвердить вариант. Ответ читай через review_result(id). Два вида: pairs — пары A/B (голоса); items — НАБОР картинок/видео/3D/HTML: владелец ставит каждому оценку 1–5, «Взять / Обработать / Улучшить / Нет», комментарий и теги, сравнивает рядом (шторка, синхронное видео) и проходит викторину вслепую (рейтинг Эло). Формат — D:\\AI\\app\\README.md, раздел «Сравнить: наборы».",
                 "inputSchema": {
@@ -1621,7 +1676,11 @@ mod tests {
             let settings_path = dir.join("settings.json");
             std::fs::write(
                 &settings_path,
-                format!("{{ \"AiRoot\": \"{ai_root}\", \"DaemonPort\": 0 }}"),
+                // Comfy/Ollama — мёртвый порт :9: тесты живого контура (в т.ч. free_pc)
+                // не должны касаться движков владельца; free/unload там — no-op пути.
+                format!(
+                    "{{ \"AiRoot\": \"{ai_root}\", \"DaemonPort\": 0, \"ComfyUrl\": \"http://127.0.0.1:9\", \"OllamaUrl\": \"http://127.0.0.1:9\" }}"
+                ),
             )
             .expect("settings.json");
             std::fs::write(dir.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
@@ -1802,12 +1861,13 @@ mod tests {
                 "pc_health",
                 "whats_running",
                 "recent_files",
+                "free_pc",
                 "review_create",
                 "review_result",
                 "repo_snapshot",
                 "verify"
             ],
-            "D-P7-5 (три) + голоса/словарь + волна 2 (пять) + харнес 7.8 (два); free_pc — позже (action-путь владельца)"
+            "D-P7-5 (три) + голоса/словарь + волна 2 (пять) + free_pc (7.5, четырнадцать паритетных) + харнес 7.8 (два) = 15"
         );
         let verify = tools
             .iter()
@@ -1827,6 +1887,20 @@ mod tests {
             generate["inputSchema"]["properties"]["recipe"]["enum"],
             json!(["photo"]),
             "enum — из recipes.json"
+        );
+        let free_pc = tools
+            .iter()
+            .find(|t| t["name"] == "free_pc")
+            .expect("free_pc в списке");
+        assert_eq!(
+            free_pc["description"],
+            "Освободить ПК: выгрузить модели, закрыть ComfyUI (идущую задачу остановит).",
+            "описание дословно Mcp.cs:60"
+        );
+        assert_eq!(
+            free_pc["inputSchema"],
+            json!({ "type": "object", "properties": {} }),
+            "пустая схема как в C# Tool(free_pc, _, [])"
         );
     }
 
@@ -1855,6 +1929,22 @@ mod tests {
             names, VERIFY_GATES,
             "VERIFY_GATES разошёлся со списком $knownGates в harness/verify.ps1"
         );
+    }
+
+    #[test]
+    fn free_pc_live_on_dead_engines_reports_already_free() {
+        // Задача 7.5, тест (б) живой контур MCP: free_pc через connect к демону
+        // (Env: движки на мёртвом :9) — isError=false и честный текст сводки.
+        // Прерывание долгого прогона по токену — worker-тесты stop_now/facade_stop_now.
+        let env = Env::new("free-pc");
+        let server = env.server();
+        let reply = call(&server, 1, "free_pc", &json!({}));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let text = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("текст")
+            .to_owned();
+        assert!(text.contains("ПК уже свободен"), "{text}");
     }
 
     #[test]

@@ -14,8 +14,12 @@
 //!   queue.json из фасада НЕТ (класс known-bugs «CLI interim Load+Add гонка» не повторяется);
 //! - постановка — только через [`studio_core::build_job`] (единая точка входа, parity-map.md:62);
 //!   проверок песочницы/лицензий фасад НЕ дублирует;
-//! - «Start» НЕ принимается: у фасада НЕТ методов start/pause/resume/stop — ▶ и управление
+//! - «Start» НЕ принимается: у фасада НЕТ методов start/pause/resume — ▶ и управление
 //!   запуском только у владельца очереди (правило 4 CLAUDE.md; parity-map.md:53).
+//!   Единственное исключение останова — [`ReadFacade::free_pc`]/[`ReadFacade::stop_now`]
+//!   (задача 7.5): отмена ИДУЩЕГО прогона движка (C# `Live.Cancel` в `/api/free`,
+//!   Dashboard.cs:393) — не запуск и не управление очередью; осознанное изменение
+//!   границы зафиксировано в TODO (7.5).
 //!   Операции владельца (задача 7.3, D-P7-3): [`ReadFacade::cancel`] (Queue.cs:295–306)
 //!   и [`ReadFacade::bulk`] (QueueOps.cs:11–72 — «Голос…», «Пауза», «Снять паузу»);
 //!   семантика — дословно C# (обёртки над [`studio_queue::JobQueue::cancel`] и
@@ -438,6 +442,59 @@ type KeepPlanCacheEntry = (
 
 // ─────────────────────────────── Фасад ───────────────────────────────
 
+/// Колбэк proc-kill свободной (инъекция cli в демоне, образец — health-снимок):
+/// закрывает процессы ролей ComfyUI/Озвучка, возвращает подписи закрытых для сводки.
+pub type ProcKillCallback = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
+/// Сводка `free_pc` (задача 7.5): что реально остановлено/освобождено/закрыто.
+/// Пустые поля — честно «нечего»: движок на мёртвом порту в `freed` не попадает.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FreePcSummary {
+    /// id остановленной идущей задачи (None — никто не шёл).
+    pub stopped: Option<String>,
+    /// Выгруженные движки: «comfy» | «llm» (только живые на момент пробы).
+    pub freed: Vec<String>,
+    /// Подписи закрытых процессов ролей ComfyUI/Озвучка (из proc-kill колбэка cli).
+    pub killed: Vec<String>,
+}
+
+/// Выгрузка моделей живых движков для [`ReadFacade::free_pc`]: Comfy
+/// [`studio_media::ComfyClient::free`] + LLM [`studio_media::LlmClient::unload`]
+/// (порядок C# `FreeAll`, Program.cs:1208–1212). Живость — `alive`-проба адаптера:
+/// на мёртвом порту пробы нет — no-op и без записи в сводку (тесты на `:9`).
+/// Синхронный фасад зовёт асинхронные адаптеры на выделенном потоке со своим
+/// runtime: HTTP-обработчик — std-поток, вложенный runtime там нельзя, а поток
+/// изолирует и случай вызова уже из runtime (паника `block_on` невозможна).
+fn free_loaded_engines(settings: &Settings) -> Vec<String> {
+    let settings = settings.clone();
+    let joined = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        Some(runtime.block_on(async move {
+            let mut freed = Vec::new();
+            let cfg = studio_media::MediaConfig::from_settings(&settings);
+            let token = tokio_util::sync::CancellationToken::new();
+            if let Ok(comfy) = studio_media::ComfyClient::new(&settings, cfg.clone()) {
+                if comfy.alive(&token).await {
+                    comfy.free().await;
+                    freed.push("comfy".to_owned());
+                }
+            }
+            if let Ok(llm) = studio_media::LlmClient::new(&settings, cfg) {
+                if llm.alive(&token).await {
+                    llm.unload().await;
+                    freed.push("llm".to_owned());
+                }
+            }
+            freed
+        }))
+    })
+    .join();
+    joined.ok().flatten().unwrap_or_default()
+}
+
 /// In-process read-фасад студии (задача 6.0b, slice фазы 7.1): снимок очереди, рецепты,
 /// настройки, проекты + постановка через [`build_job`]. Очередь — экземпляр владельца
 /// ([`JobQueue`] в [`Arc`]): фасад работает с ней ТОЛЬКО через её API (прямых чтений/записей
@@ -456,6 +513,14 @@ pub struct ReadFacade {
     /// Снимок health (инъекция из cli поверх `studio-proc`; api proc не зовёт —
     /// decisions 08.12). None — источник ещё не наполнил (UI: честный `NoData`).
     health: std::sync::Mutex<Option<crate::health::HealthSnapshot>>,
+    /// Токен идущего прогона воркера + id его задачи (`free_pc`, задача 7.5):
+    /// воркер регистрирует при старте шага, фасад отменяет по [`Self::stop_now`]
+    /// (воркер живёт в потоке цикла демона — прямой ссылки у фасада на него нет).
+    run_stop: std::sync::Mutex<Option<(String, tokio_util::sync::CancellationToken)>>,
+    /// Инъекция proc-kill из cli (образец — снимок health выше): закрыть процессы
+    /// ролей ComfyUI/Озвучка в [`Self::free_pc`] может только слой с studio-proc.
+    /// None — демон собран без cli (тесты/UI): сводка killed пуста, не паника.
+    proc_kill: std::sync::Mutex<Option<ProcKillCallback>>,
     /// Один замок «прочитать → поменять → записать» карточек сравнений
     /// (Reviews.cs:151–156 `Gate`).
     review_gate: std::sync::Mutex<()>,
@@ -851,6 +916,8 @@ impl ReadFacade {
             queue,
             wishlist: std::sync::Mutex::new(wishlist),
             health: std::sync::Mutex::new(None),
+            run_stop: std::sync::Mutex::new(None),
+            proc_kill: std::sync::Mutex::new(None),
             review_gate: std::sync::Mutex::new(()),
             dict_gate: std::sync::Mutex::new(()),
             keep_gate: std::sync::Mutex::new(()),
@@ -946,6 +1013,78 @@ impl ReadFacade {
         let settings = self.settings_lock();
         let running = self.queue_snapshot().running;
         crate::health::indicators(&snapshot, &settings, running)
+    }
+
+    /// Зарегистрировать токен идущего прогона (воркер, старт шага): [`Self::stop_now`]
+    /// отменит именно его. Один прогон за раз — повторная регистрация затирает слот.
+    pub fn register_run_stop(&self, item_id: &str, token: tokio_util::sync::CancellationToken) {
+        let mut slot = self
+            .run_stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Some((item_id.to_owned(), token));
+    }
+
+    /// Снять регистрацию прогона (воркер, финиш шага — успех или ошибка).
+    pub fn clear_run_stop(&self) {
+        let mut slot = self
+            .run_stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = None;
+    }
+
+    /// Отменить токен идущего прогона (C# `Live.Cancel`, Dashboard.cs:393).
+    /// `Some(id)` — отменена задача id; `None` — прогона нет (сводка `free_pc` честно
+    /// пуста по останову). Не запуск и не пауза очереди — только прерывание движка.
+    #[must_use]
+    pub fn stop_now(&self) -> Option<String> {
+        let slot = self
+            .run_stop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot.as_ref() {
+            Some((id, token)) => {
+                token.cancel();
+                Some(id.clone())
+            }
+            None => None,
+        }
+    }
+
+    /// Положить proc-kill колбэк (его задаёт cli в демоне поверх studio-proc —
+    /// api proc не зовёт, decisions 08.12; образец — [`Self::set_health_snapshot`]).
+    /// Колбэк закрывает ТОЛЬКО процессы ролей ComfyUI/Озвучка (C# `FreeAll`) и
+    /// возвращает человеческие подписи закрытых («`ComfyUI` (PID …)») для сводки.
+    pub fn set_proc_kill(&self, callback: ProcKillCallback) {
+        let mut slot = self
+            .proc_kill
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *slot = Some(callback);
+    }
+
+    /// Освободить ПК (C# `FreeAll` + `Live.Cancel`, Mcp.cs:295–297 → Dashboard.cs:393):
+    /// остановить идущий прогон → выгрузить модели живых движков (Comfy free +
+    /// LLM unload; мёртвый порт — no-op и в сводку не попадает) → proc-kill колбэк
+    /// cli (роли ComfyUI/Озвучка). Ошибок не возвращает: C# глушит сбои выгрузки
+    /// (`UnloadAsync`/`FreeAsync` catch), а сводка честно показывает, что сделано.
+    #[must_use]
+    pub fn free_pc(&self) -> FreePcSummary {
+        let stopped = self.stop_now();
+        let freed = free_loaded_engines(&self.settings());
+        let killed = {
+            let slot = self
+                .proc_kill
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.as_ref().map_or_else(Vec::new, |callback| callback())
+        };
+        FreePcSummary {
+            stopped,
+            freed,
+            killed,
+        }
     }
 
     /// Правка настроек из окна (6.4b): только два поля — `default_count` и
@@ -6006,6 +6145,46 @@ mod tests {
         assert_eq!(snapshot.incidents.recent.len(), 2);
         assert_eq!(snapshot.incidents.recent[0].action, "cancel");
         assert_eq!(snapshot.incidents.recent[1].count, Some(5));
+    }
+
+    #[test]
+    fn free_pc_on_dead_engines_is_empty_summary_not_panic() {
+        // Задача 7.5, тест (а): temp AiRoot, движки на мёртвом порту :9 — free_pc
+        // не паникует и не придумывает сводку; proc-kill инъекция (образец health)
+        // видна в killed без живых процессов.
+        let dir = tmp_dir("free-pc");
+        fs::create_dir_all(dir.join("app")).expect("app-каталог");
+        let ai_root = dir.to_string_lossy().replace('\\', "/");
+        let settings_path = dir.join("settings.json");
+        fs::write(
+            &settings_path,
+            format!(
+                "{{ \"AiRoot\": \"{ai_root}\", \"ComfyUrl\": \"http://127.0.0.1:9\", \"OllamaUrl\": \"http://127.0.0.1:9\" }}"
+            ),
+        )
+        .expect("settings.json пишется");
+        let settings = Settings::load(&settings_path);
+        let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+        let facade = ReadFacade::open(settings, queue);
+
+        let summary = facade.free_pc();
+        assert_eq!(
+            summary,
+            FreePcSummary::default(),
+            "без идущей задачи, живых движков и proc-kill сводка пуста"
+        );
+
+        facade.set_proc_kill(Arc::new(|| vec!["ComfyUI (PID 4242)".to_owned()]));
+        let summary = facade.free_pc();
+        assert_eq!(
+            summary.killed,
+            vec!["ComfyUI (PID 4242)".to_owned()],
+            "подписи колбэка cli — в сводке как есть"
+        );
+        assert!(
+            summary.stopped.is_none() && summary.freed.is_empty(),
+            "остальное по-прежнему пусто: {summary:?}"
+        );
     }
 
     #[test]

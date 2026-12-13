@@ -107,8 +107,8 @@ try {
     Check 'MCP initialize → serverInfo ai-studio' `
         ($mcpBy.ContainsKey('1') -and $mcpBy['1'].result.serverInfo.name -eq 'ai-studio') "ответ: $($mcpRaw['1'])"
     $toolNames = @($mcpBy['2'].result.tools | ForEach-Object { "$($_.name)" })
-    Check 'MCP tools/list → 14 инструментов (D-P7-5 + голоса/словарь + MCP поверх доменов + харнес 7.8)' `
-        ($mcpBy.ContainsKey('2') -and ($toolNames -join ',') -eq 'generate,queue_status,cancel,voices_list,voices_add,tts_prepare,dict_add,pc_health,whats_running,recent_files,review_create,review_result,repo_snapshot,verify') "имена: $($toolNames -join ',')"
+    Check 'MCP tools/list → 15 инструментов (D-P7-5 + голоса/словарь + MCP поверх доменов + free_pc 7.5 + харнес 7.8)' `
+        ($mcpBy.ContainsKey('2') -and ($toolNames -join ',') -eq 'generate,queue_status,cancel,voices_list,voices_add,tts_prepare,dict_add,pc_health,whats_running,recent_files,free_pc,review_create,review_result,repo_snapshot,verify') "имена: $($toolNames -join ',')"
     Check 'MCP generate с text_file вне песочницы → isError' `
         ($mcpBy.ContainsKey('3') -and $mcpBy['3'].result.isError -eq $true) "ответ: $($mcpRaw['3'])"
     $mcpText = if ($mcpBy.ContainsKey('4')) { "$($mcpBy['4'].result.content[0].text)" } else { '' }

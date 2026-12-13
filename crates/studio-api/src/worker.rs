@@ -16,6 +16,14 @@
 //! Film-задача перечитывается на ▶ (`restore`, Program.cs:379).
 //! Стадии переписчика `RunItem` 1–2 выполняет sink (`engine::rewrite_stages`):
 //! clean → бриф → промпт (+ vary), mesh/film движки — следующий срез.
+//!
+//! Останов по требованию (`free_pc`, задача 7.5): [`Worker::stop_now`] отменяет
+//! токен текущего прогона (C# `Live.Cancel`, Dashboard.cs:393) — шаг гонит sink
+//! против токена через `tokio::select!`: отмена бросает будущее sink на ближайшей
+//! точке await (поллинг Comfy, HTTP-переписчик), задача уходит в `error` с текстом
+//! [`STOPPED_ERROR`]. Токен НЕ прокинут в подпись [`EngineSink::run`]: гонка в шаге
+//! даёт тот же эффект прерывания без смены шва движка; блокирующий TTS-скрипт
+//! (`run_tts` — синхронный подпроцесс) гонкой не прерывается до своего конца.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -24,6 +32,11 @@ use std::sync::Arc;
 use studio_core::{BuiltJob, Engine};
 use studio_media::VramMutex;
 use studio_queue::{JobQueue, QueueError};
+use tokio_util::sync::CancellationToken;
+
+/// Текст карточки ошибки остановленной задачи (C# `Live.Cancel` обрывает прогон;
+/// пользователь «Стоп»/`free_pc` видит причину, а не пустую ошибку).
+pub const STOPPED_ERROR: &str = "Остановлено: ПК освобождают (free_pc) — задача прервана";
 
 /// Результат движка: файлы + тексты стадий переписчика для телеметрии
 /// (`Telemetry.Record`: brief/prompt/rewriter/prompts — sink знает их из
@@ -158,6 +171,10 @@ pub struct Worker<S: EngineSink> {
     facade: Option<Arc<crate::read::ReadFacade>>,
     /// Общий живой прогресс с фасадом (снапшот читает его для running-строки).
     live: Arc<std::sync::Mutex<LiveProgress>>,
+    /// Токен текущего прогона ([`Worker::stop_now`]): шаг кладёт клон при старте,
+    /// тот же клон регистрирует в фасаде (`register_run_stop`) — `free_pc` фасада
+    /// отменяет прогон без ссылки на воркер (воркер живёт в потоке цикла демона).
+    current_token: Arc<std::sync::Mutex<Option<CancellationToken>>>,
 }
 
 impl<S: EngineSink> Worker<S> {
@@ -171,6 +188,27 @@ impl<S: EngineSink> Worker<S> {
             runs_dir: None,
             facade: None,
             live: Arc::new(std::sync::Mutex::new(LiveProgress::default())),
+            current_token: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    /// Остановить идущий прогон сейчас (C# `Live.Cancel`, Dashboard.cs:393):
+    /// отменяет токен текущего шага — sink бросается на ближайшей точке await,
+    /// задача получает карточку [`STOPPED_ERROR`]. `true` — прогон был (токен
+    /// зарегистрирован), `false` — идти нечему (шаг на паузе между задачами).
+    /// Тот же токен может отменить фасад (`ReadFacade::stop_now` — путь `free_pc`).
+    #[must_use]
+    pub fn stop_now(&self) -> bool {
+        let slot = self
+            .current_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match slot.as_ref() {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
         }
     }
 
@@ -243,6 +281,17 @@ impl<S: EngineSink> Worker<S> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             live.reset(&item.id);
         }
+        // Токен прогона (free_pc): регистрация ДО VRAM-шлюза — отмена во время
+        // ожидания мьютекса срабатывает сразу на входе в гонку ниже. Тот же клон
+        // — в фасаде: free_pc отменяет его по id задачи из слота фасада.
+        let token = CancellationToken::new();
+        *self
+            .current_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
+        if let Some(facade) = &self.facade {
+            facade.register_run_stop(&item.id, token.clone());
+        }
         let guard = self.vram.lock().await;
         let started = std::time::Instant::now();
         let live = Arc::clone(&self.live);
@@ -253,7 +302,25 @@ impl<S: EngineSink> Worker<S> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             live.set(&progress_item_id, stage_index, text, percent);
         };
-        let outcome = self.sink.run(&job, &item.mode, &progress).await;
+        // Гонка с токеном (free_pc): отмена бросает будущее sink на ближайшей
+        // точке await — поллинг прогресса Comfy и HTTP-переписчик прерываются
+        // там же, где их прерывал бы токен внутри sink (C# Live.Cancel).
+        // biased: проверка токена первой — готовый sink не перебивает отмену.
+        let outcome = tokio::select! {
+            biased;
+            () = token.cancelled() => Err(STOPPED_ERROR.to_owned()),
+            out = self.sink.run(&job, &item.mode, &progress) => out,
+        };
+        // Слот свободен ещё под VRAM-шлюзом: следующий шаг зарегистрирует свой
+        // токен только после нас (прогоны последовательны) — безусловная чистка
+        // чужой токен не затрёт.
+        *self
+            .current_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        if let Some(facade) = &self.facade {
+            facade.clear_run_stop();
+        }
         let seconds = started.elapsed().as_secs();
         // C# `finally { Live.Gate.Release(); }` (Program.cs:724): слот свободен после движка,
         // даже когда задача упала.
@@ -424,7 +491,7 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// Двойник движка: настоящий `EngineSink`, без сети (тесты зовут код воркера, не копию логики).
     struct FakeSink {
@@ -452,6 +519,40 @@ mod tests {
             };
             std::future::ready(out)
         }
+    }
+
+    /// Долгий sink: спит минуту — отмена обязана прервать его на токене, а не
+    /// дожидаться конца (`free_pc`: «идущую задачу остановит», Mcp.cs:60).
+    struct LongSink {
+        started: Arc<AtomicBool>,
+    }
+
+    impl EngineSink for LongSink {
+        fn run<'a>(
+            &'a self,
+            _job: &'a BuiltJob,
+            _mode: &'a str,
+            _progress: &'a (dyn Fn(i64, &str, f64) + Sync),
+        ) -> impl Future<Output = Result<SinkOutput, String>> + 'a {
+            self.started.store(true, Ordering::Relaxed);
+            async move {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                Ok(SinkOutput::default())
+            }
+        }
+    }
+
+    /// Дождаться входа sink в прогон (гонка с регистрацией токена в шаге).
+    /// Async-sleep обязателен: `#[tokio::test]` — `current_thread`, блокирующий
+    /// сон теста не даст spawned-шагу выполняться.
+    async fn wait_started(started: &AtomicBool) {
+        for _ in 0..200 {
+            if started.load(Ordering::Relaxed) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("sink не вошел в прогон за 2 с");
     }
 
     fn tmp_queue(tag: &str) -> Arc<JobQueue> {
@@ -590,6 +691,98 @@ mod tests {
         assert_eq!(it.files, vec![file.to_string_lossy().into_owned()]);
         assert!(it.finished.is_some(), "время завершения записано");
         assert_eq!(worker.step().await.expect("шаг 2"), Step::Idle);
+    }
+
+    #[tokio::test]
+    async fn stop_now_interrupts_long_run() {
+        // free_pc на уровне воркера (C# Live.Cancel): долгий sink прерывается
+        // токеном за секунды, а не за минуту; задача — error с текстом останова.
+        let queue = tmp_queue("stopnow");
+        let id = add(&queue, true);
+        let started = Arc::new(AtomicBool::new(false));
+        let worker = Arc::new(Worker::new(
+            Arc::clone(&queue),
+            Arc::new(VramMutex::new(14.4)),
+            LongSink {
+                started: Arc::clone(&started),
+            },
+        ));
+        assert!(!worker.stop_now(), "идлещему воркеру останавливать нечего");
+        let running = Arc::clone(&worker);
+        let handle = tokio::spawn(async move { running.step().await });
+        wait_started(&started).await;
+        assert!(worker.stop_now(), "прогон идет — токен отменён");
+        let step = tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+            .await
+            .expect("шаг завершается по отмене, а не по сну sink")
+            .expect("поток шага")
+            .expect("шаг");
+        assert_eq!(
+            step,
+            Step::Failed {
+                id: id.clone(),
+                error: STOPPED_ERROR.to_string()
+            }
+        );
+        let it = queue.find(&id).expect("элемент найден");
+        assert_eq!(it.status, "error");
+        assert_eq!(it.error.as_deref(), Some(STOPPED_ERROR));
+        assert!(!worker.stop_now(), "после финиша слот токена пуст");
+    }
+
+    #[tokio::test]
+    async fn facade_stop_now_interrupts_long_run() {
+        // Путь free_pc целиком до HTTP/MCP: воркер в потоке цикла демона, отмена
+        // приходит через токен, зарегистрированный воркером в фасаде.
+        let dir = std::env::temp_dir().join(format!(
+            "studio-api-worker-stopfacade-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(dir.join("app")).expect("каталог app");
+        let ai_root = dir.to_string_lossy().replace('\\', "/");
+        std::fs::write(
+            dir.join("settings.json"),
+            format!("{{ \"AiRoot\": \"{ai_root}\" }}"),
+        )
+        .expect("settings.json");
+        let settings = studio_core::Settings::load(&dir.join("settings.json"));
+        let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+        let facade = Arc::new(crate::read::ReadFacade::open(settings, Arc::clone(&queue)));
+        let id = add(&queue, true);
+        let started = Arc::new(AtomicBool::new(false));
+        let worker = Arc::new(
+            Worker::new(
+                Arc::clone(&queue),
+                Arc::new(VramMutex::new(14.4)),
+                LongSink {
+                    started: Arc::clone(&started),
+                },
+            )
+            .with_facade(Arc::clone(&facade)),
+        );
+        assert_eq!(
+            facade.stop_now(),
+            None,
+            "прогона нет — останавливать нечего"
+        );
+        let running = Arc::clone(&worker);
+        let handle = tokio::spawn(async move { running.step().await });
+        wait_started(&started).await;
+        assert_eq!(
+            facade.stop_now(),
+            Some(id.clone()),
+            "фасад отменил токен воркера по id идущей задачи"
+        );
+        let step = tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+            .await
+            .expect("шаг завершается по отмене через фасад")
+            .expect("поток шага")
+            .expect("шаг");
+        assert!(matches!(step, Step::Failed { .. }), "останов: {step:?}");
+        assert_eq!(facade.stop_now(), None, "слот фасада очищен шагом");
     }
 
     #[tokio::test]
