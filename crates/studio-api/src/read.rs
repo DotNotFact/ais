@@ -4471,6 +4471,28 @@ impl ReadFacade {
         self.enqueue_inner(&payload, true)
     }
 
+    /// «Снова» на error-карточке (C# Dashboard «↻ Снова» → `RetryItem`, Program.cs:342–348):
+    /// та же задача заново из payload оригинала — см. [`Self::retry_item`]. В C# кнопку
+    /// показывает только error-карточка; здесь то же правило держит сам фасад: идущая и
+    /// любая не-error задача — отказ с причиной (повторять «живую» задачу нельзя).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Dict`] — «Нет такой задачи» (неизвестный id) или «Повторить можно
+    /// только задачу с ошибкой (сейчас: …)»; отказ `BuildJob` — прозрачно.
+    pub fn retry(&self, id: &str) -> Result<QueueItem, ApiError> {
+        let Some(item) = self.queue.find(id) else {
+            return Err(ApiError::Dict("Нет такой задачи".to_string()));
+        };
+        if item.status != "error" {
+            return Err(ApiError::Dict(format!(
+                "Повторить можно только задачу с ошибкой (сейчас: {})",
+                item.status
+            )));
+        }
+        self.retry_item(id)
+    }
+
     // ── Операции владельца: cancel / bulk (задача 7.3, D-P7-3) ──
 
     /// Отмена задачи до старта (Queue.cs:295–306 `Cancel`; [`JobQueue::cancel`] queue.rs:416):
@@ -4753,6 +4775,50 @@ impl ReadFacade {
             .iter()
             .any(|root| studio_core::sandbox::under(root, &full))
             .then_some(full)
+    }
+
+    /// Показать файл результата в Проводнике (`/api/open`, Dashboard.cs:361–365):
+    /// `explorer.exe /select,<path>` — папка открывается с выделением файла.
+    /// Гейт — тот же, что у выдачи файла: путь обязан лежать в песочнице
+    /// ([`Self::allowed_output_file`] с runs) И существовать; иначе отказ с причиной,
+    /// Проводник не запускается (произвольный путь владельца не открываем).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Dict`] — вне песочницы / файла нет / `explorer.exe` не стартовал.
+    pub fn reveal_path(&self, path: &str) -> Result<PathBuf, ApiError> {
+        let full = self.revealable_file(path)?;
+        spawn_explorer(&format!("/select,{}", full.to_string_lossy()))
+            .map_err(|e| ApiError::Dict(format!("Проводник не открылся: {e}")))?;
+        Ok(full)
+    }
+
+    /// Открыть файл результата программой по умолчанию (Dashboard.cs:361–365,
+    /// ветка несуществующего пути там — папка; здесь файл обязан существовать):
+    /// `explorer.exe <path>` открывает файл ассоциированной программой.
+    /// Гейт — как у [`Self::reveal_path`]: песочница + существование.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Dict`] — вне песочницы / файла нет / `explorer.exe` не стартовал.
+    pub fn open_path(&self, path: &str) -> Result<PathBuf, ApiError> {
+        let full = self.revealable_file(path)?;
+        spawn_explorer(&full.to_string_lossy())
+            .map_err(|e| ApiError::Dict(format!("Файл не открылся: {e}")))?;
+        Ok(full)
+    }
+
+    /// Общий гейт reveal/open: песочница output/runs + существование файла.
+    fn revealable_file(&self, path: &str) -> Result<PathBuf, ApiError> {
+        let Some(full) = self.allowed_output_file(path, true) else {
+            return Err(ApiError::Dict(format!(
+                "Файл вне песочницы результатов: {path}"
+            )));
+        };
+        if !full.exists() {
+            return Err(ApiError::Dict(format!("Файла нет: {path}")));
+        }
+        Ok(full)
     }
 
     /// [`BuildContext`] на реальном диске + вызов [`build_job`] — общий путь `enqueue` и
@@ -5272,6 +5338,20 @@ fn collect_library_files(root: &Path, dir: &Path, exts: &[&str], out: &mut Vec<P
             out.push(path);
         }
     }
+}
+
+/// `explorer.exe <arg>` без консольного окна (`CREATE_NO_WINDOW`, образец —
+/// запуск инструментов в studio-proc). Ошибка старта — `io::Error` наружу: вызывающий
+/// превращает её в статус-строку фасада, паники нет.
+fn spawn_explorer(arg: &str) -> std::io::Result<std::process::Child> {
+    let mut command = std::process::Command::new("explorer.exe");
+    command.arg(arg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command.spawn()
 }
 
 /// Ошибка диска очереди с путём (для записей вне очереди — projects/uploads).
@@ -7048,7 +7128,11 @@ mod tests {
         // фасада прежний (память не расходится с диском — откат в JobQueue::cancel).
         let (_f, queue, facade) = full_setup("cancel-save-fails");
         let item = facade.enqueue(&valid_payload()).expect("постановка");
-        let tmp = format!("{}.tmp", queue.file().to_string_lossy());
+        let tmp = format!(
+            "{}.{}.tmp",
+            queue.file().to_string_lossy(),
+            std::process::id()
+        );
         fs::create_dir(&tmp).expect("каталог .tmp");
         let err = facade
             .cancel(&item.id)
@@ -7077,7 +7161,11 @@ mod tests {
         // (edit зовёт save только при changed), статус в снимке фасада прежний.
         let (_f, queue, facade) = full_setup("bulk-pause-save-fails");
         let item = facade.enqueue(&valid_payload()).expect("постановка");
-        let tmp = format!("{}.tmp", queue.file().to_string_lossy());
+        let tmp = format!(
+            "{}.{}.tmp",
+            queue.file().to_string_lossy(),
+            std::process::id()
+        );
         fs::create_dir(&tmp).expect("каталог .tmp");
         let err = facade
             .bulk(BulkOp::Pause, std::slice::from_ref(&item.id), "")

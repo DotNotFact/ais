@@ -39,7 +39,10 @@ pub mod ws;
 
 pub use claude::ClaudeCli;
 pub use comfy::{ComfyClient, ComfyError, ComfyProgress};
-pub use config::{LLM_KEEP_ALIVE_KEEP, LLM_KEEP_ALIVE_UNLOAD, MediaConfig};
+pub use config::{
+    LLM_KEEP_ALIVE_KEEP, LLM_KEEP_ALIVE_UNLOAD, LLM_OPENAI_DEFAULT_BASE_URL, LlmBackend,
+    MediaConfig,
+};
 pub use http::{HttpClient, HttpError, SimpleResponse, StreamResponse};
 pub use llm::{ChatOptions, LlmClient, LlmError};
 pub use plan::{FREE_ALL, JUDGE, VramAction, vram_actions};

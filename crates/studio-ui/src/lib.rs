@@ -36,7 +36,9 @@ pub use results::{FileStatus, file_status};
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
@@ -181,10 +183,15 @@ pub struct Shell {
     topic_input: Entity<InputState>,
     brief_input: Entity<InputState>,
     param_inputs: BTreeMap<String, Entity<InputState>>,
+    /// Id выбранного проекта из фасада (НЕ имя): в `payload` уходит `projectId`,
+    /// который читает `BuildJob`. Имя для показа резолвится
+    /// из фасада в месте рендера (инспектор).
     selected_project: SharedString,
     selected_recipe: SharedString,
     create_status: SharedString,
     queue_status: SharedString,
+    /// Статус экрана «Результаты» (reveal/open папки файла; ошибка — дословно).
+    results_status: SharedString,
     /// Выбранная строка очереди (master–detail): id задачи.
     selected_row: Option<String>,
     /// Фильтр очереди по группе (v6); `None` — все группы.
@@ -247,6 +254,21 @@ impl Shell {
         let theme_focus = cx.focus_handle().tab_stop(true);
         let nav_focus = cx.focus_handle().tab_stop(true);
         let inspector_focus = cx.focus_handle().tab_stop(true);
+        // Live-обновление: снимок фасада читается при рендере, но перерендер без
+        // этого цикла никто не инициировал (статусы/процент замерли до клика/F5).
+        // Паттерн gpui/git (gpui-pre 0.3.14 `Context::spawn` + `background_executor().timer`,
+        // образец — carousel state gpui-component): цикл умирает сам, когда WeakEntity
+        // оболочки не апгрейдится (окно закрыто) — спама после закрытия нет.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Some(this) = this.upgrade() else {
+                    break;
+                };
+                this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
@@ -258,6 +280,7 @@ impl Shell {
             selected_recipe: SharedString::from(selected_recipe),
             create_status: SharedString::new(""),
             queue_status: SharedString::new(""),
+            results_status: SharedString::new(""),
             selected_row: None,
             queue_group: None,
             show_params: true,
@@ -542,6 +565,8 @@ fn field(
 }
 
 /// Начальный выбор формы «Создать» — из модели фасада, не из UI-литералов.
+/// Проект — ID активного из реестра: payload шлёт `projectId` (его читает
+/// `BuildJob`), имя фасаду резолва не нужно.
 fn initial_selections(facade: &ReadFacade) -> (String, String) {
     let projects = facade.projects();
     let project = projects
@@ -549,7 +574,7 @@ fn initial_selections(facade: &ReadFacade) -> (String, String) {
         .iter()
         .find(|p| p.id == projects.active)
         .or_else(|| projects.projects.first())
-        .map_or_else(String::new, |p| p.name.clone());
+        .map_or_else(String::new, |p| p.id.clone());
     let recipe = facade
         .recipes()
         .first()
@@ -567,6 +592,14 @@ const fn row_status(status: &QueueStatus) -> Status {
         QueueStatus::Known(KnownQueueStatus::Waiting | KnownQueueStatus::Paused)
         | QueueStatus::Other(_) => Status::Pending,
     }
+}
+
+/// Прогресс идущей одиночной задачи из снимка: «стадия · N%» (поля percent/stage
+/// фасада, C# Live). `None`, когда percent не задан (не идёт / нет Live-данных).
+fn row_progress_text(row: &QueueRow) -> Option<String> {
+    let percent = row.percent?;
+    let stage = row.stage.as_deref().unwrap_or("—");
+    Some(format!("{stage} · {:.0}%", percent.round()))
 }
 
 /// Кнопка оболочки: 1 px граница, наведение светлее, primary — акцентная рамка 2 px.
@@ -1116,7 +1149,7 @@ impl Shell {
         match self.tab {
             Tab::Create => self.create_screen(palette, bp, cx).into_any_element(),
             Tab::Queue => self.queue_screen(palette, bp, cx).into_any_element(),
-            Tab::Results => self.results_screen(palette, bp).into_any_element(),
+            Tab::Results => self.results_screen(palette, bp, cx).into_any_element(),
             Tab::Compare => self.compare_screen(palette, cx).into_any_element(),
             Tab::Wishlist => self.wish_screen(palette, cx).into_any_element(),
             Tab::Health => self.health_screen(palette).into_any_element(),
@@ -1437,7 +1470,7 @@ impl Shell {
             }
         }
         let form = FormData {
-            project: self.selected_project.to_string(),
+            project_id: self.selected_project.to_string(),
             recipe: self.selected_recipe.to_string(),
             topic: self.topic_input.read(cx).value().to_string(),
             brief: self.brief_input.read(cx).value().to_string(),
@@ -1470,10 +1503,13 @@ impl Shell {
             counts.error,
             counts.cancelled
         );
-        let counts_text = format!(
+        let mut counts_text = format!(
             "{} ждут · {} идёт · {} готово · {} ошибка · {} отменено",
             counts.waiting, counts.running, counts.done, counts.error, counts.cancelled
         );
+        if counts.paused > 0 {
+            let _ = write!(counts_text, " · {} на паузе", counts.paused);
+        }
         let running_text = if snapshot.running {
             "▶ запущено (владелец)"
         } else {
@@ -1717,7 +1753,7 @@ impl Shell {
         selected: Option<&str>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let label = format!(
+        let mut label = format!(
             "#{} {} · {} · {} · {}",
             row.position,
             queue::status_label(&row.status),
@@ -1725,6 +1761,9 @@ impl Shell {
             row.group,
             row.recipe_title
         );
+        if let Some(progress) = row_progress_text(row) {
+            let _ = write!(label, " · {progress}");
+        }
         let is_selected = selected == Some(row.id.as_str());
         let bg = if is_selected {
             palette.surface
@@ -1733,7 +1772,9 @@ impl Shell {
         };
         let line = div()
             .id(format!("queue-row-{i}"))
+            .role(gpui_kit::Role::Button)
             .test_support()
+            .track_focus(&self.alloc_focus(cx, &format!("queue-row:{}", row.id)))
             .aria_label(label)
             .flex()
             .items_center()
@@ -1786,11 +1827,17 @@ impl Shell {
                             .text_size(font(0))
                             .text_color(gpui_color(palette.muted))
                             .text_ellipsis()
-                            .child(format!(
-                                "{} · {}",
-                                queue::status_label(&row.status),
-                                row.eta.clone().unwrap_or_else(|| "≈ —".to_string())
-                            )),
+                            .child({
+                                let base = format!(
+                                    "{} · {}",
+                                    queue::status_label(&row.status),
+                                    row.eta.clone().unwrap_or_else(|| "≈ —".to_string())
+                                );
+                                match row_progress_text(row) {
+                                    Some(progress) => format!("{base} · {progress}"),
+                                    None => base,
+                                }
+                            }),
                     )
                     // Ошибка — в той же колонке, одной строкой: не сжимает строку.
                     .when_some(row.error.clone(), |col, error| {
@@ -1843,6 +1890,36 @@ impl Shell {
                         row.id
                     )),
             );
+        // Прогресс одиночной идущей задачи (percent/stage из Live снимка фасада).
+        if let Some(progress) = row_progress_text(row) {
+            col = col.child(
+                div()
+                    .id("queue-detail-progress")
+                    .test_support()
+                    .aria_label(progress.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(progress),
+            );
+        }
+        // quietSec: тишина > 120 с — warn-стиль (токен Err — единственная тревожная
+        // роль палитры). Кнопки перезапуска нет по правилам: только индикация.
+        if let Some(quiet) = row.quiet_sec {
+            let warn = quiet > 120;
+            col = col.child(
+                div()
+                    .id("queue-detail-quiet")
+                    .test_support()
+                    .aria_label(format!("тишина {quiet} с"))
+                    .text_size(font(1))
+                    .text_color(gpui_color(if warn {
+                        Status::Err.color(self.theme)
+                    } else {
+                        palette.muted
+                    }))
+                    .child(format!("тишина {quiet} с")),
+            );
+        }
         if total > 0 {
             // INSPECTOR_PX=320: (320−32)/8 = 36 клеток по 8 px (константа — без каста).
             const CELLS: usize = 36;
@@ -1989,6 +2066,26 @@ impl Shell {
                 },
             ));
         }
+        // «Снова» — только error-карточка (C# Dashboard «↻ Снова» → RetryItem;
+        // фасад `retry` сам отказывает не-error задачам с причиной).
+        if matches!(
+            row.status,
+            studio_api::QueueStatus::Known(studio_api::KnownQueueStatus::Error)
+        ) {
+            let id = row.id.clone();
+            ops = ops.child(button(
+                "detail-retry",
+                "Снова",
+                palette,
+                true,
+                false,
+                &self.alloc_focus(cx, &format!("detail-retry:{id}")),
+                cx,
+                move |this, _, cx| {
+                    this.retry_row(&id, cx);
+                },
+            ));
+        }
         // Сдвиг/убрать карточку (Queue.cs Move/Remove) — только waiting/paused.
         let movable = matches!(
             row.status,
@@ -2088,6 +2185,22 @@ impl Shell {
                 },
             ));
         }
+        if matches!(
+            row.status,
+            studio_api::QueueStatus::Known(studio_api::KnownQueueStatus::Error)
+        ) {
+            let id = row.id.clone();
+            ops = ops.child(chip_button(
+                format!("queue-retry-{i}"),
+                "Снова",
+                palette,
+                &self.alloc_focus(cx, &format!("queue-retry:{id}")),
+                cx,
+                move |this, _, cx| {
+                    this.retry_row(&id, cx);
+                },
+            ));
+        }
         if queue::row_resumable(row) {
             let id = row.id.clone();
             ops = ops.child(chip_button(
@@ -2110,6 +2223,17 @@ impl Shell {
             Ok(()) => SharedString::new(""),
             Err(err) => SharedString::from(err.to_string()),
         };
+        cx.notify();
+    }
+
+    /// «Снова» на error-карточке: фасад `retry` переставляет ту же задачу из
+    /// `payload` оригинала (`RetryItem`, Program.cs:342–348); успех — выбор новой задачи.
+    fn retry_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        let result = self.facade.retry(id);
+        self.queue_status = SharedString::from(create::status_text(&result));
+        if let Ok(item) = &result {
+            self.selected_row = Some(item.id.clone());
+        }
         cx.notify();
     }
 
@@ -2299,7 +2423,147 @@ impl Shell {
         }
     }
 
-    fn results_screen(&self, palette: Palette, bp: layout::Breakpoint) -> impl IntoElement {
+    /// Превью медиа «Сравнить»: картинка в песочнице — `img` тем же путём, что превью
+    /// результатов ([`results::preview_path`]); существующий не-image файл — честная
+    /// подпись «файл: <имя>»; файла/пути нет — пустой блок с якорем (подпись стороны
+    /// текстом показывает вызывающий код).
+    fn media_preview(
+        &self,
+        id: String,
+        label: &str,
+        path: &str,
+        palette: Palette,
+    ) -> gpui_kit::AnyElement {
+        if path.is_empty() {
+            // Пустой якорь без бокса: пути стороны нет — показывать нечего.
+            return div().id(id).test_support().into_any_element();
+        }
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+        if let Some(img_path) = results::preview_path(&self.facade, path) {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(format!("Превью: {label}"))
+                .w(px(160.))
+                .h(px(100.))
+                .bg(gpui_color(palette.bg))
+                .border_1()
+                .border_color(gpui_color(palette.line))
+                .child(gpui_kit::img(img_path).w_full().h(px(100.)))
+                .into_any_element()
+        } else if self
+            .facade
+            .allowed_output_file(path, true)
+            .is_some_and(|f| f.exists())
+        {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(format!("файл: {name}"))
+                .w(px(160.))
+                .h(px(100.))
+                .bg(gpui_color(palette.bg))
+                .border_1()
+                .border_color(gpui_color(palette.line))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .text_ellipsis()
+                        .child(format!("файл: {name}")),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(label.to_owned())
+                .into_any_element()
+        }
+    }
+
+    /// Сторона пары/элемент набора: превью, подпись, для не-картинки — reveal-кнопка
+    /// (п.3: открыть папку Проводником; ошибка — в статус «Сравнить»).
+    fn compare_side(
+        &self,
+        preview_id: String,
+        label: String,
+        path: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let revealable = !path.is_empty()
+            && !results::is_image_file(path)
+            && self
+                .facade
+                .allowed_output_file(path, true)
+                .is_some_and(|f| f.exists());
+        let reveal_path = path.to_owned();
+        let chip_id = format!("{preview_id}-reveal");
+        let chip_focus = format!("{preview_id}-reveal:{reveal_path}");
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(1))
+            .child(self.media_preview(preview_id, &label, path, palette))
+            .child(div().text_size(font(2)).text_ellipsis().child(label))
+            .when(revealable, |col| {
+                col.child(chip_button(
+                    chip_id,
+                    "Открыть папку",
+                    palette,
+                    &self.alloc_focus(cx, &chip_focus),
+                    cx,
+                    {
+                        let picked = reveal_path.clone();
+                        move |this, _, cx| {
+                            this.compare_reveal(&picked, cx);
+                        }
+                    },
+                ))
+            })
+    }
+
+    /// Reveal файла сравнения в Проводнике (фасад-гейт песочницы output/runs).
+    fn compare_reveal(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.compare_status = match self.facade.reveal_path(path) {
+            Ok(_) => SharedString::from("Папка с файлом открыта"),
+            Err(err) => SharedString::from(err.to_string()),
+        };
+        cx.notify();
+    }
+
+    /// Показать файл в Проводнике (reveal): гейт песочницы output/runs + существование —
+    /// в фасаде; ошибка — дословно в статус экрана, не паника.
+    fn reveal_result(&mut self, file: &str, cx: &mut Context<Self>) {
+        self.results_status = match self.facade.reveal_path(file) {
+            Ok(_) => SharedString::from("Папка с файлом открыта"),
+            Err(err) => SharedString::from(err.to_string()),
+        };
+        cx.notify();
+    }
+
+    /// Открыть файл программой по умолчанию (фасад `open_path`, тот же гейт).
+    fn open_result(&mut self, file: &str, cx: &mut Context<Self>) {
+        self.results_status = match self.facade.open_path(file) {
+            Ok(_) => SharedString::from("Файл открыт"),
+            Err(err) => SharedString::from(err.to_string()),
+        };
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_lines)] // галерея одним экраном: карточки+пустое+статус
+    fn results_screen(
+        &self,
+        palette: Palette,
+        bp: layout::Breakpoint,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let snapshot = self.facade.queue_snapshot();
         let mut grid = div().flex().flex_wrap().gap(step(2));
         let mut index = 0usize;
@@ -2334,6 +2598,15 @@ impl Shell {
                     .bg(gpui_color(palette.bg2))
                     .border_1()
                     .border_color(gpui_color(palette.line))
+                    .cursor_pointer()
+                    // Клик по карточке — reveal файла в Проводнике (фасад-гейт
+                    // песочницы; ошибка — в статус экрана, не молча).
+                    .on_click(cx.listener({
+                        let picked = file.clone();
+                        move |this, _, _, cx| {
+                            this.reveal_result(&picked, cx);
+                        }
+                    }))
                     .child(
                         div()
                             .text_size(font(2))
@@ -2341,6 +2614,44 @@ impl Shell {
                             .child(row.topic.clone()),
                     );
                 card = card.child(self.result_preview(index, &name, file, &status_kind, palette));
+                // Действия с файлом — только когда файл на месте (иначе фасад честно
+                // откажет; кнопка ради отказа не нужна). «В корзину» нет по правилам.
+                let file_reveal = file.clone();
+                let file_open = file.clone();
+                card = card.when(status_kind == results::FileStatus::Ok, |card| {
+                    card.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(step(1))
+                            .child(chip_button(
+                                format!("result-reveal-{index}"),
+                                "Открыть папку",
+                                palette,
+                                &self.alloc_focus(cx, &format!("result-reveal:{file_reveal}")),
+                                cx,
+                                {
+                                    let picked = file_reveal.clone();
+                                    move |this, _, cx| {
+                                        this.reveal_result(&picked, cx);
+                                    }
+                                },
+                            ))
+                            .child(chip_button(
+                                format!("result-open-{index}"),
+                                "Открыть",
+                                palette,
+                                &self.alloc_focus(cx, &format!("result-open:{file_open}")),
+                                cx,
+                                {
+                                    let picked = file_open.clone();
+                                    move |this, _, cx| {
+                                        this.open_result(&picked, cx);
+                                    }
+                                },
+                            )),
+                    )
+                });
                 grid = grid.child(
                     card.child(div().text_size(font(1)).text_ellipsis().child(name))
                         .child(
@@ -2371,6 +2682,7 @@ impl Shell {
         if any {
             col = col.child(grid);
         } else {
+            // Пустое состояние с действием (UIX §4.4): кнопка перехода — как пустая очередь.
             col = col.child(
                 div()
                     .id("results-empty")
@@ -2378,17 +2690,39 @@ impl Shell {
                     .aria_label("Результатов пока нет")
                     .flex()
                     .flex_col()
-                    .gap(step(1))
+                    .gap(step(2))
                     .child(div().text_size(font(3)).child("Пока пусто"))
                     .child(
                         div()
                             .text_size(font(1))
                             .text_color(gpui_color(palette.muted))
                             .child("Создай что-нибудь — результат появится здесь."),
-                    ),
+                    )
+                    .child(button(
+                        "results-empty-create",
+                        "Создать",
+                        palette,
+                        true,
+                        false,
+                        &self.alloc_focus(cx, "results-empty-create"),
+                        cx,
+                        |this, _, cx| {
+                            this.tab = Tab::Create;
+                            cx.notify();
+                        },
+                    )),
             );
         }
-        col
+        col.child(
+            div()
+                .id("results-status")
+                .role(gpui_kit::Role::Status)
+                .test_support()
+                .aria_label(self.results_status.clone())
+                .text_size(font(1))
+                .text_color(gpui_color(palette.muted))
+                .child(self.results_status.clone()),
+        )
     }
 
     // ── «Сравнить» ──
@@ -2442,6 +2776,7 @@ impl Shell {
 
     /// Карточки сравнения: клик открывает деталь (пары A/B или набор),
     /// вердикты и решение пишет владелец кнопками (окно само не выбирает).
+    #[allow(clippy::too_many_lines)] // список карточек + пустое состояние одним экраном
     fn compare_screen(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let cards = self.facade.reviews();
         let mut col = div()
@@ -2455,14 +2790,35 @@ impl Shell {
                 format!("{} карточек · решение за тобой", cards.len()),
             ));
         if cards.is_empty() {
+            // Пустое состояние с действием (UIX §5): кнопка перехода в очередь —
+            // образцы для «Сравнить» рождаются из готовых задач.
             return col.child(
                 div()
                     .id("compare-empty")
                     .test_support()
                     .aria_label("Сравнений нет")
-                    .text_size(font(2))
-                    .text_color(gpui_color(palette.muted))
-                    .child("Сравнений нет"),
+                    .flex()
+                    .flex_col()
+                    .gap(step(2))
+                    .child(
+                        div()
+                            .text_size(font(2))
+                            .text_color(gpui_color(palette.muted))
+                            .child("Сравнений нет"),
+                    )
+                    .child(button(
+                        "compare-empty-queue",
+                        "Очередь",
+                        palette,
+                        true,
+                        false,
+                        &self.alloc_focus(cx, "compare-empty-queue"),
+                        cx,
+                        |this, _, cx| {
+                            this.tab = Tab::Queue;
+                            cx.notify();
+                        },
+                    )),
             );
         }
         let mut list = div().flex().flex_col().gap(step(2));
@@ -2644,11 +3000,22 @@ impl Shell {
                     .and_then(serde_json::Value::as_str)
                     .map(ToOwned::to_owned);
                 let current_rating = item.get("rating").and_then(serde_json::Value::as_i64);
+                let item_path = item
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
                 let mut row = div()
                     .flex()
                     .flex_col()
                     .gap(step(1))
-                    .child(div().text_size(font(2)).child(label));
+                    .child(self.compare_side(
+                        format!("cmp-item-preview-{index}"),
+                        label,
+                        &item_path,
+                        palette,
+                        cx,
+                    ));
                 let mut verdicts = div().flex().flex_wrap().gap(step(1));
                 for verdict in ["take", "process", "improve", "no"] {
                     let file_verdict = file.to_owned();
@@ -2743,21 +3110,32 @@ impl Shell {
                     .get("verdict")
                     .and_then(serde_json::Value::as_str)
                     .map(ToOwned::to_owned);
+                let side_path = |side: &str| -> String {
+                    pair.get(side)
+                        .and_then(|v| v.get("path"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .to_owned()
+                };
                 let mut row = div().flex().flex_col().gap(step(1)).child(
                     div()
                         .flex()
                         .gap(step(2))
-                        .child(
-                            div()
-                                .text_size(font(2))
-                                .child(format!("A: {}", side_label("a"))),
-                        )
+                        .child(self.compare_side(
+                            format!("cmp-pair-preview-{index}-a"),
+                            format!("A: {}", side_label("a")),
+                            &side_path("a"),
+                            palette,
+                            cx,
+                        ))
                         .child(div().flex_1())
-                        .child(
-                            div()
-                                .text_size(font(2))
-                                .child(format!("B: {}", side_label("b"))),
-                        ),
+                        .child(self.compare_side(
+                            format!("cmp-pair-preview-{index}-b"),
+                            format!("B: {}", side_label("b")),
+                            &side_path("b"),
+                            palette,
+                            cx,
+                        )),
                 );
                 let mut verdicts = div().flex().flex_wrap().gap(step(1));
                 for (verdict, label) in [
@@ -3410,7 +3788,18 @@ impl Shell {
                             .child("Рецепт не выбран."),
                     );
                 }
-                col.child(Self::kv(palette, "проект", self.selected_project.to_string()))
+                // Показываем имя проекта: selected_project хранит id (payload projectId).
+                let project_name = self
+                    .facade
+                    .projects()
+                    .projects
+                    .iter()
+                    .find(|p| p.id == *self.selected_project)
+                    .map_or_else(
+                        || self.selected_project.to_string(),
+                        |p| p.name.clone(),
+                    );
+                col.child(Self::kv(palette, "проект", project_name))
             }
             Tab::Queue => {
                 let snapshot = self.facade.queue_snapshot();

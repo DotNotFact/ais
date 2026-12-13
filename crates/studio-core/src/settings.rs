@@ -106,6 +106,15 @@ pub struct Settings {
     pub llm_model: String,
     /// Температура переписчика (C# Settings.cs:14).
     pub llm_temperature: f64,
+    /// Бэкенд переписчика: `ollama` (по умолчанию) | `openai` (OpenAI-совместимый
+    /// локальный сервер, напр. llama.cpp владельца). Rust-расширение (в C# нет);
+    /// неизвестное значение читается как `ollama` (fail-safe — см. `LlmBackend::parse`
+    /// в studio-media).
+    pub llm_backend: String,
+    /// База OpenAI-совместимого бэкенда (`http://host[:port]`, без `/v1` — путь
+    /// добавляет клиент `/v1/chat/completions`). Пустое при `openai` означает
+    /// `http://127.0.0.1:8091` (локальный llama.cpp владельца). Rust-расширение.
+    pub llm_base_url: String,
     /// Путь к ffmpeg (C# Settings.cs:15).
     pub ffmpeg: String,
     /// Сколько секунд ждать холодный старт `ComfyUI` (бывает 4–5 мин при занятом диске;
@@ -259,6 +268,8 @@ impl Default for Settings {
             ollama_url: "http://127.0.0.1:11434".to_string(),
             llm_model: "gemma4:12b".to_string(),
             llm_temperature: 0.4,
+            llm_backend: "ollama".to_string(),
+            llm_base_url: String::new(),
             ffmpeg: r"C:\Program Files\ShareX\ffmpeg.exe".to_string(),
             comfy_start_timeout_sec: 600,
             rewrite_mode: "auto".to_string(),
@@ -691,6 +702,8 @@ mod tests {
         assert_eq!(s.ollama_url, "http://127.0.0.1:11434");
         assert_eq!(s.llm_model, "gemma4:12b");
         assert!((s.llm_temperature - 0.4).abs() < f64::EPSILON);
+        assert_eq!(s.llm_backend, "ollama", "переписчик по умолчанию — Ollama");
+        assert_eq!(s.llm_base_url, "", "openai-пусто → http://127.0.0.1:8091");
         assert_eq!(s.ffmpeg, r"C:\Program Files\ShareX\ffmpeg.exe");
         assert_eq!(s.comfy_start_timeout_sec, 600);
         assert_eq!(s.rewrite_mode, "auto");
@@ -822,6 +835,11 @@ mod tests {
     fn loads_real_settings_json() {
         // Реальный app\settings.json (parity-map:155): PascalCase, значения владельца.
         let s = parse(REAL);
+        assert_eq!(
+            s.llm_backend, "ollama",
+            "в реальном файле ключа нет → дефолт"
+        );
+        assert_eq!(s.llm_base_url, "", "в реальном файле ключа нет → дефолт");
         assert_eq!(s.ai_root, r"D:\AI");
         assert_eq!(s.comfy_url, "http://127.0.0.1:8188");
         assert_eq!(s.ollama_url, "http://127.0.0.1:11434");
@@ -901,7 +919,9 @@ mod tests {
                 "ProjectNameMaxLen": 63,
                 "VramMutexGb": 9.5,
                 "HealthTempBadC": 90,
-                "HealthStallVideoSec": 250
+                "HealthStallVideoSec": 250,
+                "LlmBackend": "openai",
+                "LlmBaseUrl": "http://127.0.0.1:8091"
             }"#,
         )
         .expect("запись конфига");
@@ -915,6 +935,8 @@ mod tests {
         assert!((s.vram_mutex_gb - 9.5).abs() < f64::EPSILON);
         assert_eq!(s.health_temp_bad_c, 90);
         assert_eq!(s.health_stall_video_sec, 250);
+        assert_eq!(s.llm_backend, "openai", "ключ LlmBackend (PascalCase)");
+        assert_eq!(s.llm_base_url, "http://127.0.0.1:8091", "ключ LlmBaseUrl");
         // Не перечислены — дефолты (не хардкод в коде):
         assert_eq!(s.health_stall_sec, 120);
         assert_eq!(s.health_stall_other_sec, 150);

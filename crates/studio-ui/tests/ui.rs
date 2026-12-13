@@ -209,6 +209,9 @@ fn create_form_queues_through_ui(cx: &mut TestAppContext) {
     .expect("settings");
     std::fs::write(root.join("app").join("recipes.json"), RECIPES).expect("recipes.json");
     let facade = studio_api::read::open_app(&settings);
+    // Ожидаемый projectId — активный проект реестра фасада (форма шлёт id, не имя:
+    // BuildJob читает projectId, build_job.rs:345).
+    let expected_project_id = facade.projects().active;
 
     cx.update(gpui_kit::init);
     let handle = cx.update(|cx| {
@@ -254,6 +257,12 @@ fn create_form_queues_through_ui(cx: &mut TestAppContext) {
     let items = queue_items(&root);
     assert_eq!(items.len(), 1, "задача реально в queue.json");
     assert_eq!(items[0]["status"], Value::String("waiting".to_string()));
+    // Payload пинит projectId (id активного проекта), а не project (имя — его BuildJob не читает).
+    assert_eq!(
+        items[0]["payload"]["projectId"],
+        Value::String(expected_project_id),
+        "projectId в payload очереди"
+    );
 }
 
 /// Пустой бриф — отказ `BuildJob` дословно в строке статуса (UI валидацию не дублирует).
@@ -673,6 +682,17 @@ fn results_tab_empty_state(cx: &mut TestAppContext) {
             !window.find_all("results-empty").is_empty(),
             "пустая галерея — явное пустое состояние"
         );
+        assert!(
+            !window.find_all("results-empty-create").is_empty(),
+            "пустое состояние «Результаты» — кнопка перехода «Создать» (UIX §4.4)"
+        );
+        window.click("results-empty-create", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Тёмная"),
+            "кнопка пустого состояния ведёт на «Создать»"
+        );
     });
 }
 
@@ -791,6 +811,17 @@ fn compare_tab_empty_state(cx: &mut TestAppContext) {
             !window.find_all("compare-empty").is_empty(),
             "пустое «Сравнить» — явное пустое состояние"
         );
+        assert!(
+            !window.find_all("compare-empty-queue").is_empty(),
+            "пустое состояние «Сравнить» — кнопка перехода «Очередь» (UIX §5)"
+        );
+        window.click("compare-empty-queue", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Очередь · Тёмная"),
+            "кнопка пустого состояния ведёт в очередь"
+        );
     });
 }
 
@@ -862,6 +893,154 @@ fn compare_tab_broken_file_visible(cx: &mut TestAppContext) {
             card.label().unwrap_or_default().contains("битый файл"),
             "битый файл виден: {:?}",
             card.label()
+        );
+    });
+}
+
+/// Превью пары A/B (image): миниатюра стороны в детали «Сравнить» — тот же путь
+/// песочницы, что превью результатов (`preview_path`); аудио-сторона — без картинки.
+#[gpui_kit::test]
+fn compare_image_pair_preview_exists(cx: &mut TestAppContext) {
+    // 1×1 прозрачный PNG (валидный декодируемый минимум) — как в results-preview тесте.
+    const PNG_1X1: [u8; 67] = [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+        0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let root = fixture_root("compare-pair-preview");
+    let settings = Settings::load(&root.join("settings.json"));
+    let out_dir = settings.output_root();
+    std::fs::create_dir_all(&out_dir).expect("output root");
+    let png = out_dir.join("side-a.png");
+    std::fs::write(&png, PNG_1X1).expect("png стороны A");
+    let reviews = root.join("app").join("reviews");
+    std::fs::create_dir_all(&reviews).expect("каталог reviews");
+    std::fs::write(
+        reviews.join("pair-img.json"),
+        serde_json::json!({
+            "title": "Картинки", "question": "Что лучше?", "from": "тест",
+            "pairs": [{
+                "a": { "label": "A-shot", "path": png.to_string_lossy() },
+                "b": { "label": "B-sound", "path": "b.wav" }
+            }]
+        })
+        .to_string(),
+    )
+    .expect("карточка пары");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-compare", cx);
+        window.render_frame(cx);
+        window.click("review-0", cx);
+        window.render_frame(cx);
+        let preview_a = window.find("cmp-pair-preview-0-a");
+        let label_a = preview_a.label().unwrap_or_default();
+        assert!(
+            label_a.starts_with("Превью:"),
+            "image-сторона A — превью-элемент: {label_a}"
+        );
+        let snap_b = window.find("cmp-pair-preview-0-b");
+        let label_b = snap_b.label().unwrap_or_default();
+        assert!(
+            !label_b.starts_with("Превью:"),
+            "аудио-сторона B — не превью: {label_b}"
+        );
+    });
+}
+
+/// Error-карточка очереди: кнопка «Снова» присутствует только у ошибки; клик
+/// переставляет ту же задачу (`RetryItem`) — новая строка в очереди, статус QUEUED.
+#[gpui_kit::test]
+fn queue_error_card_retry_reenqueues(cx: &mut TestAppContext) {
+    let root = fixture_root("queue-retry");
+    let settings = Settings::load(&root.join("settings.json"));
+    let queue_file = settings.queue_file();
+    if let Some(parent) = queue_file.parent() {
+        std::fs::create_dir_all(parent).expect("каталог очереди");
+    }
+    let doc = serde_json::json!({
+        "running": false,
+        "items": [{
+            "id": "aaaa0009", "group": "Тест", "status": "error", "mode": "local",
+            "added": "2026-12-06T10:00:00", "error": "движок недоступен",
+            "payload": { "recipe": "photo", "topic": "Котик", "text": "нормальный текст задачи" }
+        }]
+    });
+    std::fs::write(&queue_file, doc.to_string()).expect("queue.json фикстуры");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("detail-retry").is_empty(),
+            "кнопка «Снова» на error-карточке"
+        );
+        assert!(
+            !window.find_all("queue-retry-0").is_empty(),
+            "чип «Снова» в строке error-карточки"
+        );
+        window.click("detail-retry", cx);
+        window.render_frame(cx);
+        let status_snap = window.find("queue-status");
+        let status = status_snap.label().unwrap_or_default();
+        assert!(
+            status.starts_with("QUEUED "),
+            "retry переставил задачу: {status}"
+        );
+        assert!(
+            !window.find_all("queue-row-1").is_empty(),
+            "новая строка задачи после retry"
+        );
+    });
+}
+
+/// Карточка результата с существующим файлом: кнопки reveal/open есть
+/// (клики в headless НЕ жмём — explorer.exe в тестах не спавним).
+#[gpui_kit::test]
+fn results_card_has_reveal_and_open_buttons(cx: &mut TestAppContext) {
+    let root = fixture_root("results-actions");
+    let settings = Settings::load(&root.join("settings.json"));
+    let out_dir = settings.output_root();
+    std::fs::create_dir_all(&out_dir).expect("output root");
+    let mp4 = out_dir.join("clip.mp4");
+    std::fs::write(&mp4, b"x").expect("mp4 результата");
+    let queue_file = settings.queue_file();
+    if let Some(parent) = queue_file.parent() {
+        std::fs::create_dir_all(parent).expect("каталог очереди");
+    }
+    let doc = serde_json::json!({
+        "running": false,
+        "items": [{
+            "id": "aaaa0002", "group": "Тест", "status": "done", "mode": "local",
+            "added": "2026-12-06T10:00:00",
+            "files": [mp4.to_string_lossy()],
+            "payload": { "recipe": "photo", "topic": "Котик", "text": "нормальный текст задачи" }
+        }]
+    });
+    std::fs::write(&queue_file, doc.to_string()).expect("queue.json фикстуры");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-results", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("result-reveal-0").is_empty(),
+            "кнопка «Открыть папку» на карточке результата"
+        );
+        assert!(
+            !window.find_all("result-open-0").is_empty(),
+            "кнопка «Открыть» на карточке результата"
+        );
+        assert!(
+            window.find_all("result-trash-0").is_empty(),
+            "кнопки «В корзину» нет и быть не должно"
         );
     });
 }

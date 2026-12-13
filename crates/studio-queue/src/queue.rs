@@ -338,7 +338,7 @@ impl JobQueue {
         if let Some(parent) = self.file.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let tmp = PathBuf::from(format!("{}.tmp", self.file.to_string_lossy()));
+        let tmp = tmp_path(&self.file);
         // 1. Пишем временный файл ЦЕЛИКОМ (Queue.cs:120–121 WriteAllText(tmp)).
         if let Err(e) = fs::write(&tmp, &text) {
             // NIT-4: при ошибке записи .tmp удаляется (Queue.cs:142).
@@ -1066,10 +1066,7 @@ impl JobQueue {
         // Файл и .bak/.tmp удаляются (SelfTest.cs:495–496).
         let _ = fs::remove_file(&self.file);
         let _ = fs::remove_file(bak_path(&self.file));
-        let _ = fs::remove_file(PathBuf::from(format!(
-            "{}.tmp",
-            self.file.to_string_lossy()
-        )));
+        let _ = fs::remove_file(tmp_path(&self.file));
     }
 
     /// Новый id: 8 hex-символов (Queue.cs:30; parity-map:56). Atomic-счётчик + splitmix64
@@ -1099,6 +1096,17 @@ impl JobQueue {
 /// Путь `.bak` (Queue.cs:124).
 fn bak_path(file: &Path) -> PathBuf {
     PathBuf::from(format!("{}.bak", file.to_string_lossy()))
+}
+
+/// Временный файл записи с PID процесса: C#- и Rust-студии на одном queue.json
+/// не делят один `.tmp` (иначе одна затирает недописанный файл другой). В пределах
+/// процесса записи сериализует замок очереди.
+pub(crate) fn tmp_path(file: &Path) -> PathBuf {
+    PathBuf::from(format!(
+        "{}.{}.tmp",
+        file.to_string_lossy(),
+        std::process::id()
+    ))
 }
 
 /// Текущее время в формате «s» ISO 8601 (Queue.cs:127 `Added = DateTime.Now` → «s»).
@@ -1293,10 +1301,7 @@ mod tests {
         )
         .expect("add");
         assert!(q.file().exists());
-        assert!(
-            !PathBuf::from(format!("{}.tmp", q.file().to_string_lossy())).exists(),
-            ".tmp не остаётся"
-        );
+        assert!(!tmp_path(q.file()).exists(), ".tmp не остаётся");
         // Второй save → появляется .bak (предыдущее состояние).
         q.add(
             None,
@@ -1633,7 +1638,7 @@ mod tests {
                 now_iso(),
             )
             .expect("add");
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.cancel(&it.id);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
@@ -1715,7 +1720,7 @@ mod tests {
         // в памяти прежние и на диске прежние.
         let q = tmp_queue("set-hold-rollback");
         let id = add_waiting(&q, "A", true);
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.set_hold(&id, true);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
@@ -1755,7 +1760,7 @@ mod tests {
         let q = tmp_queue("start-rollback");
         let id = add_waiting(&q, "A", true);
         q.set_hold(&id, true).expect("hold: paused");
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.start(None);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
@@ -1796,7 +1801,7 @@ mod tests {
         let id = add_waiting(&q, "A", true);
         q.start(None).expect("start: флаг Running вкл");
         let before = fs::read_to_string(q.file()).expect("queue.json до");
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.pause(None);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
@@ -1822,7 +1827,7 @@ mod tests {
         // в памяти прежний и на диске прежний.
         let q = tmp_queue("remove-rollback");
         let id = add_waiting(&q, "A", false);
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.remove(&id);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
@@ -1856,7 +1861,7 @@ mod tests {
         // в памяти прежние и на диске прежние.
         let q = tmp_queue("mark-done-rollback");
         let id = add_waiting(&q, "A", false);
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.mark_done(&id);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");
@@ -1895,7 +1900,7 @@ mod tests {
         // runnable, воркер сможет повторить claim.
         let q = tmp_queue("try-claim-rollback");
         let id = add_waiting(&q, "A", true);
-        let tmp = PathBuf::from(format!("{}.tmp", q.file().to_string_lossy()));
+        let tmp = tmp_path(q.file());
         fs::create_dir(&tmp).expect("каталог .tmp");
         let res = q.try_claim(&id);
         assert!(matches!(&res, Err(QueueError::Io { .. })), "{res:?}");

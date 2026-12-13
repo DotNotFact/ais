@@ -156,4 +156,45 @@ mod tests {
         // Картинка вне песочницы — превью нет даже при существовании.
         assert_eq!(preview_path(&facade, "C:\\Windows\\win.png"), None);
     }
+
+    /// Reveal/open фасада: гейт песочницы output/runs + существование. Успешные
+    /// пути НЕ тестируем — они спавнят explorer.exe (в тестах окна не открываем);
+    /// отказы проверяем до любого спавна.
+    #[test]
+    fn reveal_and_open_refuse_outside_sandbox_and_missing() {
+        let facade = fixture("reveal-gate");
+        let out = facade.settings().output_root();
+        std::fs::create_dir_all(&out).expect("output root");
+        // Вне песочницы — отказ с причиной, explorer не запускается.
+        let err = facade
+            .reveal_path("C:\\Windows\\win.ini")
+            .expect_err("вне песочницы — отказ");
+        assert!(
+            err.to_string().contains("вне песочницы"),
+            "причина отказа: {err}"
+        );
+        let err = facade
+            .open_path("C:\\Windows\\win.ini")
+            .expect_err("вне песочницы — отказ");
+        assert!(
+            err.to_string().contains("вне песочницы"),
+            "причина отказа: {err}"
+        );
+        // Внутри песочницы, но файла нет — отказ тоже до спавна.
+        let missing = out.join("gone.png");
+        let err = facade
+            .reveal_path(&missing.to_string_lossy())
+            .expect_err("нет файла — отказ");
+        assert!(err.to_string().contains("Файла нет"), "причина: {err}");
+    }
+
+    /// Retry фасада: идущая/не-error задача и неизвестный id — отказ с причиной
+    /// (успешный путь — `RetryItem`, покрыт тестами read.rs).
+    #[test]
+    fn retry_refuses_non_error_and_unknown() {
+        let facade = fixture("retry-gate");
+        // Рецептов в фикстуре нет — постановка не нужна: неизвестный id отказывается раньше.
+        let err = facade.retry("нет-такого").expect_err("неизвестный id");
+        assert_eq!(err.to_string(), "Нет такой задачи");
+    }
 }

@@ -49,8 +49,11 @@ const NUMERIC_PARAMS: [&str; 3] = ["count", "duration", "takes"];
 /// Данные формы (чистая модель): gpui-слой читает значения из `InputState` при submit.
 #[derive(Debug, Clone, PartialEq, Default, Eq)]
 pub struct FormData {
-    /// Имя проекта (`ProjectsView`; пусто — не выбран).
-    pub project: String,
+    /// Id проекта (`ProjectsView::active`/выбранный контекст фасада; пусто — не выбран).
+    /// В `payload` уходит как `projectId`: `BuildJob` читает именно его
+    /// (`Projects.Resolve(s, b["projectId"], topic)`); имя (`project`)
+    /// там не читается — молча резолвился активный/подобранный по теме проект.
+    pub project_id: String,
     /// Ключ рецепта (`RecipeInfo::key`).
     pub recipe: String,
     /// Тема — имя папки (`BuildJob` нормализует; `Program.cs:1289`).
@@ -71,8 +74,11 @@ impl FormData {
         p.insert("recipe".to_string(), Value::String(self.recipe.clone()));
         p.insert("topic".to_string(), Value::String(self.topic.clone()));
         p.insert("text".to_string(), Value::String(self.brief.clone()));
-        if !self.project.is_empty() {
-            p.insert("project".to_string(), Value::String(self.project.clone()));
+        if !self.project_id.is_empty() {
+            p.insert(
+                "projectId".to_string(),
+                Value::String(self.project_id.clone()),
+            );
         }
         for (key, value) in &self.params {
             let trimmed = value.trim();
@@ -119,7 +125,7 @@ mod tests {
         params.insert("aspect".to_string(), "16:9".to_string());
         params.insert("takes".to_string(), "  ".to_string()); // пустой — в payload не попадает
         let form = FormData {
-            project: "Общий".to_string(),
+            project_id: "general".to_string(),
             recipe: "photo".to_string(),
             topic: "Коты".to_string(),
             brief: "Кот на подоконнике".to_string(),
@@ -129,7 +135,13 @@ mod tests {
         assert_eq!(p["recipe"], Value::String("photo".to_string()));
         assert_eq!(p["topic"], Value::String("Коты".to_string()));
         assert_eq!(p["text"], Value::String("Кот на подоконнике".to_string()));
-        assert_eq!(p["project"], Value::String("Общий".to_string()));
+        // BuildJob читает projectId (build_job.rs:345), а НЕ project: ключ «project»
+        // с именем молча уходил в активный/подобранный по теме проект.
+        assert_eq!(p["projectId"], Value::String("general".to_string()));
+        assert!(
+            p.get("project").is_none(),
+            "ключа «project» (имя) в payload быть не должно — его BuildJob не читает"
+        );
         assert_eq!(p["count"], Value::from(3));
         assert_eq!(p["aspect"], Value::String("16:9".to_string()));
         assert!(

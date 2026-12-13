@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use studio_media::{ChatOptions, LlmClient, LlmError, MediaConfig};
+use studio_media::{ChatOptions, LlmBackend, LlmClient, LlmError, MediaConfig};
 
 fn fast_cfg() -> MediaConfig {
     MediaConfig {
@@ -30,6 +30,23 @@ fn client_for(url: &str) -> LlmClient {
     s.llm_model = "gemma4:12b".to_string();
     s.llm_temperature = 0.7;
     LlmClient::new(&s, fast_cfg()).expect("клиент строится")
+}
+
+/// OpenAI-клиент: бэкенд/база — и в Settings, и в `MediaConfig` (как собирает engine
+/// через `MediaConfig::from_settings`); модель — alias llama.cpp владельца.
+fn openai_client_for(url: &str) -> LlmClient {
+    let mut s = studio_core::Settings::default();
+    s.llm_backend = "openai".to_string();
+    s.llm_base_url = url.to_string();
+    s.llm_model = "gemma-4-12b".to_string();
+    s.llm_temperature = 0.7;
+    let cfg = MediaConfig::from_settings(&s);
+    let cfg = MediaConfig {
+        llm_http_timeout_s: 5,
+        llm_alive_timeout_ms: 500,
+        ..cfg
+    };
+    LlmClient::new(&s, cfg).expect("openai-клиент строится")
 }
 
 #[tokio::test]
@@ -443,6 +460,136 @@ async fn unload_reaches_server_even_when_owner_cancelled() {
         json!({ "model": "gemma4:12b", "keep_alive": 0 }),
         "keep_alive=0 — число"
     );
+}
+
+#[tokio::test]
+async fn chat_openai_request_and_response() {
+    // OpenAI-ветка: POST /v1/chat/completions {model, messages, stream:false, temperature};
+    // ответ choices[0].message.content; alive/has_model — GET /v1/models data[].id.
+    let server = common::TestServer::start(|req| match req.path.as_str() {
+        "/v1/chat/completions" => common::Reply::json(
+            200,
+            &json!({ "choices": [ { "message": { "role": "assistant", "content": "Привет, мир" } } ] }),
+        ),
+        "/v1/models" => common::Reply::json(200, &json!({ "data": [ { "id": "gemma-4-12b" } ] })),
+        _ => common::Reply::json(404, &json!({})),
+    });
+    let client = openai_client_for(&server.url());
+    let cancel = CancellationToken::new();
+    assert!(client.alive(&cancel).await, "/v1/models 200 — жив");
+    assert!(client.has_model(&cancel).await, "alias gemma-4-12b есть");
+
+    let tokens: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = tokens.clone();
+    let out = client
+        .chat(
+            "система",
+            "пользователь",
+            &ChatOptions::new(&fast_cfg()),
+            move |t| sink.lock().expect("токены").push(t.to_string()),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("openai чат успех");
+    assert_eq!(out, "Привет, мир", "choices[0].message.content");
+    {
+        let toks = tokens.lock().expect("токены");
+        assert_eq!(
+            toks.as_slice(),
+            ["Привет, мир"],
+            "без стрима — один вызов on_token полным текстом"
+        );
+    }
+
+    let log = server.request_log();
+    let chat_req = log
+        .iter()
+        .find(|r| r.path == "/v1/chat/completions")
+        .expect("запрос чата ушёл");
+    assert_eq!(chat_req.method, "POST");
+    let body: Value = serde_json::from_str(&chat_req.body).expect("тело — JSON");
+    assert_eq!(body["model"], "gemma-4-12b", "alias из настроек");
+    assert_eq!(body["stream"], false, "без стрима");
+    assert_eq!(body["temperature"], 0.7);
+    assert_eq!(
+        body["messages"][0],
+        json!({ "role": "system", "content": "система" })
+    );
+    assert_eq!(
+        body["messages"][1],
+        json!({ "role": "user", "content": "пользователь" })
+    );
+    assert!(
+        body.get("keep_alive").is_none(),
+        "Ollama-специфики в openai-теле нет"
+    );
+    assert!(body.get("format").is_none(), "format в openai-теле нет");
+    assert!(body.get("options").is_none(), "options в openai-теле нет");
+}
+
+#[tokio::test]
+async fn chat_openai_empty_choices_is_error() {
+    // Пустой choices → ошибка существующим типом (LlmError::Ollama).
+    let server = common::TestServer::start(|_| common::Reply::json(200, &json!({ "choices": [] })));
+    let client = openai_client_for(&server.url());
+    let err = client
+        .chat(
+            "с",
+            "п",
+            &ChatOptions::new(&fast_cfg()),
+            |_| {},
+            &CancellationToken::new(),
+        )
+        .await
+        .expect_err("пустой choices — провал");
+    assert!(
+        matches!(err, LlmError::Ollama(_)),
+        "существующий тип ошибки: {err:?}"
+    );
+
+    // Пустой content → та же ошибка.
+    let server2 = common::TestServer::start(|_| {
+        common::Reply::json(
+            200,
+            &json!({ "choices": [ { "message": { "content": "" } } ] }),
+        )
+    });
+    let client2 = openai_client_for(&server2.url());
+    let err2 = client2
+        .chat(
+            "с",
+            "п",
+            &ChatOptions::new(&fast_cfg()),
+            |_| {},
+            &CancellationToken::new(),
+        )
+        .await
+        .expect_err("пустой content — провал");
+    assert!(
+        matches!(err2, LlmError::Ollama(_)),
+        "существующий тип ошибки: {err2:?}"
+    );
+}
+
+#[test]
+fn llm_backend_parse_and_from_settings_fail_safe() {
+    // Parse: openai (регистр/края не важны) → OpenAi; неизвестное → Ollama fail-safe.
+    assert_eq!(LlmBackend::parse("openai"), LlmBackend::OpenAi);
+    assert_eq!(LlmBackend::parse("OpenAI"), LlmBackend::OpenAi);
+    assert_eq!(LlmBackend::parse(" openai "), LlmBackend::OpenAi);
+    assert_eq!(LlmBackend::parse("ollama"), LlmBackend::Ollama);
+    assert_eq!(LlmBackend::parse("bogus"), LlmBackend::Ollama);
+    assert_eq!(LlmBackend::parse(""), LlmBackend::Ollama);
+    // Сборка из Settings: неизвестный бэкенд не уводит в новый протокол.
+    let mut s = studio_core::Settings::default();
+    s.llm_backend = "bogus".to_string();
+    s.llm_base_url = "http://127.0.0.1:8091".to_string();
+    let cfg = MediaConfig::from_settings(&s);
+    assert_eq!(cfg.llm_backend, LlmBackend::Ollama);
+    assert_eq!(cfg.llm_base_url, "http://127.0.0.1:8091");
+    // Дефолт конфига — Ollama + пустая база (дефолт llama.cpp применит клиент).
+    assert_eq!(MediaConfig::default().llm_backend, LlmBackend::Ollama);
+    assert_eq!(MediaConfig::default().llm_base_url, "");
 }
 
 #[test]

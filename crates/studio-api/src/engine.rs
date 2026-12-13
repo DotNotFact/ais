@@ -35,13 +35,12 @@ pub struct MediaEngineSink {
 }
 
 impl MediaEngineSink {
-    /// Синк с дефолтным `MediaConfig` (таймауты — дефолты крейта media).
+    /// Синк с `MediaConfig` из настроек: таймауты — дефолты крейта media,
+    /// бэкенд/база переписчика — из `Settings` ([`MediaConfig::from_settings`]).
     #[must_use]
     pub fn new(settings: Settings) -> Self {
-        Self {
-            settings,
-            cfg: MediaConfig::default(),
-        }
+        let cfg = MediaConfig::from_settings(&settings);
+        Self { settings, cfg }
     }
 
     /// Синк с явной конфигурацией адаптеров.
@@ -784,7 +783,12 @@ fn patch_variant(
 ) -> Result<studio_core::workflow_patch::Workflow, String> {
     let recipe = &job.recipe;
     let mut wf = studio_core::workflow_patch::parse_workflow(wf_text).map_err(|e| e.to_string())?;
-    studio_core::workflow_patch::set_prompt(&mut wf, prompt).map_err(|e| e.to_string())?;
+    // SeedVR2: граф без текстовых нод — промпт не ставим (паритет C# Program.cs:777);
+    // вход — видео через LoadVideo.file ниже.
+    let is_seedvr2 = recipe.key == "seedvr2-upscale";
+    if !is_seedvr2 {
+        studio_core::workflow_patch::set_prompt(&mut wf, prompt).map_err(|e| e.to_string())?;
+    }
     let seed_value = serde_json::json!(seed);
     studio_core::workflow_patch::set_everywhere(&mut wf, "noise_seed", &seed_value);
     studio_core::workflow_patch::set_everywhere(&mut wf, "seed", &seed_value);
@@ -807,7 +811,16 @@ fn patch_variant(
             .map_err(|e| e.to_string())?;
     }
     if let Some(input) = input_name {
-        studio_core::workflow_patch::set_image(&mut wf, input).map_err(|e| e.to_string())?;
+        if is_seedvr2 {
+            studio_core::workflow_patch::set_video_file(&mut wf, input)
+                .map_err(|e| e.to_string())?;
+        } else {
+            studio_core::workflow_patch::set_image(&mut wf, input).map_err(|e| e.to_string())?;
+        }
+    } else if is_seedvr2 {
+        return Err(
+            "SeedVR2: нет входного видео (image) — задача не может выполниться".to_string(),
+        );
     }
     studio_core::workflow_patch::set_everywhere(
         &mut wf,

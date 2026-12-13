@@ -12,6 +12,46 @@
 //! якорь в комментарии каждого поля) и помечены UNKNOWN в отчёте фазы 4: в C# их не выносили
 //! в конфиг, а AGENTS.md требует конфига — источник истины для значений — C#-хардкод.
 
+/// База OpenAI-совместимого переписчика по умолчанию: локальный llama.cpp владельца
+/// (`http://127.0.0.1:8091`); путь `/v1/...` добавляет клиент. Применяется, когда
+/// `llm_base_url` пуст (и в `Settings`, и в [`MediaConfig`]).
+pub const LLM_OPENAI_DEFAULT_BASE_URL: &str = "http://127.0.0.1:8091";
+
+/// Бэкенд переписчика: Ollama (`/api/chat`, NDJSON-стрим — C# Llm.cs) или
+/// OpenAI-совместимый сервер (`/v1/chat/completions` — локальный llama.cpp владельца).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LlmBackend {
+    /// Ollama — паритет C# (`/api/chat` NDJSON).
+    #[default]
+    Ollama,
+    /// OpenAI-compatible (`/v1/chat/completions`, без стрима).
+    OpenAi,
+}
+
+impl LlmBackend {
+    /// Разбор строки конфига (`Settings::llm_backend`): `openai` (регистр и края
+    /// игнорируются) → [`OpenAi`](Self::OpenAi); всё остальное → [`Ollama`](Self::Ollama).
+    /// Неизвестное значение — Ollama fail-safe (политика guard: спросить/известное
+    /// безопасное, а не молча новый протокол).
+    #[must_use]
+    pub fn parse(s: &str) -> Self {
+        if s.trim().eq_ignore_ascii_case("openai") {
+            Self::OpenAi
+        } else {
+            Self::Ollama
+        }
+    }
+
+    /// Строка конфига для этого бэкенда (`ollama` | `openai`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::OpenAi => "openai",
+        }
+    }
+}
+
 /// Таймауты, интервалы и ретраи адаптеров — дословно C#-хардкоды (якоря в комментариях).
 ///
 /// Все поля тестируемые: тесты подставляют короткие значения (инъекция конфига, без моков).
@@ -65,6 +105,12 @@ pub struct MediaConfig {
     pub llm_idle_line_s: u64,
     /// Контекст модели по умолчанию: параметр `numCtx = 8192` (Llm.cs:36).
     pub llm_num_ctx: i32,
+    /// Бэкенд переписчика (Rust-расширение; в C# только Ollama): собирается из
+    /// `Settings::llm_backend` в местах построения конфига (engine). Дефолт — Ollama.
+    pub llm_backend: LlmBackend,
+    /// База OpenAI-совместимого бэкенда: собирается из `Settings::llm_base_url`;
+    /// пустое при [`LlmBackend::OpenAi`] → [`LLM_OPENAI_DEFAULT_BASE_URL`].
+    pub llm_base_url: String,
 
     // ── TTS (Tts.cs) ──
     /// [`PrepareAsync`](crate::tts): `CancelAfter(TimeSpan.FromMinutes(2))` (Tts.cs:118 —
@@ -103,7 +149,24 @@ impl Default for MediaConfig {
             llm_idle_first_s: 180,
             llm_idle_line_s: 60,
             llm_num_ctx: 8192,
+            llm_backend: LlmBackend::Ollama,
+            llm_base_url: String::new(),
             tts_prep_timeout_s: 120,
+        }
+    }
+}
+
+impl MediaConfig {
+    /// Дефолтный конфиг с бэкендом переписчика из настроек: `llm_backend`
+    /// разбирается [`LlmBackend::parse`] (неизвестное → Ollama fail-safe),
+    /// `llm_base_url` копируется как есть (пустое — дефолт llama.cpp применит клиент).
+    /// Таймауты/ретраи — [`MediaConfig::default`].
+    #[must_use]
+    pub fn from_settings(settings: &studio_core::Settings) -> Self {
+        Self {
+            llm_backend: LlmBackend::parse(&settings.llm_backend),
+            llm_base_url: settings.llm_base_url.clone(),
+            ..Self::default()
         }
     }
 }

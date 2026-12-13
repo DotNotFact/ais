@@ -271,35 +271,71 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
         },
     );
 
-    // ── Секция 3: переписчик Ollama ──
-    let (alive, models) = ollama_tags(&settings.ollama_url);
-    if alive {
-        push(&mut rows, Row::ok("Ollama", "отвечает"));
-        let has = models.iter().any(|name| {
-            name == &settings.llm_model || name.starts_with(&format!("{}:", settings.llm_model))
-        });
-        push(
-            &mut rows,
-            if has {
-                Row::ok(
-                    format!("модель {}", settings.llm_model),
-                    "для брифа и промптов",
-                )
-            } else {
-                Row::fail(
-                    format!("модель {}", settings.llm_model),
-                    "нет в Ollama — проверь пропущена; запусти Ollama",
-                )
-            },
-        );
+    // ── Секция 3: переписчик (бэкенд — из настроек переданного Settings) ──
+    if studio_media::LlmBackend::parse(&settings.llm_backend) == studio_media::LlmBackend::OpenAi {
+        // OpenAI-совместимый сервер (llama.cpp владельца): GET {base}/v1/models.
+        let base = if settings.llm_base_url.trim().is_empty() {
+            studio_media::LLM_OPENAI_DEFAULT_BASE_URL.to_string()
+        } else {
+            settings.llm_base_url.trim().to_string()
+        };
+        let (alive, models) = openai_models(&base);
+        if alive {
+            push(&mut rows, Row::ok("llama.cpp", "отвечает"));
+            let has = models.iter().any(|id| id == &settings.llm_model);
+            push(
+                &mut rows,
+                if has {
+                    Row::ok(
+                        format!("модель {}", settings.llm_model),
+                        "для брифа и промптов",
+                    )
+                } else {
+                    Row::fail(
+                        format!("модель {}", settings.llm_model),
+                        "нет в llama.cpp — проверь пропущена; запусти llama.cpp",
+                    )
+                },
+            );
+        } else {
+            push(
+                &mut rows,
+                Row::skip(
+                    "llama.cpp",
+                    "llama.cpp не запущен — переписчик недоступен, проверь пропущена; запусти llama.cpp",
+                ),
+            );
+        }
     } else {
-        push(
-            &mut rows,
-            Row::skip(
-                "Ollama",
-                "не запущен — переписчик недоступен, проверь пропущена; запусти Ollama",
-            ),
-        );
+        let (alive, models) = ollama_tags(&settings.ollama_url);
+        if alive {
+            push(&mut rows, Row::ok("Ollama", "отвечает"));
+            let has = models.iter().any(|name| {
+                name == &settings.llm_model || name.starts_with(&format!("{}:", settings.llm_model))
+            });
+            push(
+                &mut rows,
+                if has {
+                    Row::ok(
+                        format!("модель {}", settings.llm_model),
+                        "для брифа и промптов",
+                    )
+                } else {
+                    Row::fail(
+                        format!("модель {}", settings.llm_model),
+                        "нет в Ollama — проверь пропущена; запусти Ollama",
+                    )
+                },
+            );
+        } else {
+            push(
+                &mut rows,
+                Row::skip(
+                    "Ollama",
+                    "не запущен — переписчик недоступен, проверь пропущена; запусти Ollama",
+                ),
+            );
+        }
     }
 
     // ── Секция 4: диск и видеокарта ──
@@ -2513,13 +2549,31 @@ fn stamp_now() -> String {
 
 /// GET `{ollama_url}/api/tags` → (жив, имена моделей). Синхронно, ошибки — (false, []).
 fn ollama_tags(base_url: &str) -> (bool, Vec<String>) {
-    let (host, port) = parse_host_port(base_url, 11434);
+    models_like(base_url, "/api/tags", 11434, "models", "name")
+}
+
+/// GET `{base}/v1/models` (OpenAI-совместимый llama.cpp) → (жив, id моделей).
+/// Синхронно, ошибки — (false, []): тот же паттерн пробы, что [`ollama_tags`].
+fn openai_models(base_url: &str) -> (bool, Vec<String>) {
+    models_like(base_url, "/v1/models", 8091, "data", "id")
+}
+
+/// Общая проба списка моделей: GET `{base_url}{path}` → (жив, `array_key[].field`).
+/// Синхронно (`TcpStream`, как в `ollama_tags`); ошибки соединения/разбора — (false, []).
+fn models_like(
+    base_url: &str,
+    path: &str,
+    default_port: u16,
+    array_key: &str,
+    field: &str,
+) -> (bool, Vec<String>) {
+    let (host, port) = parse_host_port(base_url, default_port);
     let Ok(mut stream) = TcpStream::connect((host.as_str(), port)) else {
         return (false, Vec::new());
     };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
     let request =
-        format!("GET /api/tags HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
+        format!("GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(request.as_bytes()).is_err() {
         return (false, Vec::new());
     }
@@ -2533,12 +2587,12 @@ fn ollama_tags(base_url: &str) -> (bool, Vec<String>) {
         return (false, Vec::new());
     };
     let names = value
-        .get("models")
+        .get(array_key)
         .and_then(serde_json::Value::as_array)
         .map_or_else(Vec::new, |models| {
             models
                 .iter()
-                .filter_map(|m| m.get("name").and_then(serde_json::Value::as_str))
+                .filter_map(|m| m.get(field).and_then(serde_json::Value::as_str))
                 .map(ToOwned::to_owned)
                 .collect()
         });

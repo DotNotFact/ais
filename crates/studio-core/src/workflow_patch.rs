@@ -32,6 +32,9 @@ pub enum PatchError {
     /// C#: `InvalidOperationException("В воркфлоу нет LoadImage")` (Recipes.cs:495).
     #[error("В воркфлоу нет LoadImage")]
     NoLoadImage,
+    /// Нет `LoadVideo` (`SeedVR2`-апскейл; в C# — текст «В `seedvr2_upscale.json` нет `LoadVideo`»).
+    #[error("В воркфлоу нет LoadVideo")]
+    NoLoadVideo,
     /// C#: `ArgumentOutOfRangeException` на `pos[0]` при пустом pos (Recipes.cs:451).
     #[error(
         "в воркфлоу нет промпт-нода: все кандидаты — negative (нужен узел с positive/prompt в заголовке)"
@@ -284,6 +287,28 @@ pub fn set_image(wf: &mut Workflow, file_name: &str) -> Result<(), PatchError> {
             who: "LoadImage".to_string(),
         })?;
     inputs.insert("image".to_string(), Value::String(file_name.to_string()));
+    Ok(())
+}
+
+/// Входное видео в первую `LoadVideo` (поле `file`, SeedVR2-апскейл; аналог C#
+/// Program.cs:791–796 — там нет текстовых нод, видео идёт через `inputs.file`).
+///
+/// # Errors
+///
+/// [`PatchError::NoLoadVideo`] — загрузчика нет;
+/// [`PatchError::NoInputs`] — у загрузчика нет inputs.
+pub fn set_video_file(wf: &mut Workflow, file_name: &str) -> Result<(), PatchError> {
+    let loader = wf
+        .values_mut()
+        .find(|n| n.is_object() && class_of(n) == "LoadVideo")
+        .ok_or(PatchError::NoLoadVideo)?;
+    let inputs = loader
+        .get_mut("inputs")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| PatchError::NoInputs {
+            who: "LoadVideo".to_string(),
+        })?;
+    inputs.insert("file".to_string(), Value::String(file_name.to_string()));
     Ok(())
 }
 
@@ -565,6 +590,22 @@ mod tests {
         set_image(&mut w, "new.png").expect("LoadImage есть");
         assert_eq!(w["9"]["inputs"]["image"], json!("new.png"));
         assert_eq!(w["5"]["inputs"]["image"], json!("other.png"));
+    }
+
+    #[test]
+    fn set_video_file_sets_first_load_video() {
+        // SeedVR2: вход — видео в первую LoadVideo, поле file (паритет C# Program.cs:791–796).
+        let mut w = wf(r#"{
+              "9": { "class_type": "LoadVideo", "inputs": { "file": "old.mp4" } },
+              "5": { "class_type": "LoadVideo", "inputs": { "file": "other.mp4" } }
+            }"#);
+        set_video_file(&mut w, "new.mp4").expect("LoadVideo есть");
+        assert_eq!(w["9"]["inputs"]["file"], json!("new.mp4"));
+        assert_eq!(w["5"]["inputs"]["file"], json!("other.mp4"));
+        // Граф без LoadVideo — честная ошибка своим вариантом.
+        let mut w2 = wf(r#"{"1": { "class_type": "KSampler", "inputs": {} }}"#);
+        let e = set_video_file(&mut w2, "x.mp4").unwrap_err();
+        assert_eq!(e.to_string(), "В воркфлоу нет LoadVideo");
     }
 
     #[test]
