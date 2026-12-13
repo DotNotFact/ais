@@ -683,11 +683,23 @@ impl AcpServer {
             .api
             .post_json("/api/run", &payload)
             .map_err(|err| RpcError::new(-32603, err.to_string()))?;
-        if let Some(err) = resp
+        let daemon_error = resp
             .get("error")
             .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-        {
+            .filter(|text| !text.is_empty());
+        // Ошибки демона (403/413/429/500/503) — настоящие ошибки RPC: клиент
+        // должен видеть статус и причину, а не `refusal`. `refusal` — только
+        // отказ BuildJob: HTTP 409 (контракт /api/run) либо 200 с текстом
+        // ошибки. Раньше `error` проверялся ПЕРЕД статусом, и любая ошибка
+        // демона превращалась в отказ хода без причины (аудит 13.12.2026).
+        if status != 200 && status != 409 {
+            let suffix = daemon_error.map_or_else(String::new, |text| format!(": {text}"));
+            return Err(RpcError::new(
+                -32603,
+                format!("демон вернул HTTP {status}{suffix}"),
+            ));
+        }
+        if let Some(err) = daemon_error {
             // Отказ BuildJob — текст дословно клиенту, ход закрыт (не ошибка RPC).
             self.guard
                 .record("acp", session_id, "prompt", &audit_args, "refused");

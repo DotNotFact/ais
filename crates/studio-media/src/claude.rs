@@ -176,6 +176,7 @@ impl ClaudeCli {
 }
 
 /// Подбор исполняемого файла CLI (Claude.cs:16–35) — чистая часть от env.
+///
 /// Порядок: настройка (если существует) → самая новая в `Claude-Data\claude_*\claude-code\**\claude.exe`
 /// → PATH (`claude.exe`, затем `claude.cmd`).
 #[must_use]

@@ -73,7 +73,9 @@ impl std::error::Error for ClientError {}
 
 /// Лог автозапущенного демона: `<AiRoot>/logs/daemon.log` — тот же каталог, что
 /// журналы охраны (`audit.jsonl`/`incidents.jsonl`, [`crate::guard::logs_dir`]);
-/// имя — в ряду существующих `*.log`. Каталог `app/logs` из
+/// имя — в ряду существующих `*.log`.
+///
+/// Каталог `app/logs` из
 /// [`Settings::log_dir`] не подходит: там живут C#-наследованные логи приложения,
 /// а `logs/` корня `AiRoot` — журналы самой студии (аудит, инциденты, пермишены ACP).
 #[must_use]
@@ -314,7 +316,9 @@ fn daemon_stdio(log_path: &Path) -> (Stdio, Stdio) {
 }
 
 /// Поднять демон, если он не отвечает (паритет C# `EnsureServer`, Mcp.cs:321–328):
-/// `exe --no-window` в фоне → опрос `/api/health` 30 × 500 мс. Вывод дочернего
+/// `exe --no-window` в фоне → опрос `/api/health` 30 × 500 мс.
+///
+/// Вывод дочернего
 /// демона — в `logs/daemon.log` ([`daemon_stdio`]); если демон уже жив, файл не
 /// трогается.
 ///

@@ -207,8 +207,11 @@ fn follow_wait(api: &Client, id: &str) -> Result<(), String> {
         if status != 200 {
             return Err(format!("демон вернул HTTP {status}"));
         }
+        // /api/queue отдаёт поле `rows` (read.rs queue_snapshot); раньше
+        // читался `items` (поле файла queue.json) — --wait падал сразу
+        // «задачу убрали из очереди» (аудит 13.12.2026).
         let items = body
-            .get("items")
+            .get("rows")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
@@ -514,12 +517,13 @@ mod tests {
                 )
                 .expect("settings");
                 let settings = studio_core::Settings::load(&settings_path);
-                let (recipes, _broken) = crate::make::load_recipes_from_disk(&settings);
                 let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+                // Восстановление — фасадным путём (реестр проектов + голос),
+                // тем же, что демон (daemon.rs prepare); make::restore_job удалён.
+                let candidate = Arc::new(ReadFacade::open(settings.clone(), Arc::clone(&queue)));
                 queue
-                    .load(&|v: &Value| crate::make::restore_job(v, &settings, &recipes))
+                    .load(&|v: &Value| candidate.restore(v))
                     .expect("queue.load");
-                let candidate = Arc::new(ReadFacade::open(settings.clone(), queue));
                 if let Ok(server) = HttpServer::bind(port, endpoints::router(&candidate), &settings)
                 {
                     server.spawn().expect("поток сервера");

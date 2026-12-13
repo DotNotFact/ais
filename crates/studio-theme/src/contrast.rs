@@ -35,6 +35,7 @@ pub fn contrast_ratio(a: Color, b: Color) -> f64 {
 
 /// Роль пары для порога: `Text` → `CONTRAST_TEXT_MIN` (4.5),
 /// `BorderOrFocus` → `CONTRAST_BORDER_FOCUS_MIN` (3.0).
+///
 /// Текст/приглушённый текст — текст; линии, акценты, статусы — границы
 /// и крупный текст (`RUST-STUDIO-ПРОМПТ.md:586`, `<design_system>` §1,
 /// строка 175).
@@ -55,7 +56,9 @@ pub fn pair_role(pair: &ContrastPair<'_>) -> PairRole {
 }
 
 /// Разрешение пары в конкретную тему (`RUST-STUDIO-ПРОМПТ.md:588`:
-/// «пары статусов резолвятся per-theme»). Левая половина: палитра
+/// «пары статусов резолвятся per-theme»).
+///
+/// Левая половина: палитра
 /// (`text`/`muted`/`line`) или токен (`accent`/`ok`/`err`); правая:
 /// `bg`/`surface` палитры. `None` — половина неизвестна.
 #[must_use]

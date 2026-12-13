@@ -11,7 +11,9 @@ use thiserror::Error;
 use crate::recipe::Recipe;
 
 /// Почему плагин не загрузился: id → причина (Recipes.cs:123 `Plugins.Broken`;
-/// сообщения дословно). «нет plugin.json — манифест плагина потерялся» (Recipes.cs:135)
+/// сообщения дословно).
+///
+/// «нет plugin.json — манифест плагина потерялся» (Recipes.cs:135)
 /// — решение об отсутствии файла принимает вызывающая сторона (обход диска, 3.2/3.4).
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum PluginRejection {

@@ -19,6 +19,7 @@ use crate::license::license_ok;
 use crate::settings::Settings;
 
 /// Kind рецепта — подпапка `output\` (Recipes.cs:20–21; parity-map:63).
+///
 /// В C# — строка с дефолтом «Images»; здесь строгий enum (см. deviation-заметку в отчёте 3.1:
 /// неизвестное значение в `recipes.json` → рецепт уходит в Broken, студия стартует).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -63,7 +64,9 @@ impl Default for Engine {
 }
 
 /// Уровень детализации 3D-предмета (Recipes.cs:281–287): подпись, треугольников после
-/// упрощения, сторона текстур, бюджет GLB. Дефолты — как инициализаторы C# (данные модели,
+/// упрощения, сторона текстур, бюджет GLB.
+///
+/// Дефолты — как инициализаторы C# (данные модели,
 /// не рантайм-числа: AGENTS.md «числа из конфига» касается портов/таймаутов/порогов).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -268,7 +271,9 @@ impl Default for Recipe {
 }
 
 /// Путь из рецепта: абсолютный — как есть, иначе от базовой папки (чистая часть
-/// `Recipe.Resolve`, Recipes.cs:109). Полный C#-Resolve = `PluginDir ?? s.AppDir` +
+/// `Recipe.Resolve`, Recipes.cs:109).
+///
+/// Полный C#-Resolve = `PluginDir ?? s.AppDir` +
 /// `Path.GetFullPath` (нормализация) — `AppDir` из настроек (задача 3.4), нормализация — 3.2.
 ///
 /// Отличие от C#: `Path.IsPathRooted` шире Rust `is_absolute` (UNC/«\foo»); в рецептах

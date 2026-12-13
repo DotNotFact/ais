@@ -128,7 +128,9 @@ pub fn studio_processes(cfg: &ProcConfig) -> Result<Vec<StudioProcess>, ProcErro
 }
 
 /// Свободная оперативная память, ГБ (Health.cs:197–206 `FreeRamGb`: WMI
-/// `FreePhysicalMemory` в КБ → `/1024/1024`). Отличие от C#: там при ошибке
+/// `FreePhysicalMemory` в КБ → `/1024/1024`).
+///
+/// Отличие от C#: там при ошибке
 /// возвращается сентинел 99 («всё свободно») — здесь честный `None`.
 #[must_use]
 pub fn free_ram_gb(cfg: &ProcConfig) -> Option<f64> {

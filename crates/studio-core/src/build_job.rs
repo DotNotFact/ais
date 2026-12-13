@@ -195,7 +195,9 @@ pub struct BuiltJob {
     pub max_scenes: i32,
 }
 
-/// Вход `BuildJob` — payload окна/CLI/MCP/очереди (C# `JsonObject b`). Строгие поля; неизвестные
+/// Вход `BuildJob` — payload окна/CLI/MCP/очереди (C# `JsonObject b`).
+///
+/// Строгие поля; неизвестные
 /// ключи payload игнорируются (как System.Text.Json по умолчанию). Числа — как в C#: отсутствующие
 /// или нечисловые → дефолт (`Int(k, d)`, Program.cs:210).
 #[derive(Debug, Clone, Default)]

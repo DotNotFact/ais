@@ -25,7 +25,9 @@ static MIT_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Лицензия в списке разрешённых (правило 3) — 7 условий дословно Recipes.cs:254–261 +
-/// восьмое (13.12.2026): FLUX Kommunity только со строкой порога `<$5m` (коммерция <$5M):
+/// восьмое (13.12.2026).
+///
+/// FLUX Kommunity только со строкой порога `<$5m` (коммерция <$5M):
 /// пусто → false; иначе Contains «apache» | Contains «cc0» | Contains «ltx-2 community» |
 /// Contains «программа» | (Contains «исключение» И Contains «dinov3») | `StartsWith` «свой» |
 /// (Contains «kommunity» И Contains `<$5m`) | `\bmit\b`.

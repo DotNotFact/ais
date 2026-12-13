@@ -26,8 +26,6 @@ use studio_api::http::HttpServer;
 use studio_core::Settings;
 use studio_queue::JobQueue;
 
-use crate::make;
-
 /// Пауза перед пересозданием листенера после ошибки accept (защита от busy-loop).
 const ACCEPT_RETRY: Duration = Duration::from_millis(200);
 
@@ -92,16 +90,17 @@ pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
         .ensure_dirs()
         .context("демон: не удалось создать каталоги logs/runs")?;
     seed_projects_file(&settings);
-    // C#: JobQueue.Load — Program.cs:56; восстановление Job — builder BuildJob (Queue.cs:89).
+    // C#: JobQueue.Load — Program.cs:56; восстановление Job — builder BuildJob (Queue.cs:89)
+    // через фасад: реестр проектов + голос (make::restore_job их не знал — аудит §2,
+    // тот же путь, что open_app в studio-api). Фасад — ДО load, очередь одна (Arc).
     let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
-    let (recipes, broken) = make::load_recipes_from_disk(&settings);
-    for entry in &broken {
+    let facade = Arc::new(ReadFacade::open(settings.clone(), Arc::clone(&queue)));
+    for entry in facade.broken_recipes() {
         eprintln!("recipes.json: {} — {}", entry.what, entry.why);
     }
     queue
-        .load(&|payload: &Value| make::restore_job(payload, &settings, &recipes))
+        .load(&|payload: &Value| facade.restore(payload))
         .context("демон: не удалось прочитать queue.json")?;
-    let facade = Arc::new(ReadFacade::open(settings.clone(), queue));
     // free_pc (7.5): proc-kill колбэк в фасад — api proc не зовёт (decisions 08.12),
     // закрывает только роли ComfyUI/Озвучка (C# FreeAll; тот же отбор, что `free` CLI).
     // Образец инъекции — health-снимок (health::spawn_refresher в run()).

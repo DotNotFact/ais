@@ -73,6 +73,15 @@ pub enum ApiError {
     /// Отказ словаря озвучки (Dict.cs тексты дословно; сюда же — ошибки диска tools/).
     #[error("{0}")]
     Dict(String),
+    /// Отказ генератора харнеса (MVP, без C#-аналога): LLM-бэкенд недоступен,
+    /// неизвестный скилл, путь вне `AiRoot`, невалидный путь файла манифеста.
+    /// HTTP-слой мапит в 400 (как соседние `Review`/`Dict`).
+    #[error("{0}")]
+    Harness(String),
+    /// Конфликт записи харнеса без `force`: файлы уже существуют — список
+    /// относительных путей дословно в ошибке; HTTP-слой мапит в 409.
+    #[error("файлы уже существуют (нужен force): {}", .0.join(", "))]
+    HarnessConflict(Vec<String>),
 }
 
 // ────────────────────────── Снимок очереди ──────────────────────────
@@ -90,7 +99,9 @@ pub enum KnownQueueStatus {
     Cancelled,
 }
 
-/// Статус элемента в снимке: известные — [`KnownQueueStatus`]; неизвестная строка из
+/// Статус элемента в снимке: известные — [`KnownQueueStatus`].
+///
+/// Неизвестная строка из
 /// queue.json (ручная правка файла) — pass-through ([`QueueStatus::Other`]), а не молчащий
 /// дефолт (честность: UI видит то, что на диске). Серилизуется голой строкой (untagged).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -116,6 +127,7 @@ impl QueueStatus {
 }
 
 /// Один шаг многошаговой задачи в снимке (паритет [`StepState`], Queue.cs:5–25).
+///
 /// Статус шага — строка pass-through: у шагов свой набор (waiting | running | done |
 /// skipped | paused | error, Queue.cs:9–10), вкл. «skipped», которого у элементов нет.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -229,7 +241,9 @@ pub struct BulkSkipped {
 }
 
 /// Результат bulk-правки (паритет C# QueueOps.cs:9: `{ changed, skipped:[{id,name,reason}],
-/// voice, error }`). `voice`/`error` в JSON отсутствуют при `None` — C# не выставляет эти
+/// voice, error }`).
+///
+/// `voice`/`error` в JSON отсутствуют при `None` — C# не выставляет эти
 /// ключи для pause/unpause без ошибки (QueueOps.cs:17–39).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BulkOutcome {
@@ -256,7 +270,9 @@ pub struct LevelInfo {
 }
 
 /// Компонент рецепта в представлении UI — ридаут «модель, лицензия» вкладки «Создать»
-/// (`<design_system>`:210). `license_ok` — производная [`license_ok`] (Recipes.cs:300,
+/// (`<design_system>`:210).
+///
+/// `license_ok` — производная [`license_ok`] (Recipes.cs:300,
 /// решение C7): флаг «commercial» в recipes.json больше нет.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ComponentInfo {
@@ -305,7 +321,9 @@ pub struct RecipeInfo {
 // ──────────────────────────── Настройки и проекты ────────────────────────────
 
 /// Настройки в представлении UI (вкладка «Настройки»: «пути, порты, тема»,
-/// `<design_system>`:215). ВСЕ значения — из [`Settings`] (конфиг), фасад ничего не
+/// `<design_system>`:215).
+///
+/// ВСЕ значения — из [`Settings`] (конфиг), фасад ничего не
 /// вычисляет и не хардкодит. Тема (палитры) — domain studio-theme, сюда не входит.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SettingsView {
@@ -350,7 +368,9 @@ pub struct ProjectsView {
 
 /// Карточка сравнения в представлении UI (вкладка «Сравнить», задача 6.3): файл
 /// `app\reviews\<id>.json` и минимум полей для показа состояния «ждёт решения
-/// владельца». Формат — шапка `app/src/Reviews.cs` (вид 1 «пары» / вид 2 «набор»);
+/// владельца».
+///
+/// Формат — шапка `app/src/Reviews.cs` (вид 1 «пары» / вид 2 «набор»);
 /// решение пишет владелец (C#-окно/API) — фасад только читает (срез 6.3).
 /// Битый файл виден (`broken` дословно), а не молча пропускается (честность).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -496,7 +516,9 @@ fn free_loaded_engines(settings: &Settings) -> Vec<String> {
 }
 
 /// In-process read-фасад студии (задача 6.0b, slice фазы 7.1): снимок очереди, рецепты,
-/// настройки, проекты + постановка через [`build_job`]. Очередь — экземпляр владельца
+/// настройки, проекты + постановка через [`build_job`].
+///
+/// Очередь — экземпляр владельца
 /// ([`JobQueue`] в [`Arc`]): фасад работает с ней ТОЛЬКО через её API (прямых чтений/записей
 /// queue.json нет — класс known-bugs «CLI interim Load+Add» не повторяется).
 pub struct ReadFacade {
@@ -546,7 +568,9 @@ pub struct ReadFacade {
     last_clean: std::sync::Mutex<Option<Value>>,
 }
 
-/// Обход плагинов (`Plugins.Append`, Recipes.cs:135–157): `app\plugins\<id>\plugin.json`
+/// Обход плагинов (`Plugins.Append`, Recipes.cs:135–157).
+///
+/// `app\plugins\<id>\plugin.json`
 /// в порядке папок (`OrdinalIgnoreCase`), валидация манифеста ядром, `plugin_dir`
 /// выставляется, проблемы — [`plugin_check`]. Битые плагины — в `broken`
 /// (id → причина дословно), старт не роняют. `gpu_total_gb = 0` — GPU неизвестен
@@ -607,7 +631,9 @@ pub fn append_plugins(
     }
 }
 
-/// Проверка плагина (Recipes.cs:160–209 `Plugins.Check`): файлы графов/промптов,
+/// Проверка плагина (Recipes.cs:160–209 `Plugins.Check`).
+///
+/// Файлы графов/промптов,
 /// ноды `ComfyUI` по снимку `object_info` + `class_type` графов, `MinVram` (только при
 /// известном total GPU), модели из `Uses` (размер > 0) и лицензии (правило 3).
 /// `object_info` передаётся готовым набором ключей (None — снимка нет).
@@ -802,7 +828,8 @@ fn component_size_mb(settings: &Settings, file: &str) -> i64 {
     }
 }
 
-/// Ключи снимка `object_info` из `logs\object_info.json` (Recipes.cs:215–227):
+/// Ключи снимка `object_info` из `logs\object_info.json` (Recipes.cs:215–227).
+///
 /// None — файла нет или не читается; кэш по mtime+len делает вызывающая сторона
 /// при необходимости (проверка на старте — один раз).
 #[must_use]
@@ -1029,7 +1056,10 @@ impl ReadFacade {
         let Some(snapshot) = self.health_snapshot() else {
             return Vec::new();
         };
-        let settings = self.settings_lock();
+        // Снимок настроек ДО queue_snapshot: его путь (row_for → eta_per_variant)
+        // сам берёт settings_lock — удерживаемый здесь guard дал бы самодедлок
+        // на холодном ETA-кэше (Mutex не реентерабелен).
+        let settings = self.settings();
         let running = self.queue_snapshot().running;
         crate::health::indicators(&snapshot, &settings, running)
     }
@@ -1576,8 +1606,10 @@ impl ReadFacade {
     }
 
     /// Записать реестр проектов на диск (Projects.cs `Write`): `.tmp` → `.bak` → основной.
-    fn projects_save(&self, reg: &projects::ProjectRegistry) -> Result<(), ApiError> {
-        let path = self.settings_lock().app_dir().join("projects.json");
+    /// `path` считает вызывающий ДО `registry_lock`: все вызовы идут под замком
+    /// реестра, а `settings_lock` под ним — инверсия объявленного порядка
+    /// (настройки → реестр, см. [`Self::registry_lock`]).
+    fn projects_save(reg: &projects::ProjectRegistry, path: &Path) -> Result<(), ApiError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| queue_io(parent, e))?;
         }
@@ -1586,11 +1618,11 @@ impl ReadFacade {
         std::fs::write(&tmp, text).map_err(|e| queue_io(&tmp, e))?;
         let bak = path.with_extension("json.bak");
         if path.exists() {
-            let _ = std::fs::rename(&path, &bak);
+            let _ = std::fs::rename(path, &bak);
         }
-        std::fs::rename(&tmp, &path).map_err(|e| {
+        std::fs::rename(&tmp, path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            queue_io(&path, e)
+            queue_io(path, e)
         })
     }
 
@@ -1604,10 +1636,11 @@ impl ReadFacade {
         let settings = self.settings_lock().clone();
         let parsed: projects::ProjectBody =
             serde_json::from_value(body.clone()).map_err(|e| ApiError::Review(e.to_string()))?;
+        let path = settings.app_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::add(&settings, &guard, &parsed) {
             Ok((new_reg, id)) => {
-                self.projects_save(&new_reg)?;
+                Self::projects_save(&new_reg, &path)?;
                 *guard = new_reg;
                 Ok((None, Some(id)))
             }
@@ -1624,10 +1657,11 @@ impl ReadFacade {
         let settings = self.settings_lock().clone();
         let parsed: projects::ProjectBody =
             serde_json::from_value(body.clone()).map_err(|e| ApiError::Review(e.to_string()))?;
+        let path = settings.app_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::update(&settings, &guard, id, &parsed) {
             Ok(new_reg) => {
-                self.projects_save(&new_reg)?;
+                Self::projects_save(&new_reg, &path)?;
                 *guard = new_reg;
                 Ok(None)
             }
@@ -1641,10 +1675,11 @@ impl ReadFacade {
     ///
     /// [`ApiError::Queue`] — запись projects.json не удалась.
     pub fn project_activate(&self, id: &str) -> Result<Option<String>, ApiError> {
+        let path = self.settings_lock().app_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::activate(&guard, id) {
             Ok(new_reg) => {
-                self.projects_save(&new_reg)?;
+                Self::projects_save(&new_reg, &path)?;
                 *guard = new_reg;
                 Ok(None)
             }
@@ -1667,10 +1702,11 @@ impl ReadFacade {
                 })
             })
         };
+        let path = self.settings_lock().app_dir().join("projects.json");
         let mut guard = self.registry_lock();
         match projects::delete(&guard, id, in_use) {
             Ok(new_reg) => {
-                self.projects_save(&new_reg)?;
+                Self::projects_save(&new_reg, &path)?;
                 *guard = new_reg;
                 Ok(None)
             }
@@ -5103,7 +5139,9 @@ impl ReadFacade {
 // ──────────────────────────── Сборка приложения (6.1b) ────────────────────────────
 
 /// Путь settings.json по умолчанию: каталог exe → родитель (портативный exe живёт в
-/// каталоге приложения, settings.json — в корне AI). Единственный источник — studio-cli
+/// каталоге приложения, settings.json — в корне AI).
+///
+/// Единственный источник — studio-cli
 /// использует эту функцию вместо своей копии (задача 6.1b, дубли сняты).
 #[must_use]
 pub fn default_settings_path() -> PathBuf {
@@ -5959,6 +5997,466 @@ fn review_file_of(path: &str) -> Option<String> {
     None
 }
 
+// ─────────────────── Генератор промптов и харнес (MVP) ───────────────────
+//
+// ASSUMPTIONS (решения тимлида по эскизу docs/HARNESS-GENERATOR-SKETCH.md §9,
+// зафиксированы здесь — не переоткрывать при ревью):
+// - вход генератора промптов — текст идеи; механизм — настроенный LLM-бэкенд
+//   студии (существующий `studio_media::LlmClient`, как в `rewrite_stages`),
+//   шага «судьи»/оценки качества в MVP НЕТ;
+// - формат — фиксированный шаблон в коде ниже; `app/prompts` НЕ читаем;
+// - скиллы в манифесте — только канон `studio-rs/.agents/skills`, по списку
+//   владельца; неизвестный скилл — ошибка со списком доступных;
+// - запись на диск — только `apply_harness` с явным `force`-решением вызывающего
+//   и только внутри `AiRoot` (песочница core); MCP apply НЕ exponится;
+// - паритет: новый функционал без C#-аналога (строка в docs/parity-map.md).
+//
+// Генератор сам генерацию НЕ запускает и в очередь ничего не ставит: результат
+// `generate_prompt` — текст; дальше обычный путь студии (очередь, ▶ владельца).
+
+/// Системный шаблон генератора промптов, обычная задача (`kind = "task"` и любой
+/// неизвестный `kind` — ASSUMPTIONS выше: неизвестное сворачивается в `task`).
+const PROMPT_SYSTEM_TASK: &str = "Ты — генератор промптов AI Studio. Преврати идею \
+пользователя в готовый промпт для исполнителя (агента или человека). Верни ТОЛЬКО \
+готовый промпт, без пояснений, вступлений и заключений. Структура промпта строго: \
+«Цель», «Контекст», «Требования», «Неясное (вопросы владельцу)». Требования — \
+проверяемые и конкретные; ничего не выдумывай сверх идеи: сомнительное и \
+противоречивое выноси в «Неясное» списком вопросов владельцу (максимум 3), а не \
+догадывайся молча. Генерацию не запускай и результат не обещай — только текст промпта.";
+
+/// Системный шаблон генератора промптов, генерация изображения (`kind = "image"`):
+/// те же разделы, но «Требования» обязана покрывать стиль и композицию кадра.
+const PROMPT_SYSTEM_IMAGE: &str = "Ты — генератор промптов AI Studio для генерации \
+изображения. Преврати идею пользователя в готовый промпт для модели генерации \
+изображения. Верни ТОЛЬКО готовый промпт, без пояснений, вступлений и заключений. \
+Структура промпта строго: «Цель», «Контекст», «Требования», «Неясное (вопросы \
+владельцу)». В «Требования» обязательно конкретизируй: что в кадре и где (объект, \
+действие, окружение), стиль и настроение, композицию и свет, ракурс/план; отдельно \
+строкой «Нельзя» — что недопустимо (артефакты, лишний текст, водяные знаки — по \
+смыслу идеи). Формат и соотношение сторон называй только если они есть в идее; \
+ничего не выдумывай сверх неё: сомнительное выноси в «Неясное» списком вопросов \
+владельцу (максимум 3). Генерацию не запускай — только текст промпта.";
+
+/// Тип проекта манифеста харнеса после нормализации: `rust`/`cs` — свои команды,
+/// всё остальное — `generic` (плейсхолдеры TODO владельцу).
+fn harness_kind(project_kind: &str) -> &'static str {
+    match project_kind.trim().to_ascii_lowercase().as_str() {
+        "rust" => "rust",
+        "cs" => "cs",
+        _ => "generic",
+    }
+}
+
+/// Каталог канона скиллов для манифеста: `<AiRoot>/studio-rs/.agents/skills`
+/// (`AiRoot` студии — родитель `studio-rs/`); если его нет — тот же путь от текущего
+/// каталога процесса (дев-запуск из репозитория). Файла нет нигде — вызывающий
+/// получит ошибку с этим путём (честно, без молчаливого пустого манифеста).
+fn skills_canon_dir(settings: &Settings) -> PathBuf {
+    let from_root = Path::new(&settings.ai_root)
+        .join("studio-rs")
+        .join(".agents")
+        .join("skills");
+    if from_root.is_dir() {
+        return from_root;
+    }
+    let from_cwd = studio_core::sandbox::current_dir()
+        .join("studio-rs")
+        .join(".agents")
+        .join("skills");
+    if from_cwd.is_dir() {
+        return from_cwd;
+    }
+    from_root
+}
+
+/// Доступные скиллы канона: подкаталоги с `SKILL.md`, сортировка по имени —
+/// детерминированно (список «доступных» в ошибке неизвестного скилла стабилен).
+fn available_skills(canon: &Path) -> Result<Vec<String>, ApiError> {
+    let entries = std::fs::read_dir(canon).map_err(|e| {
+        ApiError::Harness(format!(
+            "канон скиллов не найден: {} ({e})",
+            canon.display()
+        ))
+    })?;
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p.join("SKILL.md").is_file())
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Все файлы подкаталога рекурсивно (относительные пути через `/`, сортировка
+/// стабильна) — для `references/` выбранного скилла.
+fn collect_files_recursive(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            collect_files_recursive(base, &path, out);
+        } else if path.is_file()
+            && let Ok(rel) = path.strip_prefix(base)
+        {
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            out.push((rel.to_string_lossy().replace('\\', "/"), content));
+        }
+    }
+}
+
+/// Команды по типу проекта для `AGENTS.md` манифеста (rust/cs/generic).
+fn harness_commands(kind: &str) -> &'static str {
+    match kind {
+        "rust" => {
+            "- Формат: `cargo fmt`\n- Линт: `cargo clippy --all-targets -- -D warnings`\n- Тесты: `cargo test`\n- Гейт студии: `pwsh harness\\verify.ps1` (если проект — studio-rs; иначе TODO — свой гейт)"
+        }
+        "cs" => {
+            "- Сборка: `dotnet build`\n- Selftest: TODO владельцу (своя команда selftest / тестов)\n- Гейт: `pwsh .\\verify.ps1`"
+        }
+        _ => {
+            "- TODO владельцу: команды сборки\n- TODO владельцу: команды тестов\n- Гейт: `pwsh .\\verify.ps1`"
+        }
+    }
+}
+
+/// Шаблон `AGENTS.md` манифеста под тип проекта.
+fn harness_agents_md(kind: &str, skills: &[String]) -> String {
+    let kind_label = match kind {
+        "rust" => "Rust",
+        "cs" => "C#",
+        _ => "generic",
+    };
+    let skills_text = if skills.is_empty() {
+        "Скиллы не выбраны при сборке. Добавить позже: пересобери манифест \
+         (включи скилл по имени из канона `studio-rs/.agents/skills`)."
+            .to_string()
+    } else {
+        skills
+            .iter()
+            .map(|s| format!("- `skills/{s}/SKILL.md`"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    format!(
+        "# AGENTS.md — правила проекта ({kind_label})\n\n\
+         Собрано генератором харнеса AI Studio (MVP): стартовая точка, правь под себя.\n\n\
+         ## Что за проект\n\n\
+         - Тип проекта: {kind_label} — TODO владельцу: одной строкой, что это за проект.\n\n\
+         ## Команды\n\n\
+         {}\n\n\
+         ## Запреты студии (не обсуждаются)\n\n\
+         - Генерация — только через очередь AI Studio; запуск ▶ — только владелец.\n\
+         - Движки (ComfyUI, TTS, Blender, Ollama) напрямую не запускать.\n\
+         - Результат генерации — только туда, куда указывает настройка студии (путь из настроек, не хардкод).\n\n\
+         ## Скиллы (копии канона на момент сборки)\n\n\
+         {skills_text}\n\n\
+         ## Куда смотреть\n\n\
+         - Этот файл — правила для агентов.\n\
+         - `README-HARNESS.md` — что собрано, как применять и как откатить.\n\
+         - `verify.ps1` — локальная проверка (заполни TODO под свой проект).\n\
+         - `skills/<имя>/SKILL.md` — выбранные скиллы; канон — `studio-rs/.agents/skills`, \
+         копии обновляются пересборкой манифеста.\n",
+        harness_commands(kind)
+    )
+}
+
+/// Шаблон `README-HARNESS.md`: что собрано, как применять/откатить.
+fn harness_readme_md(kind: &str, skills: &[String], file_paths: &[String]) -> String {
+    let list = file_paths
+        .iter()
+        .map(|p| format!("- `{p}`"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let skills_text = if skills.is_empty() {
+        "без скиллов".to_string()
+    } else {
+        skills.join(", ")
+    };
+    format!(
+        "# README-HARNESS — собранный харнес ({kind})\n\n\
+         Скиллы: {skills_text}.\n\n\
+         ## Что собрано\n\n\
+         {list}\n\n\
+         ## Как применять\n\n\
+         Файлы уже записаны генератором (только внутри `AiRoot` студии) либо примени \
+         из манифеста вручную: скопируй перечисленные файлы в корень проекта как есть. \
+         Существующие файлы запись без `force` не перезаписывает — конфликт виден \
+         в ошибке до записи.\n\n\
+         ## Как откатить\n\n\
+         Удали перечисленные выше файлы (они перечислены полностью). Если запись шла \
+         с `force` поверх существовавших файлов — восстанови их из git/бэкапа проекта \
+         (генератор бэкапов не делает).\n\n\
+         ## Заметки\n\n\
+         - `verify.ps1` — стаб с TODO под тип проекта, не копия гейта студии.\n\
+         - Скиллы — копии канона `studio-rs/.agents/skills` на момент сборки; \
+         обновляются пересборкой манифеста, руками в проекте не правятся как канон.\n"
+    )
+}
+
+/// Стаб `verify.ps1` под тип проекта: TODO-комментарии, честный `exit 0` заглушки.
+fn harness_verify_ps1(kind: &str) -> String {
+    let commands = match kind {
+        "rust" => {
+            "#   cargo fmt --check\n#   cargo clippy --all-targets -- -D warnings\n#   cargo test\n#   pwsh harness\\verify.ps1   (если проект — studio-rs)"
+        }
+        "cs" => "#   dotnet build\n#   TODO: команда selftest / тестов проекта",
+        _ => "#   TODO владельцу: команда сборки\n#   TODO владельцу: команда тестов",
+    };
+    format!(
+        "# verify.ps1 — СТАБ, собран генератором харнеса AI Studio (тип: {kind}).\n\
+         # TODO владельцу: замени заглушку своими проверками. Это НЕ копия verify студии.\n\n\
+         $ErrorActionPreference = 'Stop'\n\
+         Write-Host 'TODO: заполни verify.ps1 под свой проект'\n\
+         {commands}\n\
+         # TODO: проверки выше — раскомментируй и добавь свои; падающая проверка обязана exit 1.\n\
+         exit 0\n"
+    )
+}
+
+/// Детерминированная сборка манифеста харнеса из явного каталога канона
+/// (публичный путь фасада зовёт её с [`skills_canon_dir`]; тесты — fixture-канон).
+///
+/// Файлы: `AGENTS.md`, `README-HARNESS.md`, `verify.ps1` и для каждого выбранного
+/// скилла — `skills/<имя>/SKILL.md` (+ все файлы `references/` и прочих подпапок
+/// скилла рекурсивно, если есть). Итог сортируется по пути — два вызова с одними
+/// входами дают байт-в-байт равный результат. Неизвестный скилл — ошибка со
+/// списком доступных (ASSUMPTIONS в шапке секции).
+fn harness_manifest_from(
+    canon: &Path,
+    project_kind: &str,
+    skills: &[String],
+) -> Result<Vec<(String, String)>, ApiError> {
+    let kind = harness_kind(project_kind);
+    // Пустой выбор скиллов канон не требует (манифест из трёх шаблонных файлов);
+    // с непустым — канон обязателен, неизвестный скилл виден по списку доступных.
+    let available = if skills.is_empty() {
+        Vec::new()
+    } else {
+        available_skills(canon)?
+    };
+    for skill in skills {
+        if !available.iter().any(|a| a == skill) {
+            return Err(ApiError::Harness(format!(
+                "неизвестный скилл «{skill}»; доступны: {}",
+                available.join(", ")
+            )));
+        }
+    }
+    let mut selected: Vec<String> = skills.to_vec();
+    selected.sort();
+    selected.dedup();
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut skill_files: Vec<(String, String)> = Vec::new();
+    for skill in &selected {
+        let dir = canon.join(skill);
+        let mut under_skill: Vec<(String, String)> = Vec::new();
+        collect_files_recursive(&dir, &dir, &mut under_skill);
+        for (rel, content) in under_skill {
+            skill_files.push((format!("skills/{skill}/{rel}"), content));
+        }
+    }
+    files.push(("AGENTS.md".to_string(), harness_agents_md(kind, &selected)));
+    files.push(("verify.ps1".to_string(), harness_verify_ps1(kind)));
+    files.extend(skill_files);
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let paths: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    files.push((
+        "README-HARNESS.md".to_string(),
+        harness_readme_md(kind, &selected, &paths),
+    ));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
+}
+
+/// Валидация относительного пути файла манифеста: непустой, не абсолютный,
+/// без `..` (компоненты — `Normal`/`CurDir` только; точка в начале отбрасывается
+/// нормализацией вызывающего). Возвращает нормализованный путь через `/`.
+fn validate_manifest_path(path: &str) -> Result<String, ApiError> {
+    let p = Path::new(path);
+    let bad = |why: &str| ApiError::Harness(format!("невалидный путь файла «{path}»: {why}"));
+    if path.trim().is_empty() {
+        return Err(bad("пустой путь"));
+    }
+    if p.is_absolute() || path.starts_with(['\\', '/']) || path.as_bytes().get(1) == Some(&b':') {
+        return Err(bad("абсолютные пути запрещены"));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for comp in p.components() {
+        match comp {
+            std::path::Component::Normal(os) => parts.push(os.to_string_lossy().into_owned()),
+            std::path::Component::CurDir => {}
+            _ => return Err(bad("компоненты `..`, корень и префиксы запрещены")),
+        }
+    }
+    if parts.is_empty() {
+        return Err(bad("пустой путь"));
+    }
+    Ok(parts.join("/"))
+}
+
+impl ReadFacade {
+    /// Генератор промптов (MVP, ASSUMPTIONS в шапке секции): идея → готовый промпт
+    /// настроенным LLM-бэкендом студии ([`studio_media::LlmClient`] — тот же клиент,
+    /// что создаёт `rewrite_stages`; существующего нестримового вызова нет —
+    /// `chat` с пустым `on_token` возвращает полный ответ). `kind`: `"image"` —
+    /// шаблон генерации изображения, всё остальное — обычная задача.
+    /// Модель недоступна (бэкенд не отвечает) → честная ошибка с причиной; в очередь
+    /// ничего не ставится никогда.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — пустая идея или LLM-бэкенд недоступен.
+    pub fn generate_prompt(&self, idea: &str, kind: &str) -> Result<String, ApiError> {
+        let idea = idea.trim();
+        if idea.is_empty() {
+            return Err(ApiError::Harness(
+                "пустая идея: генератор промптов ждёт текст идеи".to_string(),
+            ));
+        }
+        let system = if kind.trim().eq_ignore_ascii_case("image") {
+            PROMPT_SYSTEM_IMAGE
+        } else {
+            PROMPT_SYSTEM_TASK
+        };
+        let settings = self.settings();
+        let idea = idea.to_string();
+        let system = system.to_string();
+        // Синхронный фасад зовёт асинхронный адаптер на выделенном потоке со своим
+        // runtime (паттерн `free_loaded_engines`): HTTP-обработчик — std-поток,
+        // вложенный runtime там нельзя.
+        let joined = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| format!("runtime генератора не поднялся: {e}"))?;
+            runtime.block_on(async move {
+                let cfg = studio_media::MediaConfig::from_settings(&settings);
+                let llm = studio_media::LlmClient::new(&settings, cfg.clone())
+                    .map_err(|e| format!("LLM-бэкенд не настроен: {e}"))?;
+                let cancel = tokio_util::sync::CancellationToken::new();
+                if !llm.alive(&cancel).await {
+                    return Err(format!(
+                        "LLM-бэкенд не отвечает (модель {}): проверь, что переписчик \
+                         студии запущен (настройки LLM), либо попробуй позже",
+                        settings.llm_model
+                    ));
+                }
+                let opts = studio_media::ChatOptions::new(&cfg);
+                llm.chat(&system, &idea, &opts, |_| {}, &cancel)
+                    .await
+                    .map_err(|e| format!("LLM не сгенерировала промпт: {e}"))
+            })
+        })
+        .join();
+        match joined {
+            Ok(Ok(prompt)) if !prompt.trim().is_empty() => Ok(prompt),
+            Ok(Ok(_)) => Err(ApiError::Harness("LLM вернула пустой промпт".to_string())),
+            Ok(Err(why)) => Err(ApiError::Harness(format!("генератор промптов: {why}"))),
+            Err(_) => Err(ApiError::Harness(
+                "генератор промптов упал (поток LLM завершился аварийно)".to_string(),
+            )),
+        }
+    }
+
+    /// Манифест харнеса под проект (MVP): детерминированно собирает файлы
+    /// (`AGENTS.md`, `README-HARNESS.md`, `verify.ps1`-стаб, копии выбранных
+    /// скиллов канона) — см. [`harness_manifest_from`]. На диск ничего не пишет;
+    /// запись — только [`Self::apply_harness`].
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — канон скиллов не найден или скилл вне канона
+    /// (со списком доступных).
+    pub fn harness_manifest(
+        &self,
+        project_kind: &str,
+        skills: &[String],
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        let canon = skills_canon_dir(&self.settings());
+        harness_manifest_from(&canon, project_kind, skills)
+    }
+
+    /// Применение манифеста харнеса на диск (MVP): пишет ТОЛЬКО внутри `AiRoot`
+    /// (`target_rel` резолвится от `AiRoot` песочницей core — выход `..`/абсолютным
+    /// путём наружу → отказ). Без `force` существующие файлы не перезаписывает:
+    /// сначала полный список конфликтов в [`ApiError::HarnessConflict`], запись не
+    /// начинается. С `force` — перезаписывает. Пути файлов валидируются
+    /// [`validate_manifest_path`].
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — цель вне `AiRoot`, невалидный/дублирующийся путь
+    /// файла, ошибка диска; [`ApiError::HarnessConflict`] — конфликты без `force`.
+    pub fn apply_harness(
+        &self,
+        target_rel: &str,
+        files: &[(String, String)],
+        force: bool,
+    ) -> Result<Vec<String>, ApiError> {
+        let settings = self.settings();
+        let ai_root = settings.ai_root;
+        // Резолв цели песочницей core: абсолютный путь допустим только если уже
+        // внутри AiRoot; относительный — от AiRoot с нормализацией `..`/`.`.
+        let root_full = studio_core::sandbox::full_path(&ai_root);
+        let target_full = if Path::new(target_rel).is_absolute() {
+            studio_core::sandbox::full_path(target_rel)
+        } else if target_rel.trim().is_empty() {
+            root_full.clone()
+        } else {
+            studio_core::sandbox::full_path(&root_full.join(target_rel).to_string_lossy())
+        };
+        let inside =
+            target_full == root_full || studio_core::sandbox::under(&ai_root, &target_full);
+        if !inside {
+            return Err(ApiError::Harness(format!(
+                "цель записи вне AiRoot: «{target_rel}» (запись разрешена только внутри AiRoot студии)"
+            )));
+        }
+        // Валидация и сортировка путей (стабильный порядок записи и ответа).
+        let mut normalized: Vec<(String, String)> = Vec::with_capacity(files.len());
+        for (path, content) in files {
+            normalized.push((validate_manifest_path(path)?, content.clone()));
+        }
+        normalized.sort_by(|a, b| a.0.cmp(&b.0));
+        for pair in normalized.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                return Err(ApiError::Harness(format!(
+                    "дублирующийся путь в манифесте: «{}»",
+                    pair[0].0
+                )));
+            }
+        }
+        // Конфликты — ДО записи: частичной записи при отказе нет.
+        if !force {
+            let conflicts: Vec<String> = normalized
+                .iter()
+                .filter(|(rel, _)| target_full.join(rel).exists())
+                .map(|(rel, _)| rel.clone())
+                .collect();
+            if !conflicts.is_empty() {
+                return Err(ApiError::HarnessConflict(conflicts));
+            }
+        }
+        let mut written: Vec<String> = Vec::with_capacity(normalized.len());
+        for (rel, content) in &normalized {
+            let dest = target_full.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    ApiError::Harness(format!("не удалось создать каталог для «{rel}»: {e}"))
+                })?;
+            }
+            std::fs::write(&dest, content)
+                .map_err(|e| ApiError::Harness(format!("не удалось записать «{rel}»: {e}")))?;
+            written.push(rel.clone());
+        }
+        Ok(written)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6165,6 +6663,30 @@ mod tests {
         assert_eq!(snapshot.incidents.recent.len(), 2);
         assert_eq!(snapshot.incidents.recent[0].action, "cancel");
         assert_eq!(snapshot.incidents.recent[1].count, Some(5));
+    }
+
+    #[test]
+    fn health_indicators_with_queued_item_does_not_self_deadlock() {
+        // Аудит §2, КРИТ: health_indicators держал settings_lock через
+        // queue_snapshot → eta_per_variant снова брал тот же Mutex (холодный
+        // ETA-кэш, непустая очередь) — поток висел навсегда. Вызов — в отдельном
+        // потоке с таймаутом: регрессия падает тестом, а не вешает прогон.
+        let (_f, _queue, facade) = full_setup("health-deadlock");
+        facade.enqueue(&valid_payload()).expect("постановка");
+        facade.set_health_snapshot(minimal_health_snapshot());
+        let facade = Arc::new(facade);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = Arc::clone(&facade);
+        std::thread::spawn(move || {
+            let _ = tx.send(worker.health_indicators());
+        });
+        let indicators = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("health_indicators завершился (не самодедлок на settings_lock)");
+        assert!(
+            indicators.iter().any(|i| i.key == "comfy"),
+            "индикатор comfy в списке: {indicators:?}"
+        );
     }
 
     #[test]
@@ -6438,6 +6960,55 @@ mod tests {
         );
         assert_eq!(job.recipe.key, "photo-test");
         assert!(it.error.is_none(), "успешный restore — без error-карточки");
+    }
+
+    #[test]
+    fn restore_preserves_project_style_and_voice() {
+        // Аудит §2, СУЩ: восстановление — фасадным путём (реестр проектов +
+        // голос библиотеки); демоновский make::restore_job их терял.
+        let (f, _queue, facade) = full_setup("restore-project-voice");
+        let (voice_id, _) = facade
+            .voice_add(serde_json::json!({
+                "name": "Тёплая Аня", "recipe": "photo-test",
+                "instruct": "тёплая, спокойная", "ref": "ref.wav", "stress": "plus"
+            }))
+            .expect("голос добавлен");
+        let mut payload = valid_payload();
+        payload.insert("projectId".into(), Value::String("p2".into()));
+        payload.insert("voiceId".into(), Value::String(voice_id));
+        let item = facade.enqueue(&payload).expect("постановка");
+        let before = item.job.as_ref().expect("job постановки");
+        assert_eq!(before.project_id.as_deref(), Some("p2"));
+        // p2 в PROJECTS_JSON: style «спокойный свет».
+        assert_eq!(before.style.as_deref(), Some("спокойный свет"));
+        assert_eq!(before.voice_name.as_deref(), Some("Тёплая Аня"));
+
+        // «Перезапуск»: новый фасад + новая очередь на том же queue.json.
+        let queue2 = f.queue_arc();
+        let facade2 = f.facade(&queue2);
+        owner_load(&facade2, &queue2);
+        let it = queue2.find(&item.id).expect("элемент найден");
+        let job = it.job.as_ref().expect("job восстановлен");
+        assert_eq!(
+            job.project_id.as_deref(),
+            Some("p2"),
+            "проект не потерян при restore"
+        );
+        assert_eq!(
+            job.style.as_deref(),
+            Some("спокойный свет"),
+            "стиль проекта не потерян при restore"
+        );
+        assert_eq!(
+            job.voice_name.as_deref(),
+            Some("Тёплая Аня"),
+            "голос не потерян при restore"
+        );
+        assert_eq!(
+            job.voice_instruct.as_deref(),
+            before.voice_instruct.as_deref(),
+            "instruct голоса не потерян при restore"
+        );
     }
 
     #[test]
@@ -6911,6 +7482,53 @@ mod tests {
         let err = facade.enqueue(&bad).expect_err("неизвестный голос");
         assert!(err.to_string().contains("Нет такого голоса"), "{err}");
         assert_eq!(facade.queue_snapshot().rows.len(), before);
+    }
+
+    #[test]
+    fn project_activate_keeps_declared_lock_order() {
+        // Аудит §2, КРИТ: объявленный порядок замков — настройки → реестр
+        // (комментарий у registry_lock). project_activate брал реестр, а
+        // projects_save под ним — settings_lock: инверсия (AB-BA дедлок с
+        // путями вида build_job_for). Тест держит settings напрямую: при
+        // инверсии поток активации успел бы захватить registry и встать на
+        // settings; при верном порядке он встаёт на settings ДО registry —
+        // registry свободен, пока settings удерживает тест.
+        let (_f, _queue, facade) = full_setup("lock-order");
+        let facade = Arc::new(facade);
+        let settings_guard = facade
+            .settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let worker = Arc::clone(&facade);
+        std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            let _ = done_tx.send(worker.project_activate("p1"));
+        });
+        started_rx.recv().expect("поток активации стартовал");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let registry_free = match facade.registry.try_lock() {
+            Ok(guard) => {
+                drop(guard);
+                true
+            }
+            Err(std::sync::TryLockError::WouldBlock) => false,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                drop(poisoned.into_inner());
+                true
+            }
+        };
+        drop(settings_guard);
+        let result = done_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("активация завершилась после освобождения settings");
+        assert!(
+            registry_free,
+            "project_activate взял registry_lock раньше settings_lock (инверсия объявленного порядка)"
+        );
+        assert!(matches!(result, Ok(None)), "активация p1: {result:?}");
+        assert_eq!(facade.projects().active, "p1");
     }
 
     #[test]
@@ -7955,5 +8573,148 @@ mod tests {
         let broken = cards[0].broken.as_deref().expect("битый виден");
         assert!(!broken.is_empty(), "причина дословно непуста");
         assert_eq!(cards[0].file, "20261209-222222-bad.json");
+    }
+
+    // ── Генератор харнеса (MVP): манифест/apply/prompt без живого LLM ──
+
+    /// Fixture-канон скиллов: один скилл `alpha` с references/.
+    fn harness_canon_fixture() -> PathBuf {
+        let canon = tmp_dir("harness-canon");
+        let skill = canon.join("alpha");
+        fs::create_dir_all(skill.join("references")).expect("каталог скилла");
+        fs::write(skill.join("SKILL.md"), "# alpha\nтело скилла\n").expect("SKILL.md");
+        fs::write(skill.join("references").join("ref.md"), "справка\n").expect("references");
+        canon
+    }
+
+    #[test]
+    fn harness_manifest_deterministic_and_composition_on_fixture_canon() {
+        let canon = harness_canon_fixture();
+        let skills = vec!["alpha".to_string()];
+        let first = harness_manifest_from(&canon, "rust", &skills).expect("манифест");
+        let second = harness_manifest_from(&canon, "rust", &skills).expect("манифест повторно");
+        assert_eq!(first, second, "два вызова — байт-в-байт равны");
+        let paths: Vec<&str> = first.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "AGENTS.md",
+                "README-HARNESS.md",
+                "skills/alpha/SKILL.md",
+                "skills/alpha/references/ref.md",
+                "verify.ps1"
+            ],
+            "состав и стабильная сортировка"
+        );
+        let skill_body = &first
+            .iter()
+            .find(|(p, _)| p == "skills/alpha/SKILL.md")
+            .expect("скилл в манифесте")
+            .1;
+        assert!(skill_body.contains("тело скилла"), "копия канона дословно");
+        let agents = &first
+            .iter()
+            .find(|(p, _)| p == "AGENTS.md")
+            .expect("AGENTS.md")
+            .1;
+        assert!(agents.contains("cargo clippy"), "rust-команды в AGENTS.md");
+        assert!(agents.contains("▶"), "запреты студии в AGENTS.md");
+        // Неизвестный скилл — ошибка со списком доступных.
+        let err = harness_manifest_from(&canon, "rust", &["nope".to_string()])
+            .expect_err("неизвестный скилл — отказ");
+        assert!(
+            matches!(&err, ApiError::Harness(m) if m.contains("nope") && m.contains("alpha")),
+            "ошибка называет скилл и доступных: {err}"
+        );
+    }
+
+    #[test]
+    fn harness_apply_writes_under_ai_root_and_conflicts_without_force() {
+        let f = Fixture::new("harness-apply");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let files = vec![
+            ("AGENTS.md".to_string(), "v1\n".to_string()),
+            ("skills/alpha/SKILL.md".to_string(), "скилл\n".to_string()),
+        ];
+        let written = facade
+            .apply_harness("harness-proj", &files, false)
+            .expect("запись под AiRoot");
+        assert_eq!(written, ["AGENTS.md", "skills/alpha/SKILL.md"]);
+        let root = Path::new(&f.ai_root).join("harness-proj");
+        assert_eq!(
+            fs::read_to_string(root.join("AGENTS.md")).expect("файл на месте"),
+            "v1\n"
+        );
+        // Повтор без force — конфликт со списком, содержимое не тронуто.
+        let err = facade
+            .apply_harness("harness-proj", &files, false)
+            .expect_err("конфликт без force");
+        assert!(
+            matches!(&err, ApiError::HarnessConflict(paths)
+                if paths == &vec!["AGENTS.md".to_string(), "skills/alpha/SKILL.md".to_string()]),
+            "конфликт со списком файлов: {err}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("AGENTS.md")).expect("файл цел"),
+            "v1\n",
+            "без force существующее не перезаписывается"
+        );
+        // С force — перезаписывает.
+        let v2 = vec![("AGENTS.md".to_string(), "v2\n".to_string())];
+        facade
+            .apply_harness("harness-proj", &v2, true)
+            .expect("force-запись");
+        assert_eq!(
+            fs::read_to_string(root.join("AGENTS.md")).expect("файл перезаписан"),
+            "v2\n"
+        );
+        // Выход за AiRoot — отказ; выход файла манифеста — отказ.
+        let err = facade
+            .apply_harness("../outside-harness", &files, true)
+            .expect_err("цель вне AiRoot");
+        assert!(
+            matches!(&err, ApiError::Harness(m) if m.contains("вне AiRoot")),
+            "отказ песочницы: {err}"
+        );
+        let evil = vec![("../evil.md".to_string(), "x".to_string())];
+        let err = facade
+            .apply_harness("harness-proj", &evil, true)
+            .expect_err("файл вне цели");
+        assert!(
+            matches!(&err, ApiError::Harness(_)),
+            "невалидный путь файла: {err}"
+        );
+        assert!(!root.join("evil.md").exists(), "ничего не записано");
+    }
+
+    #[test]
+    fn prompt_generate_without_live_llm_is_error_not_panic() {
+        // Temp settings, движки/LLM на мёртвом порту :9 — живой LLM не нужен и не зовётся.
+        let dir = tmp_dir("prompt-dead-llm");
+        fs::create_dir_all(dir.join("app")).expect("app-каталог");
+        let ai_root = dir.to_string_lossy().replace('\\', "/");
+        let settings_path = dir.join("settings.json");
+        fs::write(
+            &settings_path,
+            format!("{{ \"AiRoot\": \"{ai_root}\", \"OllamaUrl\": \"http://127.0.0.1:9\" }}"),
+        )
+        .expect("settings.json пишется");
+        let settings = Settings::load(&settings_path);
+        let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+        let facade = ReadFacade::open(settings, queue);
+        // Пустая идея — ошибка до вызова LLM.
+        let err = facade
+            .generate_prompt("  ", "task")
+            .expect_err("пустая идея");
+        assert!(matches!(err, ApiError::Harness(_)), "пустая идея: {err}");
+        // Мёртвый бэкенд — честная ошибка с причиной, не паника и не пустой текст.
+        let err = facade
+            .generate_prompt("сделай кота", "task")
+            .expect_err("LLM недоступна");
+        assert!(
+            matches!(&err, ApiError::Harness(m) if m.contains("LLM")),
+            "причина в ошибке: {err}"
+        );
     }
 }

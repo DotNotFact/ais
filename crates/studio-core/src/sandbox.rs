@@ -80,17 +80,36 @@ pub fn current_dir() -> PathBuf {
 }
 
 /// Свёртка `.`/`..` без обращения к ФС: компоненты пути, как их хранит .NET после `GetFullPath`.
+///
+/// «..» сворачивает только обычный компонент поверх якоря (префикс + корень: диск `D:\`
+/// или UNC-шара `\\server\share` — якорь `pop()`-ом не съедается, иначе `..` у шары уносил
+/// бы саму шару). У корня абсолютного пути «..» отбрасывается молча, как в C#
+/// (`D:\..` → `D:\`, `\\server\share\..` → `\\server\share\`); у относительного пути —
+/// сохраняется (`..\x`, `a\..\..\x` → `..\x`), иначе относительный путь фабриковал бы
+/// выход за свой же старт. Прежний `if !out.pop() { push("..") }` пушил «..» и у корня
+/// диска (pop корня = false), вопреки этому комментарию.
 fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
+    // Обычных компонентов поверх якоря: только их «..» вправе сворачивать.
+    let mut depth = 0usize;
     for comp in path.components() {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                // C#: ".." у корня диска отбрасывается молча (D:\.. → D:\).
-                if !out.pop() {
+                if depth > 0 {
+                    out.pop();
+                    depth -= 1;
+                } else if !path.has_root() {
+                    // Относительный путь: ведущий «..» — значим, сохраняем.
                     out.push("..");
                 }
+                // У абсолютного (есть корень: диск или UNC-шара) — отбросить.
             }
+            Component::Normal(_) => {
+                out.push(comp.as_os_str());
+                depth += 1;
+            }
+            // Prefix (диск/UNC) и RootDir — якорь, depth не трогаем.
             other => out.push(other.as_os_str()),
         }
     }
@@ -276,6 +295,81 @@ mod tests {
         // Относительный путь резолвится от current_dir.
         let rel = full_path("relative\\x.txt");
         assert!(rel.is_absolute());
+    }
+
+    #[test]
+    fn normalize_parent_at_root_discarded_relative_kept() {
+        // Абсолютный путь, «..» у корня диска: отбрасывается (C# GetFullPath: D:\.. → D:\);
+        // прежний код пушил «..» («D:\..\x») вопреки комментарию.
+        assert_eq!(
+            normalize(Path::new(r"D:\..\x.md")),
+            PathBuf::from(r"D:\x.md")
+        );
+        assert_eq!(
+            normalize(Path::new(r"D:\a\..\..\x.md")),
+            PathBuf::from(r"D:\x.md")
+        );
+        assert_eq!(normalize(Path::new(r"D:\..\..")), PathBuf::from(r"D:\"));
+        // Тот же случай через публичный full_path.
+        assert_eq!(full_path(r"D:\..\x.md"), PathBuf::from(r"D:\x.md"));
+        // Корень без диска («\..\x» — от текущего диска): «..» у корня тоже отбросить.
+        assert_eq!(normalize(Path::new(r"\..\x.md")), PathBuf::from(r"\x.md"));
+        // UNC: «..» у шары НЕ съедает саму шару (якорь pop() не трогает).
+        assert_eq!(
+            normalize(Path::new(r"\\server\share\..\x.md")),
+            PathBuf::from(r"\\server\share\x.md")
+        );
+        assert_eq!(
+            normalize(Path::new(r"\\server\share\dir\..\..\x.md")),
+            PathBuf::from(r"\\server\share\x.md")
+        );
+        assert_eq!(
+            full_path(r"\\server\share\..\x.md"),
+            PathBuf::from(r"\\server\share\x.md")
+        );
+        // Относительный путь: ведущий «..» сохраняется (иначе путь молча «поднимется»
+        // в старт и покажет не тот файл).
+        assert_eq!(normalize(Path::new(r"..\x.md")), PathBuf::from(r"..\x.md"));
+        assert_eq!(
+            normalize(Path::new(r"..\..\x.md")),
+            PathBuf::from(r"..\..\x.md")
+        );
+        assert_eq!(
+            normalize(Path::new(r"a\..\..\x.md")),
+            PathBuf::from(r"..\x.md")
+        );
+        // Обычная свёртка поверх якоря не пострадала.
+        assert_eq!(
+            normalize(Path::new(r"D:\a\b\..\c.md")),
+            PathBuf::from(r"D:\a\c.md")
+        );
+    }
+
+    #[test]
+    fn full_path_unc_string_collapses_dots() {
+        // A5 (13.12.2026): UNC-строки в песочнице не встречаются, но
+        // нормализация обязана быть чисто строковой и предсказуемой:
+        // `..` в UNC-пути сворачивается через границу шары, префикс
+        // `\\server\share` сохраняется как есть (отличие от C#
+        // `\\?\UNC\...` зафиксировано в доке full_path).
+        assert_eq!(
+            full_path(r"\\server\share\dir\..\file.md"),
+            PathBuf::from(r"\\server\share\file.md")
+        );
+        assert_eq!(
+            full_path(r"\\server\share\.\dir\file.md"),
+            PathBuf::from(r"\\server\share\dir\file.md")
+        );
+        // `under` поверх UNC-корня с нормализацией входной строки вызывающим:
+        // full_path UNC-пути внутри шары → внутри; соседняя шара → вне.
+        assert!(under(
+            r"\\server\share",
+            &full_path(r"\\server\share\dir\..\file.md")
+        ));
+        assert!(!under(
+            r"\\server\share",
+            &full_path(r"\\other\share\file.md")
+        ));
     }
 
     #[test]

@@ -81,8 +81,9 @@ fn title_of(node: &Value) -> &str {
         .unwrap_or("")
 }
 
-/// Поставить промпт в воркфлоу (C#: `SetPrompt`, Recipes.cs:436–453):
-/// кандидаты — ноды с классом из `PROMPT_CLASSES` и строковым полем prompt/text/value;
+/// Поставить промпт в воркфлоу (C#: `SetPrompt`, Recipes.cs:436–453).
+///
+/// Кандидаты — ноды с классом из `PROMPT_CLASSES` и строковым полем prompt/text/value;
 /// приоритет — заголовок с positive/prompt, иначе первый не-negative.
 ///
 /// # Errors
@@ -240,7 +241,9 @@ pub fn try_set_by_title(wf: &mut Workflow, key: &str, raw: &str) -> bool {
 }
 
 /// Приведение строкового значения к типу JSON (C#: `Coerce`, Recipes.cs:485–489):
-/// bool → целое → дробное → строка. C# — инвариантная культура; `TryParse` допускает
+/// bool → целое → дробное → строка.
+///
+/// C# — инвариантная культура; `TryParse` допускает
 /// обрамляющие пробелы. Отличие: Rust-парсинг f64 принимает «inf»/«NaN», C#
 /// `NumberStyles.Float` — нет; здесь такие значения остаются строками (паритет).
 #[must_use]
@@ -313,7 +316,9 @@ pub fn set_video_file(wf: &mut Workflow, file_name: &str) -> Result<(), PatchErr
 }
 
 /// Все `class_type` из графа в API-формате (плоский: id ноды → нода); без дублей, в порядке
-/// первого вхождения (C#: `ClassTypes`, Recipes.cs:222–234). Пустой список — граф не
+/// первого вхождения (C#: `ClassTypes`, Recipes.cs:222–234).
+///
+/// Пустой список — граф не
 /// читается. Нужен `Plugins.Check` («каждая нода графа должна быть в `ComfyUI`») — 3.2+.
 #[must_use]
 pub fn class_types(wf: &Workflow) -> Vec<String> {

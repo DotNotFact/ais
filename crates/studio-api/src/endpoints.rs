@@ -34,6 +34,15 @@
 //! ([`ReadFacade::allowed_output_file`]: корни результатов + runs, `Under` Program.cs:220
 //! дословно; `Inside` Dashboard.cs:405–409): вне песочницы → 404 (Dashboard.cs:376–377 —
 //! без оракула существования путей). WebSocket ВООБЩЕ нет (parity-map:67/83) — только опрос.
+//! `/api/file` поддерживает один `Range: bytes=…` (A2/B): 206 + `Content-Range`
+//! (кусок seek+take, файл целиком не читается) / 416 `bytes */size`; песочница — первой.
+//!
+//! HTTP-ask-канал (A2-минимум, только бэкенд): `POST /api/ask` ставит pending в
+//! [`Guard`] (только [`is_protected`](crate::guard::is_protected); срок — из Settings,
+//! кап pending; 202 — без poll-wait), `GET /api/ask[?id=]` — опрос/список,
+//! `POST /api/ask/resolve` — решение владельца (Origin-гейт Router, как все POST).
+//! Канал НЕ выполняет действие и пока не гейтит `/api/run` и др. (гейт + UI/CLI-poll —
+//! волна интегратора); политика deny → 403, never → 200 approved без pending.
 //!
 //! Демон-интеграция (`run_daemon` studio-cli) — задача 7.4; [`router`] принимает готовый
 //! [`Arc`] фасада и годится для теста на ephemeral-порту ([`crate::http::HttpServer::bind`]).
@@ -45,11 +54,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use studio_queue::BulkOp;
 
-use crate::guard::Guard;
+use crate::guard::{Block, Guard, PendingAsk, PendingError, Policy, is_protected};
 use crate::http::{HttpError, Request, Response, Router};
 use crate::read::{ApiError, ReadFacade};
 
-/// Таблица маршрутов 7.3 + health/reviews/voices/dashboard/keep срезы + `/api/free` (7.5): 20 GET + 28 POST = 48 (см. модуль-док). Обработчики — замыкания над
+/// Таблица маршрутов 7.3 + health/reviews/voices/dashboard/keep срезы + `/api/free` (7.5) + генератор харнеса (MVP) + HTTP-ask-канал A2: 21 GET + 33 POST = 54 (см. модуль-док).
+///
+/// Обработчики — замыкания над
 /// [`Arc<ReadFacade>`] (фасад Send+Sync: очередь — [`Arc<JobQueue>`], мьютекс studio-queue).
 /// Ссылка на `Arc` — владелец (демон 7.4) остаётся владельцем фасада; замыкания клонируют
 /// `Arc` себе (`'static` для потоков обработчиков).
@@ -140,6 +151,12 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
         .get("/api/thumb", {
             let f = Arc::clone(facade);
             move |req| handle_thumb(&f, req)
+        })
+        // ── HTTP-ask-канал (A2-минимум, бэкенд): опрос статуса/список pending.
+        // GET — без Origin-гейта, как все GET (D-P7-2); resolve — POST ниже.
+        .get("/api/ask", {
+            let g = Arc::clone(&guard);
+            move |req| handle_ask_status(&g, req)
         })
         // ── POST (действия; Origin-гейт — в Router, D-P7-2) ──
         .post("/api/run", {
@@ -257,6 +274,127 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
             let f = Arc::clone(facade);
             move |req| Ok(handle_free(&f, req))
         })
+        // ── Генератор харнеса (MVP, без C#-аналога): промпт по идее, манифест,
+        // запись только apply-вызовом внутри AiRoot. Origin-гейт — Router (D-P7-2).
+        .post("/api/prompt-generate", {
+            let f = Arc::clone(facade);
+            move |req| handle_prompt_generate(&f, req)
+        })
+        .post("/api/harness-manifest", {
+            let f = Arc::clone(facade);
+            move |req| handle_harness_manifest(&f, req)
+        })
+        .post("/api/harness-apply", {
+            let f = Arc::clone(facade);
+            move |req| handle_harness_apply(&f, req)
+        })
+        // ── HTTP-ask-канал (A2-минимум): постановка pending + решение владельца.
+        // Оба POST — Origin-гейт Router (D-P7-2), как у всех POST.
+        .post("/api/ask", {
+            let g = Arc::clone(&guard);
+            move |req| handle_ask_create(&g, req)
+        })
+        .post("/api/ask/resolve", {
+            let g = Arc::clone(&guard);
+            move |req| handle_ask_resolve(&g, req)
+        })
+}
+
+/// Ответ генератора харнеса: невалид/LLM недоступен — 400 `{error}` (как соседние
+/// 400 review/dict), конфликт файлов без force — 409 `{error, conflicts}`.
+fn harness_result<T: serde::Serialize>(
+    result: Result<T, crate::read::ApiError>,
+    ok_body: impl Fn(T) -> Value,
+) -> Result<Response, HttpError> {
+    match result {
+        Ok(value) => Ok(Response::json(200, &ok_body(value))),
+        Err(crate::read::ApiError::HarnessConflict(conflicts)) => Ok(Response::json(
+            409,
+            &json!({
+                "error": format!("файлы уже существуют (нужен force): {}", conflicts.join(", ")),
+                "conflicts": conflicts,
+            }),
+        )),
+        Err(crate::read::ApiError::Harness(message)) => {
+            Ok(Response::json(400, &json!({ "error": message })))
+        }
+        Err(err) => Err(HttpError::Internal(format!("генератор харнеса: {err}"))),
+    }
+}
+
+/// `POST /api/prompt-generate` {idea, kind?} → {prompt} (MVP; LLM недоступен — 400
+/// с причиной, в очередь ничего не ставится).
+fn handle_prompt_generate(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let idea = body.get("idea").and_then(Value::as_str).unwrap_or_default();
+    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("task");
+    harness_result(
+        f.generate_prompt(idea, kind),
+        |prompt| json!({ "prompt": prompt }),
+    )
+}
+
+/// `POST /api/harness-manifest` `{project_kind, skills[]}` → `{files:[{path,content}]}`.
+fn handle_harness_manifest(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let project_kind = body
+        .get("project_kind")
+        .and_then(Value::as_str)
+        .unwrap_or("generic");
+    let mut skills: Vec<String> = Vec::new();
+    if let Some(items) = body.get("skills").and_then(Value::as_array) {
+        for item in items {
+            let Some(name) = item.as_str() else {
+                return Ok(Response::json(
+                    400,
+                    &json!({ "error": "skills — массив строк с именами скиллов" }),
+                ));
+            };
+            skills.push(name.to_string());
+        }
+    }
+    harness_result(f.harness_manifest(project_kind, &skills), |files| {
+        json!({
+            "files": files
+                .iter()
+                .map(|(path, content)| json!({ "path": path, "content": content }))
+                .collect::<Vec<_>>(),
+        })
+    })
+}
+
+/// `POST /api/harness-apply` `{target_dir, files, force}` → `{written:[...]}`
+/// (запись только внутри `AiRoot` — песочница фасада; конфликт без `force` — 409).
+fn handle_harness_apply(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let target_dir = body
+        .get("target_dir")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let force = body.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let mut files: Vec<(String, String)> = Vec::new();
+    if let Some(items) = body.get("files").and_then(Value::as_array) {
+        for item in items {
+            match (
+                item.get("path").and_then(Value::as_str),
+                item.get("content").and_then(Value::as_str),
+            ) {
+                (Some(path), Some(content)) => {
+                    files.push((path.to_string(), content.to_string()));
+                }
+                _ => {
+                    return Ok(Response::json(
+                        400,
+                        &json!({ "error": "files — массив объектов {path, content}" }),
+                    ));
+                }
+            }
+        }
+    }
+    harness_result(
+        f.apply_harness(target_dir, &files, force),
+        |written| json!({ "written": written }),
+    )
 }
 
 /// `/api/refine/info?path=` — «Доработать» 3D: из чего сделан GLB и что советуем
@@ -734,6 +872,141 @@ fn handle_thumb(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
     ))
 }
 
+// ─────────────────────────────── HTTP-ask-канал (A2-минимум) ───────────────────────────────
+//
+// Схема (бэкенд; UI-промпт/CLI-poll — волна интегратора, гейт конкретных действий
+// политикой ask этот канал пока НЕ встраивает в /api/run и др.):
+//   POST /api/ask {actor?, action, args?}  → 202 {id, status:"pending", ...} (политика ask)
+//                                          → 200 {id:null, status:"approved"} (never)
+//                                          → 403 {error} (deny) / 400 (не protected) / 429 (кап)
+//   GET  /api/ask?id=                      → 200 снимок статуса / 404
+//   GET  /api/ask                          → 200 {pending:[...]} (список владельцу)
+//   POST /api/ask/resolve {id, decision}   → 200 снимок / 404 / 409 (уже решён/истёк)
+// Постановка НЕ ждёт решения (202 сразу): срок ожидания (120 с по умолчанию) больше
+// бюджета обработчика — синхронный poll-wait в handler-потоке дал бы 503.
+
+/// Снимок ask-запроса → JSON (форма [`PendingAsk`]).
+fn ask_json(ask: &PendingAsk) -> Result<Value, HttpError> {
+    serde_json::to_value(ask).map_err(|e| HttpError::Internal(format!("сериализация ask: {e}")))
+}
+
+/// `POST /api/ask` {actor?, action, args?} — поставить запрос разрешения (только
+/// защищённые действия [`is_protected`]; незащищённые — без канала, 400).
+fn handle_ask_create(guard: &Guard, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let action = body
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if action.is_empty() {
+        return Ok(Response::json(
+            400,
+            &json!({ "error": "action обязателен" }),
+        ));
+    }
+    if !is_protected(&action) {
+        return Ok(Response::json(
+            400,
+            &json!({ "error": format!("действие «{action}» не защищённое — канал ask не нужен") }),
+        ));
+    }
+    let actor = body
+        .get("actor")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .unwrap_or("http")
+        .to_owned();
+    let args = body.get("args").cloned().unwrap_or_else(|| json!({}));
+    match guard.policy() {
+        Policy::Deny => Ok(Response::json(
+            403,
+            &json!({ "error": Block::Denied.to_string(), "status": "denied" }),
+        )),
+        Policy::Never => Ok(Response::json(
+            200,
+            &json!({ "id": Value::Null, "status": "approved", "action": action }),
+        )),
+        Policy::Ask => match guard.create_pending("http", &actor, &action, &args) {
+            Ok(ask) => Ok(Response::json(202, &ask_json(&ask)?)),
+            Err(PendingError::Full) => Ok(Response::json(
+                429,
+                &json!({ "error": PendingError::Full.to_string() }),
+            )),
+            Err(err) => Err(HttpError::Internal(format!("ask: {err}"))),
+        },
+    }
+}
+
+/// `GET /api/ask?id=` — опрос статуса одного запроса; без id — список висящих
+/// (`{pending:[...]}`) для окна владельца. GET — как все GET без Origin-гейта (D-P7-2).
+fn handle_ask_status(guard: &Guard, req: &Request) -> Result<Response, HttpError> {
+    match query_param(req.query(), "id") {
+        Some(id) if !id.is_empty() => match guard.pending_ask(&id) {
+            Some(ask) => Ok(Response::json(200, &ask_json(&ask)?)),
+            None => Ok(Response::json(
+                404,
+                &json!({ "error": format!("запроса разрешения «{id}» нет"), "id": id }),
+            )),
+        },
+        _ => {
+            let pending: Result<Vec<Value>, HttpError> =
+                guard.list_pending_asks().iter().map(ask_json).collect();
+            Ok(Response::json(200, &json!({ "pending": pending? })))
+        }
+    }
+}
+
+/// `POST /api/ask/resolve` {id, decision:"allow"|"deny"} — решение владельца.
+/// Origin-гейт — Router (D-P7-2); окно владельца ходит с localhost-Origin allowlist.
+/// Истёкший запрос одобрить нельзя (409 + `expired`, fail-closed).
+fn handle_ask_resolve(guard: &Guard, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let id = body
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if id.is_empty() {
+        return Ok(Response::json(400, &json!({ "error": "id обязателен" })));
+    }
+    let allow = match body.get("decision").and_then(Value::as_str) {
+        Some("allow" | "approve" | "approved" | "yes") => true,
+        Some("deny" | "reject" | "denied" | "no") => false,
+        _ => {
+            return Ok(Response::json(
+                400,
+                &json!({ "error": "decision — allow или deny" }),
+            ));
+        }
+    };
+    match guard.resolve_pending("http", &id, allow) {
+        Ok(ask) => Ok(Response::json(200, &ask_json(&ask)?)),
+        Err(PendingError::NotFound) => Ok(Response::json(
+            404,
+            &json!({ "error": PendingError::NotFound.to_string(), "id": id }),
+        )),
+        Err(PendingError::AlreadyResolved(status)) => Ok(Response::json(
+            409,
+            &json!({
+                "error": PendingError::AlreadyResolved(status).to_string(),
+                "id": id,
+                "status": status.as_str(),
+            }),
+        )),
+        Err(PendingError::Expired) => Ok(Response::json(
+            409,
+            &json!({
+                "error": PendingError::Expired.to_string(),
+                "id": id,
+                "status": "expired",
+            }),
+        )),
+        Err(err) => Err(HttpError::Internal(format!("ask resolve: {err}"))),
+    }
+}
+
 /// Общая выдача файла: query `path` → песочница → байты + Content-Type по расширению.
 /// 404 — и вне песочницы, и нет файла (паритет Dashboard.cs:376–377: `File.Exists`-гейт
 /// в одном условии — оракула «путь существует, но вне песочницы» нет).
@@ -753,14 +1026,113 @@ fn serve_result_file(
         // Паритет C# `File.Exists(f)` (Dashboard.cs:376): нет файла или каталог → 404.
         return Err(HttpError::NotFound(path));
     }
+    // Range (A2/B): один диапазон `bytes=…` — seek+take только кусок (весь файл в
+    // память не читается); без Range — прежняя отдача целиком. Песочница выше — общая.
+    let size = std::fs::metadata(&full)
+        .map_err(|e| HttpError::Internal(format!("размер файла: {e}")))?
+        .len();
+    if let Some(range) = req.header("range") {
+        return serve_file_range(&full, size, range, cache_control);
+    }
     let body = std::fs::read(&full)
         .map_err(|e| HttpError::Internal(format!("не удалось прочитать файл: {e}")))?;
-    Ok(Response::bytes(
-        200,
-        content_type_for(&full),
-        cache_control,
-        body,
-    ))
+    Ok(
+        Response::bytes(200, content_type_for(&full), cache_control, body)
+            .with_header("Accept-Ranges", "bytes"),
+    )
+}
+
+/// Отдача одного диапазона файла: 206 + `Content-Range` (кусок — seek+take, не весь
+/// файл) либо 416 + `Content-Range: bytes */size` на невалидный/неудовлетворимый Range.
+fn serve_file_range(
+    full: &Path,
+    size: u64,
+    range: &str,
+    cache_control: &str,
+) -> Result<Response, HttpError> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Some((start, end)) = parse_range(range, size) else {
+        let body = serde_json::to_vec(&json!({
+            "error": format!("диапазон «{range}» вне файла или некорректен"),
+        }))
+        .unwrap_or_default();
+        return Ok(
+            Response::bytes(416, "application/json; charset=utf-8", "no-store", body)
+                .with_header("Content-Range", &format!("bytes */{size}"))
+                .with_header("Accept-Ranges", "bytes"),
+        );
+    };
+    let count = end - start + 1;
+    let mut file = std::fs::File::open(full)
+        .map_err(|e| HttpError::Internal(format!("не удалось открыть файл: {e}")))?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| HttpError::Internal(format!("позиционирование в файле: {e}")))?;
+    let mut body = Vec::new();
+    file.take(count)
+        .read_to_end(&mut body)
+        .map_err(|e| HttpError::Internal(format!("не удалось прочитать диапазон: {e}")))?;
+    if body.len() as u64 != count {
+        // Файл усох между metadata и чтением — честная ошибка вместо битого Content-Range.
+        return Err(HttpError::Internal(
+            "файл изменился во время чтения диапазона".to_owned(),
+        ));
+    }
+    Ok(
+        Response::bytes(206, content_type_for(full), cache_control, body)
+            .with_header("Content-Range", &format!("bytes {start}-{end}/{size}"))
+            .with_header("Accept-Ranges", "bytes"),
+    )
+}
+
+/// Разбор одного `Range: bytes=…` в включительные `(start, end)` для файла размером
+/// `size`: `start-end`, `start-` (открытый конец), `-suffix` (последние N байт).
+/// `None` — невалиден/неудовлетворим (→ 416): чужая единица, несколько диапазонов,
+/// нечисла, `end < start`, `start >= size`, суффикс 0, пустой файл.
+fn parse_range(raw: &str, size: u64) -> Option<(u64, u64)> {
+    let text = raw.trim();
+    let (unit, spec) = text.split_once('=')?;
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let spec = spec.trim();
+    if spec.contains(',') {
+        return None; // один диапазон (multi-range не поддержан — 416, не молча 200)
+    }
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() && b.is_empty() {
+        return None;
+    }
+    let number = |s: &str| -> Option<u64> {
+        if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u64>().ok()
+    };
+    if size == 0 {
+        return None; // пустой файл: удовлетворимого диапазона нет
+    }
+    if a.is_empty() {
+        let suffix = number(b)?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((size.saturating_sub(suffix), size - 1));
+    }
+    let start = number(a)?;
+    if start >= size {
+        return None;
+    }
+    let end = if b.is_empty() {
+        size - 1
+    } else {
+        let end = number(b)?;
+        if end < start {
+            return None;
+        }
+        end.min(size - 1) // конец за файлом — кламп по RFC, не 416
+    };
+    Some((start, end))
 }
 
 /// Content-Type по расширению — паритет Dashboard.cs:442–448 (расширение регистронезависимо —
@@ -829,6 +1201,13 @@ fn handle_run(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, 
         Err(ApiError::Settings(err)) => Err(HttpError::Internal(format!("настройки: {err}"))),
         Err(ApiError::Review(err)) => Err(HttpError::Internal(format!("сравнение: {err}"))),
         Err(ApiError::Dict(err)) => Err(HttpError::Internal(format!("словарь: {err}"))),
+        Err(ApiError::Harness(err)) => {
+            Err(HttpError::Internal(format!("генератор харнеса: {err}")))
+        }
+        Err(ApiError::HarnessConflict(conflicts)) => Err(HttpError::Internal(format!(
+            "генератор харнеса: файлы уже существуют: {}",
+            conflicts.join(", ")
+        ))),
     }
 }
 
@@ -1166,6 +1545,29 @@ mod tests {
         let mut reader = BufReader::new(&mut stream);
         let request =
             format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        reader
+            .get_mut()
+            .write_all(request.as_bytes())
+            .expect("запрос отправлен");
+        reader.get_mut().flush().expect("flush");
+        read_response(&mut reader)
+    }
+
+    /// GET с одним дополнительным заголовком (Range для /api/file).
+    fn get_with_header(
+        addr: SocketAddr,
+        path: &str,
+        name: &str,
+        value: &str,
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let mut stream = TcpStream::connect(addr).expect("соединение");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("таймаут");
+        let mut reader = BufReader::new(&mut stream);
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{name}: {value}\r\nConnection: close\r\n\r\n"
+        );
         reader
             .get_mut()
             .write_all(request.as_bytes())
@@ -1776,6 +2178,82 @@ mod tests {
     }
 
     #[test]
+    fn harness_endpoints_origin_gate_apply_and_conflict() {
+        // Генератор харнеса (MVP): Origin-гейт на трёх новых POST — Router (D-P7-2);
+        // манифест без скиллов → apply под AiRoot фикстуры → повтор без force = 409.
+        let f = Fixture::new("harness-http", "");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        for path in [
+            "/api/prompt-generate",
+            "/api/harness-manifest",
+            "/api/harness-apply",
+        ] {
+            assert_eq!(post(addr, path, None, b"{}").0, 403, "{path}: нет Origin");
+            assert_eq!(
+                post(addr, path, Some("http://evil.example"), b"{}").0,
+                403,
+                "{path}: чужой Origin"
+            );
+        }
+        // Пустая идея со своим Origin — гейт пройден, handler отвечает 400 (LLM не зовётся).
+        let (status, _, body) = post(addr, "/api/prompt-generate", Some(&orig), b"{}");
+        assert_eq!(
+            status,
+            400,
+            "пустая идея: {}",
+            String::from_utf8_lossy(&body)
+        );
+        // Манифест (generic, без скиллов) — три шаблонных файла.
+        let (status, _, body) = post(
+            addr,
+            "/api/harness-manifest",
+            Some(&orig),
+            br#"{"project_kind":"generic","skills":[]}"#,
+        );
+        assert_eq!(status, 200, "манифест: {}", String::from_utf8_lossy(&body));
+        let manifest = json_body(&body);
+        let files = manifest["files"].as_array().expect("files — массив");
+        assert_eq!(files.len(), 3, "AGENTS/README/verify без скиллов");
+        // Apply полученного манифеста под AiRoot фикстуры.
+        let apply_body = json!({
+            "target_dir": "harness-http-proj",
+            "files": manifest["files"],
+            "force": false,
+        })
+        .to_string();
+        let (status, _, body) = post(
+            addr,
+            "/api/harness-apply",
+            Some(&orig),
+            apply_body.as_bytes(),
+        );
+        assert_eq!(status, 200, "apply: {}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            json_body(&body)["written"]
+                .as_array()
+                .expect("written")
+                .len(),
+            3
+        );
+        // Повтор без force — 409 с конфликтами.
+        let (status, _, body) = post(
+            addr,
+            "/api/harness-apply",
+            Some(&orig),
+            apply_body.as_bytes(),
+        );
+        assert_eq!(status, 409, "конфликт: {}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            json_body(&body)["conflicts"]
+                .as_array()
+                .expect("conflicts")
+                .len(),
+            3
+        );
+    }
+
+    #[test]
     fn not_exposed_endpoints_give_405_and_404() {
         // Правило 4 (decisions:76–77; phase7_plan:15–17): owner-action эндпоинты НЕ
         // регистрируются → 405 (GET, whitelist Dashboard.cs:132) / 404 (POST,
@@ -1994,6 +2472,289 @@ mod tests {
         assert_eq!(body, b"{}", "ответ — пустой объект (Dashboard.cs:136)");
         // Без Origin — 403 (POST — D-P7-2; браузерный sendBeacon Origin шлёт).
         assert_eq!(post(addr, "/api/bye", None, b"bye").0, 403);
+    }
+
+    #[test]
+    fn ask_channel_pending_confirm_deny_and_origin_gate() {
+        // A2-минимум, живой контур: POST /api/ask → 202 pending; GET-опрос;
+        // POST /api/ask/resolve владельцем (Origin-гейт Router). Confirm → approved,
+        // deny → статус denied + повторный resolve 409; незащищённое действие — 400
+        // без канала. Действие при этом НЕ выполняется (канал — только бэкенд).
+        let f = Fixture::new("ask-http", "");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let ask_body = r#"{"actor":"tester","action":"run","args":{"text":"привет"}}"#.as_bytes();
+
+        // Origin-гейт на постановке и на resolve (нет/чужой — 403, гейт Router D-P7-2).
+        assert_eq!(post(addr, "/api/ask", None, ask_body).0, 403, "нет Origin");
+        assert_eq!(
+            post(addr, "/api/ask", Some("http://evil.example"), ask_body).0,
+            403,
+            "чужой Origin"
+        );
+        // Незащищённое действие — без канала (400).
+        let (status, _, body) = post(
+            addr,
+            "/api/ask",
+            Some(&orig),
+            br#"{"action":"queue_status","args":{}}"#,
+        );
+        assert_eq!(
+            status,
+            400,
+            "не protected: {}",
+            String::from_utf8_lossy(&body)
+        );
+        // Без action — 400.
+        assert_eq!(post(addr, "/api/ask", Some(&orig), b"{}").0, 400);
+
+        // Постановка: 202 pending + id; очередь не тронута (действие не выполняется).
+        let (status, _, body) = post(addr, "/api/ask", Some(&orig), ask_body);
+        assert_eq!(status, 202, "pending: {}", String::from_utf8_lossy(&body));
+        let created = json_body(&body);
+        assert_eq!(created["status"], "pending");
+        assert_eq!(created["action"], "run");
+        assert_eq!(created["actor"], "tester");
+        let id = created["id"].as_str().expect("id запроса").to_owned();
+
+        // GET-опрос статуса.
+        let (status, _, body) = get(addr, &format!("/api/ask?id={id}"));
+        assert_eq!(status, 200);
+        assert_eq!(json_body(&body)["status"], "pending");
+        // Список владельцу — запрос виден.
+        let (status, _, body) = get(addr, "/api/ask");
+        assert_eq!(status, 200);
+        let list = json_body(&body);
+        assert!(
+            list["pending"]
+                .as_array()
+                .expect("pending — массив")
+                .iter()
+                .any(|a| a["id"] == json!(id)),
+            "список содержит запрос: {list}"
+        );
+        // Неизвестный id — 404.
+        assert_eq!(get(addr, "/api/ask?id=ask-неттакого").0, 404);
+
+        // Resolve без Origin — 403 и НЕ решает запрос.
+        let resolve = format!(r#"{{"id":"{id}","decision":"allow"}}"#);
+        assert_eq!(
+            post(addr, "/api/ask/resolve", None, resolve.as_bytes()).0,
+            403,
+            "resolve без Origin"
+        );
+        let (_, _, body) = get(addr, &format!("/api/ask?id={id}"));
+        assert_eq!(
+            json_body(&body)["status"],
+            "pending",
+            "гейт не решил запрос"
+        );
+        // Плохой decision — 400.
+        let bad = format!(r#"{{"id":"{id}","decision":"может быть"}}"#);
+        assert_eq!(
+            post(addr, "/api/ask/resolve", Some(&orig), bad.as_bytes()).0,
+            400
+        );
+        // Confirm владельцем → approved; повторный resolve — 409 (решение не перетирается).
+        let (status, _, body) = post(addr, "/api/ask/resolve", Some(&orig), resolve.as_bytes());
+        assert_eq!(status, 200, "confirm: {}", String::from_utf8_lossy(&body));
+        assert_eq!(json_body(&body)["status"], "approved");
+        let (status, _, body) = post(
+            addr,
+            "/api/ask/resolve",
+            Some(&orig),
+            format!(r#"{{"id":"{id}","decision":"deny"}}"#).as_bytes(),
+        );
+        assert_eq!(
+            status,
+            409,
+            "повторный resolve: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(json_body(&body)["status"], "approved");
+
+        // Deny-ветка: новый запрос → отказ владельца → статус denied по опросу.
+        let (status, _, body) = post(addr, "/api/ask", Some(&orig), ask_body);
+        assert_eq!(status, 202);
+        let id2 = json_body(&body)["id"].as_str().expect("id 2").to_owned();
+        let deny = format!(r#"{{"id":"{id2}","decision":"deny"}}"#);
+        let (status, _, body) = post(addr, "/api/ask/resolve", Some(&orig), deny.as_bytes());
+        assert_eq!(status, 200);
+        assert_eq!(json_body(&body)["status"], "denied");
+        let (_, _, body) = get(addr, &format!("/api/ask?id={id2}"));
+        assert_eq!(json_body(&body)["status"], "denied", "опрос после отказа");
+
+        // Resolve неизвестного id — 404.
+        assert_eq!(
+            post(
+                addr,
+                "/api/ask/resolve",
+                Some(&orig),
+                r#"{"id":"ask-неттакого","decision":"allow"}"#.as_bytes()
+            )
+            .0,
+            404
+        );
+    }
+
+    #[test]
+    fn ask_channel_timeout_fail_closed_and_policies() {
+        // Истечение (срок 1 с из AcpPermissionTimeoutSec): опрос → expired, поздний
+        // confirm — 409 и статус не оживает (fail-closed). Политики: deny → 403 на
+        // постановке, never → 200 approved без pending.
+        let f = Fixture::new("ask-timeout", "\"AcpPermissionTimeoutSec\": 1");
+        let addr = f.spawn_server();
+        let orig = origin(addr, "localhost");
+        let (status, _, body) = post(
+            addr,
+            "/api/ask",
+            Some(&orig),
+            br#"{"action":"verify","args":{}}"#,
+        );
+        assert_eq!(status, 202, "pending: {}", String::from_utf8_lossy(&body));
+        let id = json_body(&body)["id"].as_str().expect("id").to_owned();
+        std::thread::sleep(Duration::from_millis(1300));
+        let (_, _, body) = get(addr, &format!("/api/ask?id={id}"));
+        assert_eq!(
+            json_body(&body)["status"],
+            "expired",
+            "без ответа — expired"
+        );
+        let (status, _, body) = post(
+            addr,
+            "/api/ask/resolve",
+            Some(&orig),
+            format!(r#"{{"id":"{id}","decision":"allow"}}"#).as_bytes(),
+        );
+        assert_eq!(
+            status,
+            409,
+            "поздний confirm: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(json_body(&body)["status"], "expired");
+        let (_, _, body) = get(addr, &format!("/api/ask?id={id}"));
+        assert_eq!(
+            json_body(&body)["status"],
+            "expired",
+            "поздний resolve не разрешил (fail-closed)"
+        );
+
+        // Политика deny: постановка защищённого действия — 403 сразу, pending нет.
+        let deny = Fixture::new("ask-deny", "\"ToolPolicy\": \"deny\"");
+        let addr = deny.spawn_server();
+        let (status, _, body) = post(
+            addr,
+            "/api/ask",
+            Some(&origin(addr, "localhost")),
+            br#"{"action":"run","args":{}}"#,
+        );
+        assert_eq!(status, 403, "deny: {}", String::from_utf8_lossy(&body));
+        let (_, _, body) = get(addr, "/api/ask");
+        assert_eq!(
+            json_body(&body)["pending"].as_array().map_or(0, Vec::len),
+            0,
+            "deny не создаёт pending"
+        );
+
+        // Политика never: канал не нужен — сразу approved, хранилище пусто.
+        let never = Fixture::new("ask-never", "\"ToolPolicy\": \"never\"");
+        let addr = never.spawn_server();
+        let (status, _, body) = post(
+            addr,
+            "/api/ask",
+            Some(&origin(addr, "localhost")),
+            br#"{"action":"run","args":{}}"#,
+        );
+        assert_eq!(status, 200, "never: {}", String::from_utf8_lossy(&body));
+        let v = json_body(&body);
+        assert_eq!(v["status"], "approved");
+        assert!(v["id"].is_null());
+    }
+
+    #[test]
+    fn file_range_partial_206_and_416() {
+        // B: /api/file Range — 206 кусок (seek+take) + Content-Range; открытый конец
+        // и суффикс; конец за файлом клампится; невалидный/вне файла — 416 с
+        // Content-Range: bytes */size. Песочница — до Range (вне — 404 даже с Range).
+        let f = Fixture::new("file-range", "");
+        let addr = f.spawn_server();
+        let file = f.settings.output_root().join("Videos/range.bin");
+        fs::create_dir_all(file.parent().expect("родитель")).expect("каталог");
+        fs::write(&file, b"0123456789ABCDEF").expect("файл (16 байт)");
+        let url = format!("/api/file?path={}", url_encode(&file.to_string_lossy()));
+
+        // Закрытый диапазон.
+        let (status, headers, body) = get_with_header(addr, &url, "Range", "bytes=4-9");
+        assert_eq!(status, 206, "диапазон: {}", String::from_utf8_lossy(&body));
+        assert_eq!(body, b"456789");
+        assert_eq!(header(&headers, "content-range"), Some("bytes 4-9/16"));
+        assert_eq!(header(&headers, "content-length"), Some("6"));
+        assert_eq!(header(&headers, "accept-ranges"), Some("bytes"));
+
+        // Открытый конец.
+        let (status, headers, body) = get_with_header(addr, &url, "Range", "bytes=10-");
+        assert_eq!(status, 206);
+        assert_eq!(body, b"ABCDEF");
+        assert_eq!(header(&headers, "content-range"), Some("bytes 10-15/16"));
+
+        // Суффикс (последние 4 байта) и кламп конца за файлом.
+        let (status, headers, body) = get_with_header(addr, &url, "Range", "bytes=-4");
+        assert_eq!(status, 206);
+        assert_eq!(body, b"CDEF");
+        assert_eq!(header(&headers, "content-range"), Some("bytes 12-15/16"));
+        let (status, headers, body) = get_with_header(addr, &url, "Range", "bytes=0-999");
+        assert_eq!(status, 206);
+        assert_eq!(body, b"0123456789ABCDEF");
+        assert_eq!(header(&headers, "content-range"), Some("bytes 0-15/16"));
+
+        // Неудовлетворимые/невалидные → 416 + Content-Range: bytes */16.
+        for bad in [
+            "bytes=16-20",
+            "bytes=9-4",
+            "bytes=garbage",
+            "items=0-1",
+            "bytes=0-1,3-4",
+            "bytes=-0",
+        ] {
+            let (status, headers, _) = get_with_header(addr, &url, "Range", bad);
+            assert_eq!(status, 416, "{bad}");
+            assert_eq!(
+                header(&headers, "content-range"),
+                Some("bytes */16"),
+                "{bad}"
+            );
+        }
+
+        // Без Range — прежние 200 + Accept-Ranges.
+        let (status, headers, body) = get(addr, &url);
+        assert_eq!(status, 200);
+        assert_eq!(body, b"0123456789ABCDEF");
+        assert_eq!(header(&headers, "accept-ranges"), Some("bytes"));
+
+        // Вне песочницы с Range — всё ещё 404 (песочница проверяется первой).
+        let outside = tmp_dir("file-range-outside");
+        let secret = outside.join("secret.bin");
+        fs::write(&secret, b"s3cr3t").expect("запись");
+        let out_url = format!("/api/file?path={}", url_encode(&secret.to_string_lossy()));
+        let (status, _, _) = get_with_header(addr, &out_url, "Range", "bytes=0-1");
+        assert_eq!(status, 404, "Range не обходит песочницу");
+
+        // Юнит парсера (границы без сети).
+        assert_eq!(parse_range("bytes=0-0", 16), Some((0, 0)));
+        assert_eq!(parse_range("bytes=15-", 16), Some((15, 15)));
+        assert_eq!(
+            parse_range("bytes=-99", 16),
+            Some((0, 15)),
+            "суффикс > файла"
+        );
+        assert_eq!(parse_range("bytes=0-1", 0), None, "пустой файл");
+        assert_eq!(parse_range("bytes= 3 - 5 ", 16), Some((3, 5)), "пробелы");
+        assert_eq!(
+            parse_range("BYTES=3-5", 16),
+            Some((3, 5)),
+            "единица регистронезависима"
+        );
     }
 
     #[test]

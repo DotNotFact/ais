@@ -106,14 +106,24 @@ impl VramGuard {
     }
 }
 
+/// `МиБ` в `ГБ` — паритет с C# `Health.cs:37` (`g.UsedMb / 1024.0`, `g.TotalMb / 1024.0`):
+/// вывод `nvidia-smi` отдаёт `МиБ`, и порог [`VramMutex`] сравнивается с `ГБ` именно в этой
+/// шкале.
+///
+/// Деление на 1000 смещало порог ~5 % (аудит 13.12.2026, report §2). НЕ путать
+/// с `/1e9` байт в `Comfy.cs:220` / `Llm.cs` — там источник в байтах, а здесь в `МиБ`.
+pub const MIB_PER_GB: f64 = 1024.0;
+
 /// Разбор вывода `nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits`
-/// (studio-media AGENTS.md:6): «used, total» в `МиБ` → (ГБ, ГБ). Деление на 1000 — десятичные
-/// ГБ как в C# (`/1e9` байт, Comfy.cs:220). Живой запуск `nvidia-smi` — волна студия
-/// процессов + SKIP «отложено до cutover» (чистое окружение).
+/// (studio-media AGENTS.md:6).
+///
+/// «used, total» в `МиБ` → (`ГБ`, `ГБ`) делением на [`MIB_PER_GB`]
+/// (паритет `Health.cs:37`). Живой запуск `nvidia-smi` — волна студия процессов +
+/// SKIP «отложено до cutover» (чистое окружение).
 #[must_use]
 pub fn parse_vram_csv(line: &str) -> Option<(f64, f64)> {
     let (used, total) = line.split_once(',')?;
     let used: f64 = used.trim().parse().ok()?;
     let total: f64 = total.trim().parse().ok()?;
-    Some((used / 1000.0, total / 1000.0))
+    Some((used / MIB_PER_GB, total / MIB_PER_GB))
 }

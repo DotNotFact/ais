@@ -253,6 +253,7 @@ struct Elo {
 
 /// Рейтинг викторины (`Ranking`, Reviews.cs:261–291): Эло K=32 старт 1000 по
 /// порядку `matches`; «both-bad» Эло не двигает, но считается игрой обоим.
+///
 /// Порядок: elo ↓, wins ↓, bothBad ↑. Только сыгравшие (>0 игр).
 #[must_use]
 pub fn ranking(doc: &Value) -> Value {

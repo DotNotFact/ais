@@ -409,6 +409,9 @@ impl McpServer {
     }
 
     /// `tools/call`: имя инструмента + аргументы → [`ToolResult`].
+    // Диспетчеризация по инструментам растёт с каждым мостом (A1 добавил две ветки);
+    // вынесение daemon-ветки в хелпер ломает байпас guard.record при ensure_daemon — allow с обоснованием.
+    #[allow(clippy::too_many_lines)]
     fn call(
         &self,
         params: &Value,
@@ -482,7 +485,8 @@ impl McpServer {
             "verify" => self.verify(args),
             "generate" | "queue_status" | "cancel" | "voices_list" | "voices_add"
             | "tts_prepare" | "dict_add" | "pc_health" | "whats_running" | "recent_files"
-            | "free_pc" | "review_create" | "review_result" => {
+            | "free_pc" | "review_create" | "review_result" | "prompt_generate"
+            | "harness_generate" => {
                 if let Err(why) = self.ensure_daemon() {
                     return Ok(ToolResult::error(why).json());
                 }
@@ -499,6 +503,8 @@ impl McpServer {
                     "free_pc" => self.free_pc(),
                     "review_create" => self.review_create(args),
                     "review_result" => self.review_result(args),
+                    "prompt_generate" => self.prompt_generate(args),
+                    "harness_generate" => self.harness_generate(args),
                     _ => self.cancel(args),
                 }
             }
@@ -970,6 +976,84 @@ impl McpServer {
         ))
     }
 
+    /// `prompt_generate` → POST `/api/prompt-generate` {idea, kind?} (MVP
+    /// harness-генератора A1, BACKLOG-FINAL): сырая идея → готовый промпт
+    /// текстом. В очередь ничего не ставится — дальше обычный путь студии.
+    /// Дописан сессией muse-ember-1.1 13.12.2026: диспетчеризация у savant
+    /// была готова, методов не было, дерево не компилировалось.
+    fn prompt_generate(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let idea = args
+            .get("idea")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if idea.is_empty() {
+            return Err("нужен аргумент idea — сырая идея или бриф словами".to_string());
+        }
+        let kind = args.get("kind").and_then(Value::as_str).unwrap_or("task");
+        let payload = json!({ "idea": idea, "kind": kind });
+        let (status, resp) = self
+            .api
+            .post_json("/api/prompt-generate", &payload)
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            let why = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("причина не указана");
+            return Err(format!("демон вернул HTTP {status}: {why}"));
+        }
+        match resp.get("prompt").and_then(Value::as_str) {
+            Some(prompt) if !prompt.is_empty() => Ok(prompt.to_string()),
+            _ => Err("демон вернул пустой промпт".to_string()),
+        }
+    }
+
+    /// `harness_generate` → POST `/api/harness-manifest`
+    /// `{project_kind?, skills[]}` (MVP harness-генератора A1): манифест
+    /// файлов harness-набора ТЕКСТОМ. Запись на диск (`/api/harness-apply`)
+    /// через MCP НЕ выставляется (`ASSUMPTIONS` savant по эскизу: apply —
+    /// только с явным действием владельца в UI/HTTP).
+    fn harness_generate(&self, args: &Map<String, Value>) -> Result<String, String> {
+        let project_kind = args
+            .get("project_kind")
+            .and_then(Value::as_str)
+            .unwrap_or("generic");
+        let skills = args
+            .get("skills")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let payload = json!({ "project_kind": project_kind, "skills": skills });
+        let (status, resp) = self
+            .api
+            .post_json("/api/harness-manifest", &payload)
+            .map_err(|err| format!("Ошибка: {err}"))?;
+        if status != 200 {
+            let why = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("причина не указана");
+            return Err(format!("демон вернул HTTP {status}: {why}"));
+        }
+        let Some(files) = resp.get("files").and_then(Value::as_array) else {
+            return Err("демон вернул манифест без списка файлов".to_string());
+        };
+        let mut out = String::new();
+        for file in files {
+            let path = file
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("(без пути)");
+            let content = file.get("content").and_then(Value::as_str).unwrap_or("");
+            let _ = write!(out, "=== {path} ===\n{content}\n");
+        }
+        if out.is_empty() {
+            return Err("манифест пуст: демон не вернул ни одного файла".to_string());
+        }
+        Ok(out)
+    }
+
     /// `review_result` → GET `/api/reviews` → решение владельца текстом (C# Mcp.cs:238–269).
     #[allow(clippy::too_many_lines)] // Дословный порт форматирования Mcp.cs:238–269: две ветки (items/pairs) — паритет текста.
     fn review_result(&self, args: &Map<String, Value>) -> Result<String, String> {
@@ -1434,6 +1518,29 @@ impl McpServer {
                 },
             },
             {
+                "name": "prompt_generate",
+                "description": "Генератор промптов AI Studio (MVP): превратить сырую идею/бриф словами в готовый промпт исполнителю по структуре «Цель / Контекст / Требования / Неясное». Только текст, в очередь ничего не ставит: дальше владелец ставит задачу обычным путём (▶ — кнопка владельца). kind: task (по умолчанию) | image.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "idea": { "type": "string", "description": "Сырая идея или бриф словами" },
+                        "kind": { "type": "string", "description": "task | image (по умолчанию task)" },
+                    },
+                    "required": ["idea"],
+                },
+            },
+            {
+                "name": "harness_generate",
+                "description": "Создать harness под проект (MVP): манифест файлов (AGENTS.md, правила, скиллы из канона) текстом. На диск через MCP НЕ пишется — применение только действием владельца в UI. project_kind: rust | cs | generic; skills — имена скиллов из канона studio-rs/.agents/skills (пусто — без скиллов).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "project_kind": { "type": "string", "description": "rust | cs | generic (по умолчанию generic)" },
+                        "skills": { "type": "array", "items": { "type": "string" }, "description": "Имена скиллов канона" },
+                    },
+                },
+            },
+            {
                 "name": "repo_snapshot",
                 "description": "Снимок репозитория студии (harness/hydrate.ps1 → harness/repo_snapshot.md): ветка/статус git, дерево, первая незакрытая задача. Только чтение, без аргументов.",
                 "inputSchema": { "type": "object", "properties": {} },
@@ -1869,10 +1976,12 @@ mod tests {
                 "free_pc",
                 "review_create",
                 "review_result",
+                "prompt_generate",
+                "harness_generate",
                 "repo_snapshot",
                 "verify"
             ],
-            "D-P7-5 (три) + голоса/словарь + волна 2 (пять) + free_pc (7.5, четырнадцать паритетных) + харнес 7.8 (два) = 15"
+            "D-P7-5 (три) + голоса/словарь + волна 2 (пять) + free_pc (7.5, четырнадцать паритетных) + prompt/harness_generate (A1 MVP, 13.12.2026) + харнес 7.8 (два) = 17"
         );
         let verify = tools
             .iter()

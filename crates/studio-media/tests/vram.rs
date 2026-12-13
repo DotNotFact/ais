@@ -88,9 +88,13 @@ fn vram_threshold_and_csv_parse() {
     assert!(m.needs_ollama_unload(14.41));
     assert!(m.needs_ollama_unload(15.9));
 
-    // «used, total» в МиБ → (ГБ, ГБ); деление на 1000 — десятичные ГБ как в C# (Comfy.cs:220).
-    assert_eq!(parse_vram_csv("15360, 16384"), Some((15.36, 16.384)));
-    assert_eq!(parse_vram_csv(" 100 , 200 "), Some((0.1, 0.2)));
+    // «used, total» в МиБ → (ГБ, ГБ); деление на 1024 — паритет с C# Health.cs:37
+    // (`UsedMb / 1024.0`); `/1e9` в Comfy.cs:220 — про байты, не про МиБ из nvidia-smi.
+    assert_eq!(parse_vram_csv("15360, 16384"), Some((15.0, 16.0)));
+    assert_eq!(
+        parse_vram_csv(" 100 , 200 "),
+        Some((0.097_656_25, 0.195_312_5))
+    );
     assert_eq!(parse_vram_csv("garbage"), None);
     assert_eq!(parse_vram_csv("1,2,3"), None);
 }

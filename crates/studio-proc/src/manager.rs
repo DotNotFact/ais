@@ -218,7 +218,9 @@ impl ProcessManager {
     ///
     /// # Errors
     ///
-    /// [`ProcError::Spawn`] — `CreateProcessW` отказал (путь/аргументы/права);
+    /// [`ProcError::Spawn`] — `CreateProcessW` отказал (путь/аргументы/права) или
+    /// `ResumeThread` не возобновил главный поток (приостановленный процесс добит —
+    /// «успешного» спауна с висящим ребёнком не бывает);
     /// [`ProcError::Assign`] — привязка к заданию отказала (процесс добит до
     /// выполнения инструкций — сирот не остаётся).
     pub fn spawn(&mut self, spec: &SpawnSpec) -> Result<ManagedChild, ProcError> {
@@ -283,9 +285,33 @@ impl ProcessManager {
             return Err(e);
         }
         // SAFETY: pi.hThread валиден (создан этим вызовом); ResumeThread возвращает
-        // предыдущий счётчик приостановок (0 — успех); дескриптор закрываем.
+        // предыдущий счётчик приостановок, при ошибке — (u32::MAX) и GetLastError.
+        let resume_result = unsafe { ResumeThread(pi.hThread) };
+        if resume_result == u32::MAX {
+            // Ошибка захватывается ДО любых дальнейших вызовов — они перезапишут
+            // last-error потока (стиль Spawn выше: program/code/reason).
+            let code = crate::error::last_error_code();
+            let reason = crate::error::last_error_reason();
+            // Rollback как в ветке Assign: процесс всё ещё приостановлен и уже в Job;
+            // добиваем его (terminate_suspended закрывает и hProcess) и закрываем
+            // поток — иначе «успешно» вернули бы висящего ребёнка вне учёта.
+            sys::terminate_suspended(pi.hProcess);
+            // SAFETY: дескриптор потока создан этим CreateProcessW, ещё не закрыт.
+            unsafe {
+                CloseHandle(pi.hThread);
+            }
+            return Err(ProcError::Spawn {
+                program: program.to_string(),
+                code,
+                reason: format!(
+                    "ResumeThread не возобновил главный поток процесса {}: {reason} — \
+                     приостановленный процесс остановлен, сирот не осталось",
+                    pi.dwProcessId
+                ),
+            });
+        }
+        // SAFETY: pi.hThread валиден и больше не нужен — закрываем один раз.
         unsafe {
-            ResumeThread(pi.hThread);
             CloseHandle(pi.hThread);
         }
         let child = ManagedChild {

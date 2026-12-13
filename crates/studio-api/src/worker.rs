@@ -436,7 +436,9 @@ fn telemetry_stamp() -> String {
 }
 
 /// Цикл демона: шаг воркера каждые 400 мс, пока задача не закончится (C# `QueueWorker`,
-/// Program.cs:336–345). Шаг сам берёт только runnable (--запущенная очередь/auto),
+/// Program.cs:336–345).
+///
+/// Шаг сам берёт только runnable (--запущенная очередь/auto),
 /// поэтому цикл безопасно крутится всегда: пустая очередь — дешёвый Idle.
 #[must_use]
 pub fn spawn_loop(facade: Arc<crate::read::ReadFacade>) -> std::thread::JoinHandle<()> {

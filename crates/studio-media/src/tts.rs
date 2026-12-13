@@ -71,7 +71,8 @@ pub fn voice_txt_path(runs_dir: &Path, stamp: &str, name: &str) -> PathBuf {
     runs_dir.join(format!("{stamp}_{name}_voice.txt"))
 }
 
-/// Командная строка запуска (Tts.cs:40–52, дословный порядок):
+/// Командная строка запуска (Tts.cs:40–52, дословный порядок).
+///
 /// `python -I <script> --file <txt> --topic <topic> --name <name> --takes <n>`
 /// \+ `r.TtsArgs` (с `{ai}` → `AiRoot`) \+ `j.VoiceArgs` \+ `--instruct <instruct>` (если
 /// непустая) \+ `--prep <stress>` (только inProc: `s.TtsPrep` и имя скрипта `tts_say.py`
@@ -128,6 +129,7 @@ pub fn build_command(
 
 /// Команда подготовки текста `tts_prep.py` (Tts.cs:113):
 /// `python -I <AiRoot>\tools\tts_prep.py --file <файл> --format <формат> --json <file.prep.json>`.
+///
 /// Запуск и таймаут 2 мин (Tts.cs:118, [`crate::config::MediaConfig::tts_prep_timeout_s`]) —
 /// studio-proc.
 #[must_use]
@@ -264,7 +266,9 @@ pub const fn zero_wav(files: usize, voice_lines: usize, txt_len: u64) -> bool {
 }
 
 /// Переименование `pNN.wav` → `{Name}_pNN.wav` (Tts.cs:76–84): по имени файла видно, чем
-/// и о чём он сделан. Файлы, уже имеющие своё имя (лаборатория голоса; `^p\d+\.wav$` без
+/// и о чём он сделан.
+///
+/// Файлы, уже имеющие своё имя (лаборатория голоса; `^p\d+\.wav$` без
 /// учёта регистра не совпадает), остаются как есть. Возвращает пары «было → станет»
 /// (переносит вызывающая сторона — `File.Move` с overwrite).
 #[must_use]

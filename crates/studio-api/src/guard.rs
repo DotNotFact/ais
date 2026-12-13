@@ -1,4 +1,6 @@
-//! Слой охраны вызовов (задача 7.9, фаза 7): watchdog повторов, разрешения
+//! Слой охраны вызовов (задача 7.9, фаза 7).
+//!
+//! Watchdog повторов, разрешения
 //! ask/never/deny и журнал аудита — ОДИН механизм для MCP, ACP и HTTP (решение 2026-12-06:
 //! «место — фасадный слой studio-api»; не путать с процессным watchdog studio-proc —
 //! там Job Objects и убийство процессов, здесь — решения по вызовам).
@@ -19,6 +21,13 @@
 //!   (mcp/acp/http), кто (имя клиента или id сессии), действие, хеш и начало аргументов,
 //!   исход. Инциденты watchdog — отдельный файл `incidents.jsonl` (его читает владелец).
 //!
+//! HTTP-ask-канал (A2-минимум, бэкенд): поверх политики `ask` — pending-хранилище
+//! ([`Guard::create_pending`]/[`Guard::pending_ask`]/[`Guard::resolve_pending`]):
+//! запрос с хешем+превью аргументов, срок — `acp_permission_timeout_sec`, по истечении —
+//! `expired` (fail-closed), кап [`MAX_PENDING_ASKS`]. HTTP-ручки — в `endpoints`
+//! (`/api/ask` + `/api/ask/resolve`); UI-промпт/CLI-poll и гейт конкретных действий —
+//! отдельная волна интегратора (здесь только канал, действия он не выполняет).
+//!
 //! Запись журнала — best-effort: сбой диска не должен ломать вызов (ошибка не
 //! возвращается — аудит вспомогателен, ответ клиенту важнее).
 
@@ -36,6 +45,14 @@ use studio_core::Settings;
 /// Сколько символов аргументов попадает в аудит (полные аргументы бывают длинными —
 /// промпты; хеш отличает вызовы, начало помогает человеку).
 const AUDIT_ARGS_PREFIX: usize = 200;
+
+/// Защитный кап одновременно висящих HTTP-ask-запросов (A2-минимум): без капа клиент
+/// мог бы забить хранилище запросами, на которые владелец никогда не ответит.
+///
+/// Отдельного
+/// ключа Settings под кап нет (территория волны A2 — guard/endpoints; срок ожидания —
+/// [`Settings::acp_permission_timeout_sec`]) — вынос капа в конфиг — волна интегратора (D-P7-8).
+pub const MAX_PENDING_ASKS: usize = 32;
 
 /// Опасные действия (тратят ресурсы владельца): имена действий у мостов.
 /// `generate`/`prompt`/`run` — постановка задачи (GPU ждёт ▶), `verify` — прогон харнеса
@@ -94,6 +111,93 @@ pub enum Block {
     NoAnswer,
 }
 
+/// Статус HTTP-ask-запроса (канал A2: pending → решение владельца либо истечение).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AskStatus {
+    /// Ждёт решения владельца.
+    Pending,
+    /// Владелец разрешил.
+    Approved,
+    /// Владелец отказал.
+    Denied,
+    /// Срок вышел без ответа — fail-closed (действие НЕ разрешено).
+    Expired,
+}
+
+impl AskStatus {
+    /// Строка для JSON/журнала.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+/// Снимок одного HTTP-ask-запроса (то, что видит клиент по опросу и владелец по resolve).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingAsk {
+    /// Id запроса (опрос/resolve — по нему).
+    pub id: String,
+    /// Кто просит (актор вызывающего канала; HTTP — из тела запроса, дефолт — вызывающий).
+    pub actor: String,
+    /// Защищённое действие ([`is_protected`]).
+    pub action: String,
+    /// Хеш вызова (имя + JSON аргументов, hex) — какой именно вызов одобряют.
+    pub args_hash: String,
+    /// Начало аргументов (превью для владельца; полные аргументы не хранятся).
+    pub args_preview: String,
+    /// Когда поставлен (мс от эпохи).
+    pub created_ms: u64,
+    /// Когда истекает без ответа (мс от эпохи) = created + срок из Settings.
+    pub expires_at_ms: u64,
+    /// Текущий статус.
+    pub status: AskStatus,
+}
+
+/// Внутренняя запись хранилища: снимок + дедлайн монотонных часов для истечения.
+#[derive(Debug, Clone)]
+struct PendingRecord {
+    ask: PendingAsk,
+    deadline: Instant,
+}
+
+/// Почему постановка/решение ask-запроса не выполнились.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingError {
+    /// Кап pending исчерпан ([`MAX_PENDING_ASKS`]) — новые запросы не принимаем.
+    Full,
+    /// Запроса с таким id нет (не было или уже вычищен после истечения).
+    NotFound,
+    /// Запрос уже решён (повторный resolve — 409 у канала).
+    AlreadyResolved(AskStatus),
+    /// Срок вышел: одобрить поздно, fail-closed (статус остаётся `expired`).
+    Expired,
+}
+
+impl fmt::Display for PendingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Full => write!(
+                f,
+                "слишком много ожидающих запросов разрешения (кап {MAX_PENDING_ASKS}) — подождите, пока владелец ответит на прежние"
+            ),
+            Self::NotFound => f.write_str("запроса разрешения с таким id нет"),
+            Self::AlreadyResolved(status) => {
+                write!(f, "запрос уже решён: {}", status.as_str())
+            }
+            Self::Expired => {
+                f.write_str("срок ожидания разрешения истёк — действие отклонено (fail-closed)")
+            }
+        }
+    }
+}
+
 impl fmt::Display for Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -125,6 +229,16 @@ pub struct Guard {
     logs: Option<PathBuf>,
     /// Сбои записи аудита/инцидентов (best-effort не молчит): виден в health-снимке.
     audit_failures: std::sync::atomic::AtomicU64,
+    /// Срок жизни HTTP-ask-запроса без ответа владельца (`Settings::acp_permission_timeout_sec`):
+    /// по истечении запрос `expired` — действие не разрешено (fail-closed, как ACP).
+    ask_timeout: Duration,
+    /// Кап одновременно висящих pending ([`MAX_PENDING_ASKS`] в проде; тесты — меньше).
+    pending_cap: usize,
+    /// HTTP-ask-хранилище: id → запись (pending + недавно решённые/истёкшие для опроса;
+    /// терминальные вычищаются при постановке, когда срок + ещё один срок позади).
+    pending: Mutex<HashMap<String, PendingRecord>>,
+    /// Последовательность для id ask-запросов (уникальность внутри процесса).
+    ask_seq: std::sync::atomic::AtomicU64,
 }
 
 impl Guard {
@@ -144,12 +258,47 @@ impl Guard {
             hits: Mutex::new(HashMap::new()),
             logs: Some(std::path::Path::new(&settings.ai_root).join("logs")),
             audit_failures: std::sync::atomic::AtomicU64::new(0),
+            // Срок ask — из Settings (≤0 → дефолт поля, как Limits::from_settings).
+            ask_timeout: Duration::from_secs(
+                u64::try_from(i64::from(settings.acp_permission_timeout_sec)).unwrap_or_else(
+                    |_| {
+                        u64::try_from(i64::from(Settings::default().acp_permission_timeout_sec))
+                            .unwrap_or(120)
+                    },
+                ),
+            ),
+            pending_cap: MAX_PENDING_ASKS,
+            pending: Mutex::new(HashMap::new()),
+            ask_seq: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
     /// Слой с явными параметрами (тесты; журналы — в `logs`, если задан).
     #[must_use]
     pub fn with(policy: Policy, limit: usize, window: Duration, logs: Option<PathBuf>) -> Self {
+        Self::with_pending(
+            policy,
+            limit,
+            window,
+            logs,
+            Duration::from_secs(
+                u64::try_from(i64::from(Settings::default().acp_permission_timeout_sec))
+                    .unwrap_or(120),
+            ),
+            MAX_PENDING_ASKS,
+        )
+    }
+
+    /// Слой с явными параметрами ask-канала (тесты: короткий срок, малый кап).
+    #[must_use]
+    pub fn with_pending(
+        policy: Policy,
+        limit: usize,
+        window: Duration,
+        logs: Option<PathBuf>,
+        ask_timeout: Duration,
+        pending_cap: usize,
+    ) -> Self {
         Self {
             policy,
             limit: limit.max(1),
@@ -157,6 +306,10 @@ impl Guard {
             hits: Mutex::new(HashMap::new()),
             logs,
             audit_failures: std::sync::atomic::AtomicU64::new(0),
+            ask_timeout,
+            pending_cap: pending_cap.max(1),
+            pending: Mutex::new(HashMap::new()),
+            ask_seq: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -170,6 +323,169 @@ impl Guard {
     #[must_use]
     pub fn needs_ask(&self, protected: bool) -> bool {
         protected && self.policy == Policy::Ask
+    }
+
+    /// Срок жизни pending-ask без ответа (из Settings / конструктора тестов).
+    #[must_use]
+    pub const fn ask_timeout(&self) -> Duration {
+        self.ask_timeout
+    }
+
+    /// Поставить HTTP-ask-запрос (канал A2): защита caller'а — `is_protected(action)` +
+    /// политика `ask` проверяются до вызова ([`Self::needs_ask`]); здесь — только
+    /// хранилище: кап pending, срок из [`Settings::acp_permission_timeout_sec`], аудит.
+    /// Полные аргументы НЕ храним — хеш + превью ([`args_preview`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PendingError::Full`] — кап исчерпан.
+    pub fn create_pending(
+        &self,
+        channel: &str,
+        actor: &str,
+        action: &str,
+        args: &Value,
+    ) -> Result<PendingAsk, PendingError> {
+        let now = Instant::now();
+        let created_ms = now_ms();
+        let snapshot = {
+            let mut pending = lock(&self.pending);
+            Self::sweep(&mut pending, now, self.ask_timeout);
+            let waiting = pending
+                .values()
+                .filter(|record| record.ask.status == AskStatus::Pending)
+                .count();
+            if waiting >= self.pending_cap {
+                return Err(PendingError::Full);
+            }
+            // Id: хеш (последовательность, время, актор, действие) — не угадывается
+            // соседним номером; уникальность дополнительно сверяем с картой.
+            let id = loop {
+                let seq = self
+                    .ask_seq
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut hasher = DefaultHasher::new();
+                seq.hash(&mut hasher);
+                created_ms.hash(&mut hasher);
+                actor.hash(&mut hasher);
+                action.hash(&mut hasher);
+                let candidate = format!("ask-{:016x}", hasher.finish());
+                if !pending.contains_key(&candidate) {
+                    break candidate;
+                }
+            };
+            let ask = PendingAsk {
+                id: id.clone(),
+                actor: actor.to_owned(),
+                action: action.to_owned(),
+                args_hash: format!("{:016x}", call_hash(action, args)),
+                args_preview: args_preview(args),
+                created_ms,
+                expires_at_ms: created_ms.saturating_add(
+                    u64::try_from(self.ask_timeout.as_millis()).unwrap_or(u64::MAX),
+                ),
+                status: AskStatus::Pending,
+            };
+            let deadline = now + self.ask_timeout;
+            pending.insert(
+                id,
+                PendingRecord {
+                    ask: ask.clone(),
+                    deadline,
+                },
+            );
+            ask
+        };
+        self.note(channel, actor, action, "ask_pending");
+        Ok(snapshot)
+    }
+
+    /// Снимок ask-запроса по id (опрос статуса): истёкший без ответа — `expired`
+    /// (переход фиксируется здесь же — resolve после срока его не одобрит).
+    #[must_use]
+    pub fn pending_ask(&self, id: &str) -> Option<PendingAsk> {
+        let mut pending = lock(&self.pending);
+        Self::sweep(&mut pending, Instant::now(), self.ask_timeout);
+        pending.get(id).map(|record| record.ask.clone())
+    }
+
+    /// Все висящие (`pending`) запросы — список для окна владельца (после sweep).
+    #[must_use]
+    pub fn list_pending_asks(&self) -> Vec<PendingAsk> {
+        let mut pending = lock(&self.pending);
+        Self::sweep(&mut pending, Instant::now(), self.ask_timeout);
+        let mut waiting: Vec<PendingAsk> = pending
+            .values()
+            .filter(|record| record.ask.status == AskStatus::Pending)
+            .map(|record| record.ask.clone())
+            .collect();
+        waiting.sort_by(|a, b| (a.created_ms, &a.id).cmp(&(b.created_ms, &b.id)));
+        waiting
+    }
+
+    /// Решение владельца по ask-запросу (`allow=true` — разрешить, иначе отказать).
+    /// Истёкший запрос одобрить нельзя (fail-closed): ошибка [`PendingError::Expired`],
+    /// статус не меняется.
+    ///
+    /// # Errors
+    ///
+    /// [`PendingError::NotFound`] / [`PendingError::AlreadyResolved`] / [`PendingError::Expired`].
+    pub fn resolve_pending(
+        &self,
+        channel: &str,
+        id: &str,
+        allow: bool,
+    ) -> Result<PendingAsk, PendingError> {
+        let outcome = {
+            let mut pending = lock(&self.pending);
+            Self::sweep(&mut pending, Instant::now(), self.ask_timeout);
+            let Some(record) = pending.get_mut(id) else {
+                return Err(PendingError::NotFound);
+            };
+            match record.ask.status {
+                AskStatus::Pending => {
+                    record.ask.status = if allow {
+                        AskStatus::Approved
+                    } else {
+                        AskStatus::Denied
+                    };
+                    Ok(record.ask.clone())
+                }
+                AskStatus::Expired => Err(PendingError::Expired),
+                resolved => Err(PendingError::AlreadyResolved(resolved)),
+            }
+        };
+        match &outcome {
+            Ok(ask) => self.note(
+                channel,
+                &ask.actor,
+                &ask.action,
+                if allow { "ask_approved" } else { "ask_denied" },
+            ),
+            Err(PendingError::Expired) => {
+                if let Some(ask) = self.pending_ask(id) {
+                    self.note(channel, &ask.actor, &ask.action, "ask_expired");
+                }
+            }
+            Err(_) => {}
+        }
+        outcome
+    }
+
+    /// Ленивая уборка хранилища под замком: pending за дедлайном → `expired`;
+    /// терминальные записи старше дедлайн + срок вычищаются (опрос по ним — `NotFound`,
+    /// хранилище не растёт безлимитно помимо капа pending).
+    fn sweep(pending: &mut HashMap<String, PendingRecord>, now: Instant, ask_timeout: Duration) {
+        pending.retain(|_, record| {
+            if record.ask.status == AskStatus::Pending && now >= record.deadline {
+                record.ask.status = AskStatus::Expired;
+            }
+            record.ask.status == AskStatus::Pending
+                || record
+                    .deadline
+                    .checked_add(ask_timeout)
+                    .is_none_or(|until| now < until)
+        });
     }
 
     /// Проверка вызова ДО выполнения: watchdog повторов и запрет политики.
@@ -482,6 +798,91 @@ mod tests {
         for action in ["queue_status", "repo_snapshot", "cancel"] {
             assert!(!is_protected(action), "{action} не опасен");
         }
+    }
+
+    #[test]
+    fn pending_ask_confirm_deny_expire_and_cap() {
+        // Канал A2 (юнит): pending → confirm/deny; срок вышел → expired и resolve поздно
+        // (fail-closed); кап pending не даёт хранить безлимит.
+        let guard = Guard::with_pending(
+            Policy::Ask,
+            100,
+            Duration::from_secs(60),
+            None,
+            Duration::from_millis(200),
+            2,
+        );
+        let args = json!({ "text": "задача" });
+        let first = guard
+            .create_pending("http", "tester", "run", &args)
+            .expect("pending 1");
+        assert_eq!(first.status, AskStatus::Pending);
+        assert_eq!(first.action, "run");
+        assert!(!first.args_hash.is_empty(), "хеш вызова в снимке");
+        assert!(
+            first.expires_at_ms > first.created_ms,
+            "срок из конструктора"
+        );
+
+        // Опрос до решения — pending; confirm → approved; повторный resolve — ошибка.
+        assert_eq!(
+            guard.pending_ask(&first.id).expect("запрос").status,
+            AskStatus::Pending
+        );
+        let approved = guard
+            .resolve_pending("http", &first.id, true)
+            .expect("confirm");
+        assert_eq!(approved.status, AskStatus::Approved);
+        assert_eq!(
+            guard.resolve_pending("http", &first.id, false),
+            Err(PendingError::AlreadyResolved(AskStatus::Approved)),
+            "повторное решение не перетирает первое"
+        );
+
+        // Отдельное deny-решение.
+        let second = guard
+            .create_pending("http", "tester", "run", &args)
+            .expect("pending 2");
+        assert_eq!(
+            guard
+                .resolve_pending("http", &second.id, false)
+                .expect("deny")
+                .status,
+            AskStatus::Denied
+        );
+
+        // Кап: два висящих — третий отклонён.
+        let a = guard.create_pending("http", "t", "run", &args).expect("a");
+        let _b = guard.create_pending("http", "t", "run", &args).expect("b");
+        assert_eq!(
+            guard.create_pending("http", "t", "run", &args),
+            Err(PendingError::Full),
+            "кап pending"
+        );
+        assert_eq!(guard.list_pending_asks().len(), 2, "список владельца — оба");
+
+        // Истечение: опрос переводит в expired, resolve поздно — fail-closed.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            guard.pending_ask(&a.id).expect("истёкший запрос").status,
+            AskStatus::Expired,
+            "без ответа за срок — expired"
+        );
+        assert_eq!(
+            guard.resolve_pending("http", &a.id, true),
+            Err(PendingError::Expired),
+            "поздний confirm не разрешает"
+        );
+        assert_eq!(
+            guard.pending_ask(&a.id).expect("статус").status,
+            AskStatus::Expired,
+            "статус не ожил после позднего resolve"
+        );
+        assert_eq!(guard.pending_ask("ask-нет-такого"), None, "неизвестный id");
+        assert_eq!(
+            guard.resolve_pending("http", "ask-нет-такого", true),
+            Err(PendingError::NotFound)
+        );
     }
 
     #[test]

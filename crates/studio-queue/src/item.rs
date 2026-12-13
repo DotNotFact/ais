@@ -17,6 +17,7 @@ pub const STATUS_ERROR: &str = "error";
 pub const STATUS_CANCELLED: &str = "cancelled";
 
 /// Один шаг многошаговой задачи (Queue.cs:5–25 `StepState`): имя, подпись, статус, деталь, файл.
+///
 /// NIT-8: derive `Serialize`/`Deserialize` убран — используются ручные `to_json`/`from_json`;
 /// случайное использование через derive молча потеряло бы file (#[serde(skip)]).
 #[derive(Debug, Clone, PartialEq)]

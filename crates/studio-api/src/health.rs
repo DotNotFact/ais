@@ -42,8 +42,10 @@ pub struct HealthProcess {
 pub const INCIDENTS_TAIL: usize = 5;
 
 /// Один инцидент watchdog из `<AiRoot>/logs/incidents.jsonl` (формат пишет
-/// [`crate::guard`]: `ts` мс от эпохи, `kind`, `channel`, `actor`, `action`,
-/// `count`, `windowSec`, `limit` — краткая причина срабатывания).
+/// [`crate::guard`]).
+///
+/// `ts` мс от эпохи, `kind`, `channel`, `actor`, `action`,
+/// `count`, `windowSec`, `limit` — краткая причина срабатывания.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IncidentEntry {
     /// Когда сработал watchdog, мс от эпохи.
@@ -103,7 +105,9 @@ pub struct IncidentsHealth {
 
 /// Прочитать хвост `<AiRoot>/logs/incidents.jsonl` (путь — [`crate::guard::logs_dir`]
 /// от `AiRoot` из настроек, НЕ хардкод и не `Settings::log_dir()` — у охраны свой
-/// каталог журналов). Файла нет / не читается → пустая сводка; битые строки
+/// каталог журналов).
+///
+/// Файла нет / не читается → пустая сводка; битые строки
 /// пропускаются (журнал дописывает живой процесс — хвост может быть недописан).
 #[must_use]
 pub fn read_incidents(ai_root: &str) -> IncidentsHealth {
@@ -225,7 +229,9 @@ fn gb(mb: u64) -> f64 {
 }
 
 /// Индикаторы по снимку и порогам настроек (Health.cs:35–113, тексты/пороги —
-/// дословно C#, числа — `health_*` из конфига). `queue_running` — флаг снимка
+/// дословно C#, числа — `health_*` из конфига).
+///
+/// `queue_running` — флаг снимка
 /// очереди (аналог `Live.Running`; в демоне без воркера всегда false).
 #[must_use]
 pub fn indicators(

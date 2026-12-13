@@ -17,6 +17,9 @@ pub struct Response {
     content_type: String,
     cache_control: String,
     body: Vec<u8>,
+    /// Дополнительные заголовки после стандартных (Range: `Content-Range`,
+    /// `Accept-Ranges` — задача A2/B; порядок — как добавлены).
+    extra_headers: Vec<(String, String)>,
 }
 
 impl Response {
@@ -34,6 +37,7 @@ impl Response {
             content_type: "application/json; charset=utf-8".to_owned(),
             cache_control: "no-store".to_owned(),
             body,
+            extra_headers: Vec::new(),
         }
     }
 
@@ -48,7 +52,15 @@ impl Response {
             content_type: content_type.to_owned(),
             cache_control: cache_control.to_owned(),
             body,
+            extra_headers: Vec::new(),
         }
+    }
+
+    /// Добавить заголовок ответа (Range-ответы 206/416: `Content-Range`; `Accept-Ranges`).
+    #[must_use]
+    pub fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.extra_headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 
     /// Error-ответ `{"error": "..."}` (паритет C# — Dashboard.cs:389,398).
@@ -82,12 +94,22 @@ impl Response {
         keep_alive: bool,
     ) -> std::io::Result<()> {
         let connection = if keep_alive { "keep-alive" } else { "close" };
+        let mut extra = String::new();
+        for (name, value) in &self.extra_headers {
+            // Заголовки ставят только свои обработчики (значения без CRLF — вход
+            // валидируется вызывающим: размер/диапазон — числа, инъекции нет).
+            extra.push_str(name);
+            extra.push_str(": ");
+            extra.push_str(value);
+            extra.push_str("\r\n");
+        }
         write!(
             writer,
             "HTTP/1.1 {} {}\r\n\
              Content-Type: {}\r\n\
              Content-Length: {}\r\n\
              Cache-Control: {}\r\n\
+             {}\
              Connection: {}\r\n\
              \r\n",
             self.status,
@@ -95,6 +117,7 @@ impl Response {
             self.content_type,
             self.body.len(),
             self.cache_control,
+            extra,
             connection,
         )?;
         writer.write_all(&self.body)?;
@@ -114,7 +137,9 @@ const fn reason_phrase(status: u16) -> &'static str {
     match status {
         200 => "OK",
         201 => "Created",
+        202 => "Accepted",
         204 => "No Content",
+        206 => "Partial Content",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -122,6 +147,7 @@ const fn reason_phrase(status: u16) -> &'static str {
         408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",

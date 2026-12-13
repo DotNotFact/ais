@@ -263,7 +263,9 @@ pub fn state(reg: &ProjectRegistry) -> State {
 }
 
 /// C# `Find` (Projects.cs:68–73): пустое/пробельное → `None`; первое совпадение по `id` или
-/// `name`. Регистр: Unicode-lowercase с обеих сторон (как `topicMatch` в [`resolve`]);
+/// `name`.
+///
+/// Регистр: Unicode-lowercase с обеих сторон (как `topicMatch` в [`resolve`]);
 /// C# `OrdinalIgnoreCase` ближе, но не равен в экзотике (отклонение 3).
 #[must_use]
 pub fn find<'a>(reg: &'a ProjectRegistry, id_or_name: &str) -> Option<&'a Project> {
@@ -276,7 +278,9 @@ pub fn find<'a>(reg: &'a ProjectRegistry, id_or_name: &str) -> Option<&'a Projec
         .find(|p| p.id.to_lowercase() == needle || p.name.to_lowercase() == needle)
 }
 
-/// Проект задачи (C# `Resolve`, Projects.cs:76–84): явный id/имя → по подстроке темы
+/// Проект задачи (C# `Resolve`, Projects.cs:76–84).
+///
+/// Явный id/имя → по подстроке темы
 /// (`topicMatch`, регистронезависимо — как `topic.to_lowercase().contains` в 3.2, `build_job.rs`)
 /// → активный ([`active_id`]) → первый. Никогда не пуст: реестр пуст → Seed general
 /// (C#: Projects.cs:83 `Seed(s)["projects"]![0]`).
@@ -370,7 +374,9 @@ pub fn default_voice_of<'a>(reg: &'a ProjectRegistry, project_id: Option<&str>) 
 }
 
 /// C# `BrandFile` (Projects.cs:94–95): файл правил бренда проекта — `clean=true` для брифа
-/// (`brandBriefFile`), иначе для генераторов (`brandGenFile`). Нет файла на диске или поле
+/// (`brandBriefFile`), иначе для генераторов (`brandGenFile`).
+///
+/// Нет файла на диске или поле
 /// пусто → `None` (правил бренда нет). Существование — [`FsFacts`] (факт диска параметром,
 /// образец 3.2).
 #[must_use]
@@ -431,7 +437,9 @@ pub fn prompt_path<F: FsFacts + ?Sized>(
 }
 
 /// C# `Roots` (Projects.cs:106–113): корни, внутри которых окно разрешает показывать и
-/// открывать файлы (Dashboard.cs:403 `InRoots`): общая `OutputRoot` + непустые `outputRoot`
+/// открывать файлы (Dashboard.cs:403 `InRoots`).
+///
+/// Общая `OutputRoot` + непустые `outputRoot`
 /// проектов, без дублей (C# `OrdinalIgnoreCase` — здесь ASCII-фолдинг, отклонение 3).
 ///
 /// `folder` проектов НЕ входит: корни песочницы входных файлов (`InProject`, Program.cs:221–223)
@@ -449,7 +457,9 @@ pub fn roots(s: &Settings, reg: &ProjectRegistry) -> Vec<String> {
 }
 
 /// Тело запроса Add/Update (C# `JsonObject b` из окна — Dashboard.cs:184–185): присутствие
-/// поля = `Some`. Типизированное тело: неизвестные ключи игнорируются, явный `null` неотличим
+/// поля = `Some`.
+///
+/// Типизированное тело: неизвестные ключи игнорируются, явный `null` неотличим
 /// от отсутствия (отклонение 6).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -468,7 +478,9 @@ pub struct ProjectBody {
 }
 
 /// `topicMatch` в теле запроса: массив строк или строка через `,`/`;`/перенос (C# `NormMatch`,
-/// Projects.cs:154–160: `JsonArray` или `ToString().Split`). Число/bool — ошибка разбора
+/// Projects.cs:154–160: `JsonArray` или `ToString().Split`).
+///
+/// Число/bool — ошибка разбора
 /// (C# сделал бы `ToString()`; отклонение 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -553,7 +565,9 @@ fn validate(s: &Settings, body: &ProjectBody, is_new: bool) -> Result<(), Projec
     Ok(())
 }
 
-/// Добавить проект (C# `Add`, Projects.cs:137–152): валидация → проверка дубля по имени/id →
+/// Добавить проект (C# `Add`, Projects.cs:137–152).
+///
+/// Валидация → проверка дубля по имени/id →
 /// slug (строчные буквы/цифры, остальное `-`, `Trim('-')`, пусто → «project»; коллизии —
 /// `slug-2`, `slug-3`, …) → запись в реестр. Возвращает (новый реестр, id).
 ///
@@ -613,7 +627,9 @@ pub fn add(
 
 /// Обновить проект (C# `Update`, Projects.cs:162–171): валидация (имя — только если пришло) →
 /// поиск по `id` ТОЧНЫМ сравнением (регистрозависимо, C# `==`) → применение только присутствующих
-/// полей. Дубль имени НЕ проверяется (паритет: C# Update не зовёт Find).
+/// полей.
+///
+/// Дубль имени НЕ проверяется (паритет: C# Update не зовёт Find).
 ///
 /// # Errors
 ///
@@ -683,7 +699,9 @@ pub fn activate(reg: &ProjectRegistry, id: &str) -> Result<ProjectRegistry, Proj
 }
 
 /// Убрать запись из реестра (C# `Delete`, Projects.cs:183–194): папки и файлы проекта не
-/// трогаются. Порядок проверок дословно: существование (`id` точное сравнение) → защита
+/// трогаются.
+///
+/// Порядок проверок дословно: существование (`id` точное сравнение) → защита
 /// «Общего» → `in_use` (живые задачи очереди — Dashboard.cs:188). Если удалённый был активен —
 /// `active` → «general».
 ///

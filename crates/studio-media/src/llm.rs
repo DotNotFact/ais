@@ -1,6 +1,7 @@
 //! Переписчик текста через Ollama (Llm.cs, 130 строк; parity-map:112) или — Rust-расширение —
-//! через OpenAI-совместимый локальный сервер (llama.cpp владельца, `/v1/chat/completions`);
-//! бэкенд выбирает `MediaConfig::llm_backend` (собирается из `Settings::llm_backend`).
+//! через OpenAI-совместимый локальный сервер (llama.cpp владельца, `/v1/chat/completions`).
+//!
+//! Бэкенд выбирает `MediaConfig::llm_backend` (собирается из `Settings::llm_backend`).
 //!
 //! Модель и температура — из [`studio_core::Settings`] (`llm_model` = `gemma4:12b`,
 //! `llm_temperature` = 0.4; Settings.cs:12–14). «Веб-режим» (буфер обмена, Llm.cs:97–98) —
@@ -24,7 +25,9 @@ use crate::config::{
 use crate::http::{HttpClient, HttpError, StreamResponse};
 use crate::ws::base64_encode;
 
-/// Ошибки адаптера переписчика (Ollama / OpenAI-compatible). Тексты Ollama — дословно C#
+/// Ошибки адаптера переписчика (Ollama / OpenAI-compatible).
+///
+/// Тексты Ollama — дословно C#
 /// (якоря в вариантах); вариант [`Ollama`](Self::Ollama) переиспользуется и OpenAI-веткой
 /// (существующий тип, новый не заводим).
 #[derive(Debug, Error)]

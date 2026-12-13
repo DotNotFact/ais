@@ -30,17 +30,12 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Map, Value};
 
+use studio_core::Settings;
 use studio_core::load::{BrokenEntry, load_recipes};
-use studio_core::recipe::{Engine, Recipe, resolve_recipe_path};
-use studio_core::sandbox::{FsFacts, Project, Sandbox, full_path};
-use studio_core::{BuildContext, BuildError, BuildRequest, FileTexts, Settings, build_job};
-use studio_queue::RestoreResult;
+use studio_core::recipe::{Engine, Recipe};
+use studio_core::sandbox::full_path;
 
 use crate::client::{Client, ClientError, ensure_daemon};
-
-/// Строчный лимит глубины ссылок (симлинк/junction): структурная защита от циклов,
-/// не число студии (AGENTS.md «числа из конфига» — про порты/таймауты/пороги).
-const MAX_LINK_DEPTH: usize = 32;
 
 /// Шаг опроса `/api/queue` в follow-цикле `--wait` — паритет C# Program.cs:1431 (2 с).
 /// В тестах — 50 мс: иначе тест follow-цикла ждёт секундами.
@@ -65,46 +60,6 @@ pub struct MakeOutcome {
     pub exit: i32,
     pub stdout: Vec<String>,
     pub stderr: Vec<String>,
-}
-
-/// Факты ФС на реальном диске (C#: `File.Exists`; `File.ResolveLinkTarget(full, true)`
-/// — Program.cs:218–219; parity-map:62).
-struct DiskFacts;
-
-impl FsFacts for DiskFacts {
-    fn exists(&self, path: &Path) -> bool {
-        // C# File.Exists: false при любой ошибке (нет файла, нет доступа) — так же и здесь.
-        path.exists()
-    }
-
-    fn resolve_link_target(&self, path: &Path) -> Option<PathBuf> {
-        // C#: конечная цель ссылки (симлинк/junction — реперс-точка); нет файла или не
-        // ссылка → None («проверяем как есть», Program.cs:219 catch).
-        let mut cur = path.to_path_buf();
-        for _ in 0..MAX_LINK_DEPTH {
-            let Ok(target) = std::fs::read_link(&cur) else {
-                // Не реперс-точка (или нет доступа) — C# catch → «проверяем как есть».
-                return None;
-            };
-            cur = if target.is_absolute() {
-                target
-            } else {
-                cur.parent().unwrap_or_else(|| Path::new(".")).join(target)
-            };
-        }
-        // Циклическая цепочка — конечной цели нет (C# ResolveLinkTarget бросил бы;
-        // здесь — «как есть»: безопасный отказ от подмены пути).
-        None
-    }
-}
-
-/// Текст входного файла (C#: `File.ReadAllText`, Program.cs:253/269) — реальный диск.
-struct DiskTexts;
-
-impl FileTexts for DiskTexts {
-    fn read_text(&self, path: &Path) -> Result<String, BuildError> {
-        Ok(std::fs::read_to_string(path)?)
-    }
 }
 
 /// `make` из `main`: `args` — аргументы ПОСЛЕ слова `make` (C# `Cli(args[1..])`,
@@ -505,150 +460,6 @@ fn follow(api: &Client, id: &str, out: &mut MakeOutcome) -> Result<bool> {
     }
 }
 
-/// Восстановление Job из payload при `JobQueue.Load` (Queue.cs:73/89 builder — C# передаёт
-/// `BuildJob`). Err → error-карточка (Queue.cs:106; parity-map:38,50).
-pub fn restore_job(v: &Value, s: &Settings, recipes: &[Recipe]) -> RestoreResult {
-    let Some(obj) = v.as_object() else {
-        return Err("payload — не объект".to_string());
-    };
-    let req = build_request_from_payload(obj);
-    let r = req
-        .recipe
-        .as_deref()
-        .and_then(|k| recipes.iter().find(|x| x.key == k));
-    let existing = existing_files(&req, r);
-    let facts = DiskFacts;
-    let texts = DiskTexts;
-    let projects: [Project; 0] = [];
-    let output_root = s.output_root().to_string_lossy().into_owned();
-    let sandbox = Sandbox {
-        facts: &facts,
-        ai_root: &s.ai_root,
-        projects: &projects,
-    };
-    let ctx = build_ctx(recipes, &sandbox, &existing, s.default_count, &output_root);
-    build_job(&ctx, &texts, &req).map_err(|e| e.to_string())
-}
-
-/// [`BuildContext`] на реальном диске (песочница живая: `AiRoot` + факты файлов).
-const fn build_ctx<'a>(
-    recipes: &'a [Recipe],
-    sandbox: &'a Sandbox<'a, DiskFacts>,
-    existing: &'a [PathBuf],
-    default_count: i32,
-    output_root: &'a str,
-) -> BuildContext<'a, DiskFacts> {
-    BuildContext {
-        recipes,
-        sandbox,
-        // Реестр проектов (ProjectEntry + topicMatch) — отложен (TODO 3.5).
-        projects: &[],
-        active_project: None,
-        // Снимок object_info ComfyUI — нет (ComfyUI не запускаем; плагин-гейт честно
-        // ответит «нет object_info.json», Program.cs:239–240).
-        object_info: None,
-        existing_files: existing,
-        default_count,
-        output_root,
-    }
-}
-
-/// Файлы, которые «есть» на диске, для гейтов `BuildJob` (C#: `File.Exists` внутри
-/// Program.cs:233/243/251/266/290 — studio-core получает факты параметром, у. 3.2):
-/// promptFile/textFile/extraFile/image + файлы плагина, если рецепт плагинный
-/// (Recipes.cs:109/159–166 — относительные пути от папки плагина).
-fn existing_files(req: &BuildRequest, r: Option<&Recipe>) -> Vec<PathBuf> {
-    let mut cand: Vec<String> = Vec::new();
-    for p in [
-        req.prompt_file.as_deref(),
-        req.text_file.as_deref(),
-        req.extra_file.as_deref(),
-        req.image.as_deref(),
-        req.raw_mesh.as_deref(),
-    ] {
-        if let Some(p) = nonempty(p.unwrap_or("")) {
-            cand.push(p.to_string());
-        }
-    }
-    if let Some(r) = r {
-        if let Some(dir) = r.plugin_dir.as_deref() {
-            let base = PathBuf::from(dir);
-            // Файлы графов/скриптов (plugin_problems, build_job.rs): Resolve(path, pluginDir).
-            for path in [
-                r.workflow.as_deref(),
-                r.workflow_with_image.as_deref(),
-                r.image_workflow.as_deref(),
-                r.post_script.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                cand.push(
-                    resolve_recipe_path(path, &base)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            }
-            // Промпты: у плагина путь от папки плагина; абсолютный — как есть (Recipes.cs:159–166).
-            for path in [r.prompt.as_deref(), r.prompt_with_image.as_deref()]
-                .into_iter()
-                .flatten()
-            {
-                let full = if Path::new(path).is_absolute() {
-                    PathBuf::from(path)
-                } else {
-                    resolve_recipe_path(path, &base)
-                };
-                cand.push(full.to_string_lossy().into_owned());
-            }
-        }
-    }
-    cand.into_iter()
-        .filter(|p| Path::new(p).exists())
-        .map(PathBuf::from)
-        .collect()
-}
-
-/// `BuildRequest` из payload — как `BuildJob` читает `JsonObject b` (Program.cs:206–234):
-/// строки → `as_str`, числа → `as_i64` (нечисловой/отсутствующий ключ → None → дефолт
-/// studio-core, C# `Int(k, d)`), bool → `as_bool`.
-fn build_request_from_payload(b: &Map<String, Value>) -> BuildRequest {
-    let s = |k: &str| b.get(k).and_then(Value::as_str).map(str::to_string);
-    let n = |k: &str| {
-        b.get(k)
-            .and_then(Value::as_i64)
-            .and_then(|v| i32::try_from(v).ok())
-    };
-    BuildRequest {
-        recipe: s("recipe"),
-        topic: s("topic"),
-        aspect: s("aspect"),
-        count: n("count"),
-        duration: n("duration"),
-        takes: n("takes"),
-        detail: s("detail"),
-        size_cm: b.get("sizeCm").and_then(Value::as_f64),
-        raw_mesh: s("rawMesh"),
-        refine: b.get("refine").and_then(Value::as_bool),
-        brand: b.get("brand").and_then(Value::as_bool),
-        text: s("text"),
-        image: s("image"),
-        seed: b.get("seed").and_then(Value::as_i64),
-        voice: s("voice"),
-        prompt_file: s("promptFile"),
-        text_file: s("textFile"),
-        name: s("name"),
-        project: s("project"),
-        extra_file: s("extraFile"),
-        extra: s("extra"),
-        min_scenes: n("minScenes"),
-        max_scenes: n("maxScenes"),
-        project_id: s("projectId"),
-        vary: n("vary"),
-        force: b.get("force").and_then(Value::as_bool),
-    }
-}
-
 /// C#: `Opt(k, d)` (Program.cs:1321): первое вхождение ключа, значение — следующий аргумент,
 /// иначе дефолт (ключ последний — тоже дефолт).
 fn opt_val<'a>(args: &'a [String], key: &str, default: &'a str) -> &'a str {
@@ -822,12 +633,12 @@ mod tests {
                     serde_json::to_string_pretty(&s).expect("json"),
                 )
                 .expect("settings.json с DaemonPort");
-                let (recipes, _broken) = super::load_recipes_from_disk(&s);
                 let queue = Arc::new(JobQueue::default_with_file(s.queue_file()));
+                // Восстановление — фасадным путём, как демон (daemon.rs prepare).
+                let facade = Arc::new(ReadFacade::open(s.clone(), Arc::clone(&queue)));
                 queue
-                    .load(&|v: &Value| super::restore_job(v, &s, &recipes))
+                    .load(&|v: &Value| facade.restore(v))
                     .expect("queue.load");
-                let facade = Arc::new(ReadFacade::open(s.clone(), queue));
                 if let Ok(server) = HttpServer::bind(s.daemon_port, endpoints::router(&facade), &s)
                 {
                     server.spawn().expect("поток сервера");

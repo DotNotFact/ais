@@ -167,14 +167,18 @@ pub struct PanelBezel;
 pub struct Card;
 
 /// Кнопка: глянцевый пластик — день белый, ночь графитовый
-/// (`RUST-STUDIO-ПРОМПТ.md:188`; `Котик.txt:3`). Mapping «белый/графитовый»
+/// (`RUST-STUDIO-ПРОМПТ.md:188`; `Котик.txt:3`).
+///
+/// Mapping «белый/графитовый»
 /// на токены в спецификации не задан (UNKNOWN в отчёте); resolved-цвет —
 /// `palette.surface`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Button;
 
 /// Pill-switch: bezel-переключатель темы (`RUST-STUDIO-ПРОМПТ.md:188`, `:217`;
-/// `Котик.txt:3` — pill-shaped switch in a moulded bezel). Роль slider и
+/// `Котик.txt:3` — pill-shaped switch in a moulded bezel).
+///
+/// Роль slider и
 /// клавиатура (стрелки/Home/End/Space/Enter, `Котик.txt:12`) — phase 6 UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct PillSwitch;

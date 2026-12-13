@@ -1,6 +1,8 @@
 //! Библиотека голосов владельца — чистая часть C# `Voices.cs`:
 //! модель голоса (`app\voices\<id>.json`), аргументы движка (`Args`),
-//! дедупликация (`FindSame`) и slug-id. Файловый CRUD — вызывающая сторона
+//! дедупликация (`FindSame`) и slug-id.
+//!
+//! Файловый CRUD — вызывающая сторона
 //! (studio-api): core без I/O кроме settings.
 
 use serde::{Deserialize, Serialize};

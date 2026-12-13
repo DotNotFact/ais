@@ -89,7 +89,9 @@ pub fn gpu_summary(cfg: &ProcConfig) -> GpuSnapshot {
 }
 
 /// Разбор строки `memory.used,memory.total,utilization.gpu,temperature.gpu,clocks_throttle_reasons.active`
-/// (Health.cs:214–220). Троттлинг: `(reasons & ~0x5) != 0` (0x1 простой и 0x4 настройка — не беда).
+/// (Health.cs:214–220).
+///
+/// Троттлинг: `(reasons & ~0x5) != 0` (0x1 простой и 0x4 настройка — не беда).
 /// Старый 3-полевой формат — температура 0, без троттлинга (совместимость тестов).
 #[must_use]
 pub fn parse_gpu_line(line: &str) -> Option<GpuSnapshot> {

@@ -197,7 +197,7 @@ impl MediaEngineSink {
             match outcome {
                 Ok(got) => {
                     for source in got {
-                        files.push(self.copy_to_output(&source, job));
+                        files.push(self.copy_to_output(&source, job)?);
                     }
                 }
                 Err(err) => {
@@ -212,7 +212,12 @@ impl MediaEngineSink {
         Ok(files)
     }
 
-    fn run_tts(&self, job: &BuiltJob, rewritten: &Rewritten) -> Result<Vec<PathBuf>, String> {
+    fn run_tts(
+        &self,
+        job: &BuiltJob,
+        rewritten: &Rewritten,
+        progress: &(dyn Fn(i64, &str, f64) + Sync),
+    ) -> Result<Vec<PathBuf>, String> {
         let lines = if rewritten.voice_lines.is_empty() {
             split_lines(&job.idea)
         } else {
@@ -266,7 +271,7 @@ impl MediaEngineSink {
             self.settings.tts_prep,
         );
         let (files, stderr_tail) =
-            run_and_collect_wav(&args, self.cfg.tts_prep_timeout_s.max(600))?;
+            run_and_collect_wav(&args, self.cfg.tts_prep_timeout_s.max(600), progress)?;
         let txt_len = lines
             .iter()
             .map(|l| u64::try_from(l.len()).unwrap_or(u64::MAX))
@@ -283,28 +288,29 @@ impl MediaEngineSink {
             ));
         }
         if job.output_root.is_some() {
-            return Ok(files
-                .iter()
-                .map(|source| self.copy_to_output(source, job))
-                .collect());
+            let mut copied = Vec::with_capacity(files.len());
+            for source in &files {
+                copied.push(self.copy_to_output(source, job)?);
+            }
+            return Ok(copied);
         }
         Ok(files)
     }
 
     /// Копирование результата в корень результата (C# `CopyToOutput`, Program.cs:1072+):
     /// уже внутри корня — как есть; иначе `<root>/<Kind>/<topic>` с дедупом `_2…`.
-    fn copy_to_output(&self, src: &Path, job: &BuiltJob) -> PathBuf {
+    fn copy_to_output(&self, src: &Path, job: &BuiltJob) -> Result<PathBuf, String> {
         let root = match &job.output_root {
             Some(project_root) => PathBuf::from(project_root),
             None => self.settings.output_root(),
         };
         let root_str = root.to_string_lossy().into_owned();
         if studio_core::sandbox::under(&root_str, src) {
-            return src.to_path_buf();
+            return Ok(src.to_path_buf());
         }
         let dir = root.join(kind_folder(job.recipe.kind)).join(&job.topic);
         if std::fs::create_dir_all(&dir).is_err() {
-            return src.to_path_buf();
+            return Ok(src.to_path_buf());
         }
         let stem_raw = src
             .file_stem()
@@ -326,9 +332,17 @@ impl MediaEngineSink {
             && studio_core::sandbox::under(&default_root_str, src)
             && std::fs::rename(src, &dst).is_ok();
         if !moved {
-            let _ = std::fs::copy(src, &dst);
+            // Ошибка копирования обязана всплыть: раньше `let _ =` глотал её,
+            // и карточка обещала файл, которого нет (аудит 13.12.2026).
+            std::fs::copy(src, &dst).map_err(|err| {
+                format!(
+                    "не удалось скопировать результат {} → {}: {err}",
+                    src.display(),
+                    dst.display()
+                )
+            })?;
         }
-        dst
+        Ok(dst)
     }
 }
 
@@ -354,7 +368,7 @@ impl EngineSink for MediaEngineSink {
             progress(3, "генерация", 0.0);
             let files = match job.recipe.engine {
                 Engine::Comfy => sink.run_comfy(&job, &rewritten, progress).await?,
-                Engine::Tts => sink.run_tts(&job, &rewritten)?,
+                Engine::Tts => sink.run_tts(&job, &rewritten, progress)?,
                 Engine::None => {
                     // C# none: после брифа выгружает LLM (Program.cs:431).
                     if let Ok(llm) = studio_media::LlmClient::new(&sink.settings, sink.cfg.clone())
@@ -880,6 +894,7 @@ pub fn split_lines(text: &str) -> Vec<String> {
 fn run_and_collect_wav(
     args: &[std::ffi::OsString],
     timeout_s: u64,
+    progress: &(dyn Fn(i64, &str, f64) + Sync),
 ) -> Result<(Vec<PathBuf>, String), String> {
     let mut command = Command::new(&args[0]);
     command
@@ -908,13 +923,33 @@ fn run_and_collect_wav(
     });
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout_s.max(1));
     let mut files = Vec::new();
+    // C# Tts.cs:67: onProgress("загрузка модели голоса", 0) перед чтением stdout.
+    progress(3, "загрузка модели голоса", 0.0);
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(line) => {
-                if let Some(studio_media::tts::TtsLine::Wav(path)) =
-                    studio_media::tts::parse_line(&line)
-                {
-                    files.push(path);
+                // Все три строки контракта (Tts.cs:71–75), независимо: Wav — в результат,
+                // PROGRESS/PREP — в progress-вызывающего (раньше молча глотались).
+                match studio_media::tts::parse_line(&line) {
+                    Some(studio_media::tts::TtsLine::Wav(path)) => files.push(path),
+                    Some(studio_media::tts::TtsLine::Progress { done, total }) => {
+                        let (msg, pct) = studio_media::tts::progress_report(done, total);
+                        progress(3, &msg, pct);
+                    }
+                    Some(studio_media::tts::TtsLine::Prep(path)) => {
+                        // C# ShowPrep (Tts.cs:96–107): prep.json читается; разобрался —
+                        // onProgress("текст готов, загрузка модели голоса", 0), битый —
+                        // молча дальше, озвучка идёт. Live.Prompt-карточки здесь нет:
+                        // только факт разбора в прогресс, тексты карточки не теряем молча —
+                        // они в самом prep.json, путь которого дал скрипт.
+                        if let Ok(text) = std::fs::read_to_string(&path) {
+                            if studio_media::tts::parse_prep_json(&text).is_some() {
+                                let (msg, pct) = studio_media::tts::prep_done_report();
+                                progress(3, &msg, pct);
+                            }
+                        }
+                    }
+                    None => {}
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -935,13 +970,26 @@ fn run_and_collect_wav(
     }
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let _ = reader.join();
-    let stderr_tail = String::from_utf8_lossy(&output.stderr)
+    let stderr_tail: String = String::from_utf8_lossy(&output.stderr)
         .lines()
         .last()
         .unwrap_or_default()
         .chars()
         .take(200)
         .collect();
+    // Код выхода TTS-скрипта обязателен: ненулевой = падение скрипта, даже
+    // если часть .wav строк уже пришла (аудит 13.12.2026: частичная озвучка
+    // при падении считалась успехом).
+    if !output.status.success() {
+        return Err(if stderr_tail.is_empty() {
+            format!("скрипт озвучки завершился с ошибкой: {}", output.status)
+        } else {
+            format!(
+                "скрипт озвучки завершился с ошибкой: {} ({stderr_tail})",
+                output.status
+            )
+        });
+    }
     Ok((files, stderr_tail))
 }
 

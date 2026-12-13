@@ -18,8 +18,9 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 use studio_api::{ApiError, QueueItem};
 
-/// Полный набор опций рецептов (поле «options» recipes.json; C# Dashboard PAGES 1062–1069):
-/// фиксированный пул инпутов — форма показывает только разрешённые выбранным рецептом
+/// Полный набор опций рецептов (поле «options» recipes.json; C# Dashboard PAGES 1062–1069).
+///
+/// Фиксированный пул инпутов — форма показывает только разрешённые выбранным рецептом
 /// (`RecipeInfo::options`), остальные не рендерятся и в payload не попадают.
 pub const OPTION_KEYS: [&str; 7] = [
     "aspect", "count", "detail", "duration", "image", "size", "takes",
@@ -85,7 +86,22 @@ impl FormData {
             if trimmed.is_empty() {
                 continue;
             }
-            if NUMERIC_PARAMS.contains(&key.as_str()) {
+            if key == "size" {
+                // Опция формы «size» — наибольшая сторона предмета, см:
+                // BuildJob читает из payload ключ `sizeCm` ЧИСЛОМ (f64,
+                // read.rs build_request_from_payload; C# Program.cs:293).
+                // Раньше строка уходила под ключом `size` — молчаливый no-op
+                // (аудит 13.12.2026). Нечисло — pass-through строкой под тем
+                // же ключом `sizeCm` (BuildJob подставит дефолт), как count.
+                match trimmed.parse::<f64>() {
+                    Ok(n) => {
+                        p.insert("sizeCm".to_string(), Value::from(n));
+                    }
+                    Err(_) => {
+                        p.insert("sizeCm".to_string(), Value::String(value.clone()));
+                    }
+                }
+            } else if NUMERIC_PARAMS.contains(&key.as_str()) {
                 match trimmed.parse::<i64>() {
                     Ok(n) => {
                         p.insert(key.clone(), Value::from(n));
@@ -164,6 +180,26 @@ mod tests {
             p["count"],
             Value::String("много".to_string()),
             "UI не валидирует: BuildJob подставит дефолт (паритет C# Int(k,d), Program.cs:210)"
+        );
+    }
+
+    #[test]
+    fn size_option_maps_to_size_cm_number() {
+        // Опция формы `size` обязана уходить ключом `sizeCm` числом: BuildJob
+        // читает `b["sizeCm"].as_f64()` (аудит 13.12.2026 — раньше строка под
+        // ключом `size` была молчаливым no-op).
+        let mut params = BTreeMap::new();
+        params.insert("size".to_string(), "25.5".to_string());
+        let form = FormData {
+            recipe: "obj3d".to_string(),
+            params,
+            ..Default::default()
+        };
+        let p = form.to_payload();
+        assert_eq!(p["sizeCm"], Value::from(25.5));
+        assert!(
+            p.get("size").is_none(),
+            "ключа size в payload быть не должно"
         );
     }
 
