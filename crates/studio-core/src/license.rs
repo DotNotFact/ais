@@ -24,10 +24,11 @@ static MIT_RE: LazyLock<Regex> = LazyLock::new(|| {
     })
 });
 
-/// Лицензия в списке разрешённых (правило 3) — 7 условий дословно Recipes.cs:254–261:
+/// Лицензия в списке разрешённых (правило 3) — 7 условий дословно Recipes.cs:254–261 +
+/// восьмое (13.12.2026): FLUX Kommunity только со строкой порога `<$5m` (коммерция <$5M):
 /// пусто → false; иначе Contains «apache» | Contains «cc0» | Contains «ltx-2 community» |
 /// Contains «программа» | (Contains «исключение» И Contains «dinov3») | `StartsWith` «свой» |
-/// `\bmit\b`.
+/// (Contains «kommunity» И Contains `<$5m`) | `\bmit\b`.
 pub fn license_ok(license: &str) -> bool {
     // C#: var t = license.Trim().ToLowerInvariant(); if (t.Length == 0) return false;
     let t = license.trim().to_lowercase();
@@ -40,6 +41,7 @@ pub fn license_ok(license: &str) -> bool {
         || t.contains("программа")
         || (t.contains("исключение") && t.contains("dinov3"))
         || t.starts_with("свой")
+        || (t.contains("kommunity") && t.contains("<$5m"))
         || MIT_RE.is_match(&t)
 }
 
@@ -93,6 +95,10 @@ mod tests {
             "Remotion: бесплатно для личного/≤3 чел.; Prism — MIT"
         ));
         assert!(license_ok("mit-x"), "дефис — не символ слова, граница есть");
+        // 8. FLUX Kommunity ТОЛЬКО со строкой порога <$5M (реальная строка рецепта flux3-klein).
+        assert!(license_ok(
+            "FLUX Kommunity License v1.0 (коммерция при выручке <$5M)"
+        ));
     }
 
     /// Каждое условие МОЖЕТ уронить результат: near-miss'ы по всем 7 условиям +
@@ -132,6 +138,11 @@ mod tests {
         assert!(!license_ok("submitted"));
         assert!(!license_ok("WMIT"));
         assert!(!license_ok("мит"), "кириллица — не латинская «mit»");
+        // 8. Kommunity без порога <$5M — false (условие И: оба маркера обязательны).
+        assert!(!license_ok("FLUX Kommunity License v1.0"));
+        assert!(!license_ok(
+            "FLUX Kommunity License v1.0 (коммерция при выручке <$10M)"
+        ));
         // Реальные неразрешённые лицензии (правило 3: GPL-модель, CC-BY-NC… — нет).
         assert!(!license_ok("BSD-3-Clause"));
         assert!(!license_ok("Proprietary"));
