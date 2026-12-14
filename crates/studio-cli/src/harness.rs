@@ -22,7 +22,9 @@ ais harness manifest [--kind rust|cs|generic] [--skill имя]... [--out FILE]
 ais harness apply --dir ПУТЬ --manifest FILE [--force]
                                                    — записать набор в каталог (внутри корня студии)
 ais harness export --dir ПУТЬ --manifest FILE [--name ИМЯ]
-                                                   — собрать детерминированный zip набора";
+                                                   — собрать детерминированный zip набора
+ais harness file --path ПУТЬ [--text ТЕКСТ | --text-file ФАЙЛ] [--force]
+                                                   — создать любой текстовый файл в корне студии";
 
 /// Команда `harness`: код возврата — по исходу подкоманды.
 pub fn run(args: &[String], settings_path: &Path) -> u8 {
@@ -54,6 +56,10 @@ fn dispatch(args: &[String], settings_path: &Path) -> Result<u8> {
         Some("export") => {
             ensure(&api)?;
             export(&api, args)
+        }
+        Some("file") => {
+            ensure(&api)?;
+            file(&api, args)
         }
         _ => {
             println!("{USAGE}");
@@ -225,6 +231,35 @@ fn export(api: &Client, args: &[String]) -> Result<u8> {
     println!(
         "ZIP: {} ({} байт)",
         body.get("path").and_then(Value::as_str).unwrap_or(""),
+        body.get("bytes").and_then(Value::as_u64).unwrap_or(0)
+    );
+    Ok(0)
+}
+
+/// `file`: создать любой текстовый файл внутри корня студии (H10).
+fn file(api: &Client, args: &[String]) -> Result<u8> {
+    let path = opt(args, "--path");
+    if path.is_empty() {
+        bail!("нужен --path ПУТЬ (относительно корня студии, текстовое расширение)");
+    }
+    let from_file = opt(args, "--text-file");
+    let text = if from_file.is_empty() {
+        opt(args, "--text").to_string()
+    } else {
+        std::fs::read_to_string(from_file)
+            .with_context(|| format!("не удалось прочитать текст {from_file}"))?
+    };
+    let force = args.iter().any(|arg| arg == "--force");
+    let payload = json!({ "path": path, "content": text, "force": force });
+    let (status, body) = api
+        .post_json("/api/file/write", &payload)
+        .map_err(client_context)?;
+    if status != 200 {
+        bail!("демон вернул HTTP {status}: {}", error_text(&body));
+    }
+    println!(
+        "Записано: {} ({} байт)",
+        body.get("path").and_then(Value::as_str).unwrap_or(path),
         body.get("bytes").and_then(Value::as_u64).unwrap_or(0)
     );
     Ok(0)

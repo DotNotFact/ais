@@ -6299,8 +6299,13 @@ fn harness_manifest_from(
     Ok(files)
 }
 
-/// Валидация относительного пути файла манифеста: непустой, не абсолютный,
-/// без `..` (компоненты — `Normal`/`CurDir` только; точка в начале отбрасывается
+/// Текстовые расширения для «создать любой файл» (H10): только то, что
+/// безопасно писать агентом; исполняемые (`.exe`, `.ps1`, `.bat`, `.dll`) запрещены.
+pub const ANY_FILE_EXTS: [&str; 12] = [
+    "md", "txt", "json", "jsonl", "csv", "tsv", "yaml", "yml", "xml", "html", "ini", "toml",
+];
+
+/// Валидация относительного пути файла манифеста: непустой, не абсолютный,/// без `..` (компоненты — `Normal`/`CurDir` только; точка в начале отбрасывается
 /// нормализацией вызывающего). Возвращает нормализованный путь через `/`.
 fn validate_manifest_path(path: &str) -> Result<String, ApiError> {
     let p = Path::new(path);
@@ -6486,6 +6491,52 @@ impl ReadFacade {
             ApiError::Harness(format!("не удалось записать {}: {e}", dest.display()))
         })?;
         Ok((dest.display().to_string(), bytes.len()))
+    }
+
+    /// «Создать любой файл» (H10): пишет ТЕКСТОВЫЙ файл по относительному пути
+    /// внутри `AiRoot` (та же песочница, что у манифеста харнеса). Разрешены
+    /// только текстовые расширения [`ANY_FILE_EXTS`]; без `force` существующий
+    /// файл не перезаписывается. Возвращает число записанных байт.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] — путь невалиден/вне `AiRoot`, расширение не из
+    /// списка, файл уже есть без `force`, ошибка диска.
+    pub fn write_any_file(
+        &self,
+        rel_path: &str,
+        content: &str,
+        force: bool,
+    ) -> Result<usize, ApiError> {
+        let rel = validate_manifest_path(rel_path)?;
+        let ext = Path::new(&rel)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !ANY_FILE_EXTS.contains(&ext.as_str()) {
+            return Err(ApiError::Harness(format!(
+                "недопустимый тип файла «{ext}»: разрешены {}",
+                ANY_FILE_EXTS.join(", ")
+            )));
+        }
+        let target = self.resolve_inside_ai_root(&rel)?;
+        if !force && target.exists() {
+            return Err(ApiError::Harness(format!(
+                "файл уже есть: «{rel}» (нужен force, чтобы перезаписать)"
+            )));
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                ApiError::Harness(format!(
+                    "не удалось создать каталог {}: {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+        std::fs::write(&target, content).map_err(|e| {
+            ApiError::Harness(format!("не удалось записать {}: {e}", target.display()))
+        })?;
+        Ok(content.len())
     }
 
     /// Применение манифеста харнеса на диск (MVP): пишет ТОЛЬКО внутри `AiRoot`
@@ -8773,6 +8824,40 @@ mod tests {
             agents.contains("первого зелёного verify"),
             "TODO включить хуки после первого зелёного verify"
         );
+    }
+
+    #[test]
+    fn write_any_file_sandbox_extension_and_force() {
+        let f = Fixture::new("any-file");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let bytes = facade
+            .write_any_file("notes/idea.md", "# идея\n", false)
+            .expect("запись внутри AiRoot");
+        assert_eq!(bytes, "# идея\n".len());
+        let path = Path::new(&f.ai_root).join("notes").join("idea.md");
+        assert_eq!(fs::read_to_string(&path).expect("файл"), "# идея\n");
+        // Существующий без force - отказ, содержимое цело.
+        let err = facade
+            .write_any_file("notes/idea.md", "x", false)
+            .expect_err("уже есть");
+        assert!(err.to_string().contains("уже есть"), "{err}");
+        assert_eq!(fs::read_to_string(&path).expect("файл"), "# идея\n");
+        // force перезаписывает.
+        facade
+            .write_any_file("notes/idea.md", "x", true)
+            .expect("перезапись");
+        assert_eq!(fs::read_to_string(&path).expect("файл"), "x");
+        // Исполняемое расширение запрещено.
+        let err = facade
+            .write_any_file("evil.ps1", "x", false)
+            .expect_err("расширение");
+        assert!(err.to_string().contains("недопустимый тип"), "{err}");
+        // Выход из корня - отказ.
+        let err = facade
+            .write_any_file("../evil.md", "x", false)
+            .expect_err("вне корня");
+        assert!(!err.to_string().is_empty());
     }
 
     #[test]

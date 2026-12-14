@@ -306,6 +306,10 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
             let f = Arc::clone(facade);
             move |req| handle_harness_export(&f, req)
         })
+        .post("/api/file/write", {
+            let f = Arc::clone(facade);
+            move |req| handle_file_write(&f, req)
+        })
         // ── HTTP-ask-канал (A2-минимум): постановка pending + решение владельца.
         // Оба POST — Origin-гейт Router (D-P7-2), как у всех POST.
         .post("/api/ask", {
@@ -419,6 +423,22 @@ fn handle_harness_export(f: &ReadFacade, req: &Request) -> Result<Response, Http
     harness_result(
         f.export_harness(target_dir, name, &files),
         |(path, bytes)| json!({ "path": path, "bytes": bytes }),
+    )
+}
+
+/// `POST /api/file/write` `{path, content, force}` → `{path, bytes}`:
+/// «создать любой файл» текстового типа внутри `AiRoot` (H10).
+fn handle_file_write(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
+    let body = req.json_object()?;
+    let path = body.get("path").and_then(Value::as_str).unwrap_or_default();
+    let content = body
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let force = body.get("force").and_then(Value::as_bool).unwrap_or(false);
+    harness_result(
+        f.write_any_file(path, content, force),
+        |bytes| json!({ "path": path, "bytes": bytes }),
     )
 }
 
