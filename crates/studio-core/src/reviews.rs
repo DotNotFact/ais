@@ -121,12 +121,31 @@ pub fn validate_create(req: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Оценка одной пары (`SetPair`, Reviews.cs:170–189): likeA/likeB/comment —
-/// что пришло, verdict — из словаря (null стирает).
+/// Идентичность стороны пары для сверки с показанным: `id` → `path` → `label`.
+///
+/// Тот же порядок, что у ключа фокуса UI (`pair_key`): одна правда об имени --
+/// иначе UI и ядро разойдутся в том, что считать «той же парой».
+fn side_key(pair: &Value, side: &str) -> String {
+    let side_value = pair.get(side);
+    for key in ["id", "path", "label"] {
+        if let Some(text) = side_value.and_then(|v| v.get(key)).and_then(Value::as_str) {
+            return text.to_owned();
+        }
+    }
+    String::new()
+}
+
+/// Оценка одной пары (`SetPair`, Reviews.cs:170–189): likeA/likeB/comment --
+/// что пришло, verdict -- из словаря (null стирает).
+///
+/// `expectA`/`expectB` (если пришли) -- идентичность показанной пары: файл
+/// мог измениться, пока владелец смотрел, и запись по индексу попала бы в
+/// ЧУЖУЮ пару. Не совпало -- отказ.
 ///
 /// # Errors
 ///
-/// Причина текстом C#: индекс вне pairs / verdict вне словаря.
+/// Причина текстом C#: индекс вне pairs / verdict вне словаря; наша:
+/// пара изменилась с момента показа.
 pub fn set_pair(doc: &mut Value, index: usize, body: &Value, at_iso: &str) -> Result<(), String> {
     let pair = doc
         .get_mut("pairs")
@@ -135,6 +154,17 @@ pub fn set_pair(doc: &mut Value, index: usize, body: &Value, at_iso: &str) -> Re
         .ok_or_else(|| "нет такой пары".to_owned())?;
     if !pair.is_object() {
         return Err("нет такой пары".to_owned());
+    }
+    // Сверка идентичности ДО любой мутации: индекс мог сдвинуться после удаления соседа.
+    for (field, side) in [("expectA", "a"), ("expectB", "b")] {
+        if let Some(expected) = body.get(field).and_then(Value::as_str) {
+            let now = side_key(pair, side);
+            if expected != now {
+                return Err(format!(
+                    "пара изменилась: показана {field} «{expected}», а в файле «{now}»: перечитайте и повторите"
+                ));
+            }
+        }
     }
     for key in ["likeA", "likeB", "comment"] {
         if let Some(value) = body.get(key) {
@@ -605,6 +635,36 @@ mod tests {
         assert_eq!(doc["status"], json!("done"));
         assert_eq!(doc["tally"]["a"], json!(1));
         assert_eq!(doc["tally"]["b"], json!(0));
+    }
+
+    #[test]
+    fn pair_identity_mismatch_is_refused() {
+        let mut doc = json!({"pairs": [
+            {"a": {"id": "A"}, "b": {"id": "B"}},
+            {"a": {"id": "C"}, "b": {"id": "D"}}
+        ]});
+        // Владелец видел пару A/B на индексе 1, но файл изменился (A убрали).
+        let err = set_pair(
+            &mut doc,
+            1,
+            &json!({"verdict": "a", "expectA": "A", "expectB": "B"}),
+            "2026-12-12T10:00:00",
+        )
+        .unwrap_err();
+        assert!(err.contains("пара изменилась"), "{err}");
+        assert!(
+            doc["pairs"][1].get("verdict").is_none(),
+            "чужая пара не тронута"
+        );
+        // Совпадающая идентичность - обычная запись.
+        set_pair(
+            &mut doc,
+            1,
+            &json!({"verdict": "a", "expectA": "C", "expectB": "D"}),
+            "2026-12-12T10:00:00",
+        )
+        .expect("идентичность совпала");
+        assert_eq!(doc["pairs"][1]["verdict"], json!("a"));
     }
 
     #[test]

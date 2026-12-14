@@ -3569,9 +3569,13 @@ impl Shell {
         file: &str,
         index: usize,
         verdict: &'static str,
+        expect_a: &str,
+        expect_b: &str,
         cx: &mut Context<Self>,
     ) {
-        let body = serde_json::json!({ "verdict": verdict });
+        let body = serde_json::json!({
+            "verdict": verdict, "expectA": expect_a, "expectB": expect_b
+        });
         self.compare_status = match self.facade.review_set_pair(file, index, &body) {
             Ok(()) => SharedString::new(""),
             Err(err) => SharedString::from(err.to_string()),
@@ -3965,6 +3969,7 @@ impl Shell {
     }
 
     /// Пары A/B в детали «Сравнить»: вердикт пары кнопками (`Reviews.SetPair`).
+    #[allow(clippy::too_many_lines)] // Экран сравнения: список пар + вердикты + деталь.
     fn compare_pairs_detail(
         &self,
         doc: &serde_json::Value,
@@ -4012,6 +4017,9 @@ impl Shell {
                         .unwrap_or_else(|| side_label(side))
                 };
                 let pair_key = format!("{file}|{}|{}", pair_part("a"), pair_part("b"));
+                // Идентичность показанной пары: ядро сверит её под замком перед записью,
+                // чтобы вердикт не ушёл другой паре после изменения файла.
+                let (expect_a, expect_b) = (pair_part("a"), pair_part("b"));
                 let current = pair
                     .get("verdict")
                     .and_then(serde_json::Value::as_str)
@@ -4050,6 +4058,7 @@ impl Shell {
                     ("both-bad", "Оба плохо"),
                 ] {
                     let file_verdict = file.to_owned();
+                    let (expect_a, expect_b) = (expect_a.clone(), expect_b.clone());
                     verdicts = verdicts.child(button(
                         format!("cmp-pair-{index}-{verdict}"),
                         label,
@@ -4059,7 +4068,14 @@ impl Shell {
                         &self.alloc_focus(cx, &format!("cmp-pair-{pair_key}-{verdict}")),
                         cx,
                         move |this, _, cx| {
-                            this.compare_set_pair(&file_verdict, index, verdict, cx);
+                            this.compare_set_pair(
+                                &file_verdict,
+                                index,
+                                verdict,
+                                &expect_a,
+                                &expect_b,
+                                cx,
+                            );
                         },
                     ));
                 }
