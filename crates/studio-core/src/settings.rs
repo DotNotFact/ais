@@ -282,6 +282,20 @@ impl Settings {
     }
 }
 
+/// Провайдер записи реестра → бэкенд переписчика (`ollama` | `openai`).
+///
+/// `None` — провайдер пустой/неизвестный: настройки `LlmBackend`/`LlmBaseUrl`
+/// остаются как есть (fail-safe, см. `LlmBackend::parse` в studio-media).
+#[must_use]
+pub fn backend_of(provider: &str) -> Option<&'static str> {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "ollama" => Some("ollama"),
+        "llama-server" | "llamaserver" | "llama.cpp" | "openai-compatible" | "openai"
+        | "lmstudio" | "lm-studio" | "vllm" => Some("openai"),
+        _ => None,
+    }
+}
+
 /// Модель в реестре [`Settings::models`] (Rust-расширение): одна запись на модель,
 /// роли решают, кого звать.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -769,6 +783,18 @@ mod tests {
 
     fn parse(text: &str) -> Settings {
         json5::from_str(text).expect("валидный settings.json")
+    }
+
+    #[test]
+    fn backend_of_maps_known_providers_and_tolerates_unknown() {
+        assert_eq!(backend_of("ollama"), Some("ollama"));
+        assert_eq!(backend_of(" Ollama "), Some("ollama"));
+        assert_eq!(backend_of("llama-server"), Some("openai"));
+        assert_eq!(backend_of("openai-compatible"), Some("openai"));
+        assert_eq!(backend_of("vllm"), Some("openai"));
+        assert_eq!(backend_of("claude"), None, "claude - не бэкенд LlmClient");
+        assert_eq!(backend_of(""), None);
+        assert_eq!(backend_of("нечто"), None);
     }
 
     #[test]

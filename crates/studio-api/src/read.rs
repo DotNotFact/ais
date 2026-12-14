@@ -6356,9 +6356,15 @@ impl ReadFacade {
         };
         let mut settings = self.settings();
         // Модель переписчика - по роли из реестра (H3): реестр пуст - прежний LlmModel.
-        // Провайдер и адрес остаются общими (`LlmBackend`/`LlmBaseUrl`) - отдельный шаг.
-        if let Some(model) = settings.model_for_role("rewrite").map(|m| m.id.clone()) {
-            settings.llm_model = model;
+        // Провайдер и адрес записи тоже применяются, если объявлены.
+        if let Some(entry) = settings.model_for_role("rewrite").cloned() {
+            settings.llm_model = entry.id;
+            if let Some(backend) = studio_core::settings::backend_of(&entry.provider) {
+                settings.llm_backend = backend.to_string();
+            }
+            if let Some(endpoint) = entry.endpoint.filter(|e| !e.trim().is_empty()) {
+                settings.llm_base_url = endpoint;
+            }
         }
         let idea = idea.to_string();
         let system = system.to_string();
