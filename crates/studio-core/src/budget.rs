@@ -64,8 +64,7 @@ pub enum BudgetError {
     AlreadySettled(String),
 }
 
-/// Журнал бюджета одной задачи: резервы, факт и дедлайн.
-#[derive(Debug)]
+/// Журнал бюджета одной задачи: резервы, факт и дедлайн.#[derive(Debug)]
 pub struct BudgetLedger {
     budget: Budget,
     deadline: Instant,
@@ -193,6 +192,91 @@ impl BudgetLedger {
     pub fn reserved_count(&self) -> usize {
         self.reserved.len()
     }
+}
+
+/// Десятичная сумма («1.5», «0.000001») в целые микроединицы - без `f64`.
+///
+/// Точность важнее удобства: 0.1 + 0.2 в `f64` не равно 0.3, а в микроединицах
+/// равно. Больше шести знаков после точки отвергается, а не округляется молча.
+///
+/// # Errors
+///
+/// Текст причины: пусто, отрицательное, не число или больше шести знаков после точки.
+pub fn parse_micro_usd(text: &str) -> Result<u64, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Err("пустая сумма".to_owned());
+    }
+    if t.starts_with('-') {
+        return Err(format!("отрицательная сумма: «{t}»"));
+    }
+    let (int_part, frac_part) = match t.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (t, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return Err(format!("не число: «{t}»"));
+    }
+    if frac_part.len() > 6 {
+        return Err(format!(
+            "больше шести знаков после точки: «{t}» (микроединицы точнее не хранят)"
+        ));
+    }
+    if !int_part.chars().all(|c| c.is_ascii_digit())
+        || !frac_part.chars().all(|c| c.is_ascii_digit())
+    {
+        return Err(format!("не число: «{t}»"));
+    }
+    let whole: u64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part
+            .parse()
+            .map_err(|_| format!("слишком большое число: «{t}»"))?
+    };
+    let frac: u64 = if frac_part.is_empty() {
+        0
+    } else {
+        format!("{frac_part:0<6}")
+            .parse()
+            .map_err(|_| format!("не число: «{t}»"))?
+    };
+    whole
+        .checked_mul(1_000_000)
+        .and_then(|m| m.checked_add(frac))
+        .ok_or_else(|| format!("слишком большая сумма: «{t}»"))
+}
+
+/// Бюджет из payload задачи: ключи `maxTokens`, `maxSeconds`, `maxMicroUsd`.
+///
+/// Нет ни одного ключа - `None` (задача без бюджета). Значение не целое или
+/// отрицательное - ошибка текстом (не молчаливый ноль: неизвестный тариф не равен нулю).
+///
+/// # Errors
+///
+/// Текст причины с именем ключа.
+pub fn from_payload(
+    body: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<Budget>, String> {
+    let field = |key: &str| -> Result<u64, String> {
+        match body.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(0),
+            Some(v) => v
+                .as_u64()
+                .ok_or_else(|| format!("{key}: нужно целое >= 0, а не {v}")),
+        }
+    };
+    let max_tokens = field("maxTokens")?;
+    let max_seconds = field("maxSeconds")?;
+    let max_micro_usd = field("maxMicroUsd")?;
+    if max_tokens == 0 && max_seconds == 0 && max_micro_usd == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Budget {
+        max_tokens,
+        max_micro_usd,
+        max_seconds,
+    }))
 }
 
 #[cfg(test)]
@@ -326,6 +410,49 @@ mod tests {
         assert_eq!(
             l.reserve("a", call(1, 1), now),
             Err(BudgetError::AlreadyReserved("a".into()))
+        );
+    }
+
+    #[test]
+    fn money_parsing_is_exact_without_floats() {
+        assert_eq!(parse_micro_usd("1.5"), Ok(1_500_000));
+        assert_eq!(parse_micro_usd("0.000001"), Ok(1));
+        assert_eq!(parse_micro_usd("2"), Ok(2_000_000));
+        assert_eq!(parse_micro_usd(".5"), Ok(500_000));
+        assert!(parse_micro_usd("").is_err());
+        assert!(parse_micro_usd("-1").is_err());
+        assert!(parse_micro_usd("abc").is_err());
+        assert!(
+            parse_micro_usd("1.2345678").is_err(),
+            "больше шести знаков - отказ, не округление"
+        );
+    }
+
+    #[test]
+    fn payload_budget_parsing() {
+        let empty = serde_json::Map::new();
+        assert_eq!(from_payload(&empty), Ok(None));
+        let body: serde_json::Map<String, serde_json::Value> = serde_json::json!({
+            "maxTokens": 300_000, "maxSeconds": 600, "maxMicroUsd": 500_000
+        })
+        .as_object()
+        .expect("объект")
+        .clone();
+        assert_eq!(
+            from_payload(&body),
+            Ok(Some(Budget {
+                max_tokens: 300_000,
+                max_micro_usd: 500_000,
+                max_seconds: 600
+            }))
+        );
+        let bad: serde_json::Map<String, serde_json::Value> = serde_json::json!({"maxTokens": -5})
+            .as_object()
+            .expect("объект")
+            .clone();
+        assert!(
+            from_payload(&bad).is_err(),
+            "отрицательное - ошибка, не ноль"
         );
     }
 }

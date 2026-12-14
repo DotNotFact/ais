@@ -47,7 +47,7 @@ const FOLLOW_POLL: Duration = Duration::from_millis(50);
 /// Справка `make` — дословно C# (Program.cs:1325–1327). «ais» — имя программы
 /// из C# (дословный паритет сообщений; Rust-бинарь — `ais`).
 const USAGE_LINES: [&str; 3] = [
-    "ais make <рецепт> --topic Тема --text \"идея\" [--raw] [--brand] [--proj проект] [--aspect 16:9] [--count N] [--duration S] [--image путь] [--takes N] [--voice-id голос] [--enqueue] [--group Г]",
+    "ais make <рецепт> --topic Тема --text \"идея\" [--raw] [--brand] [--proj проект] [--aspect 16:9] [--count N] [--duration S] [--image путь] [--takes N] [--voice-id голос] [--enqueue] [--group Г] [--max-tokens N] [--max-seconds S] [--max-usd 1.50]",
     "ais make lesson --topic Ponial --name Раздел/Урок --text-file doc.md [--extra-file исследование.md] [--takes 2] [--group \"Ponial / Раздел\"] [--wait]",
     "ais make 3d --topic Тема (--text \"предмет\" | --image картинка.png) [--detail low|mid|high] [--size-cm 25] [--raw] [--seed N] [--wait]",
 ];
@@ -260,6 +260,24 @@ fn enqueue(
         "mode",
         Value::String(if flag(args, "--raw") { "raw" } else { "local" }.to_string()),
     );
+    // Бюджет задачи (опционально): --max-tokens N --max-seconds N --max-usd 1.50.
+    // Деньги - целые микроединицы (1.50 -> 1_500_000) без f64: 0.1 + 0.2 != 0.3.
+    // Отрицательные и мусорные значения - ошибка, а не молчаливый ноль.
+    for (flag_name, key) in [
+        ("--max-tokens", "maxTokens"),
+        ("--max-seconds", "maxSeconds"),
+    ] {
+        if let Some(v) = nonempty(opt_val(args, flag_name, "")) {
+            let n: u64 = v
+                .parse()
+                .map_err(|_| anyhow::anyhow!("{flag_name}: нужно целое >= 0, а не «{v}»"))?;
+            put(key, Value::from(n));
+        }
+    }
+    if let Some(v) = nonempty(opt_val(args, "--max-usd", "")) {
+        let micro = studio_core::budget::parse_micro_usd(v).map_err(|e| anyhow::anyhow!(e))?;
+        put("maxMicroUsd", Value::from(micro));
+    }
     put("image", path_value(&image));
     put(
         "voice",
