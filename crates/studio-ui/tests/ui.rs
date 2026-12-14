@@ -1809,6 +1809,13 @@ fn wishlist_add_toggle_remove(cx: &mut TestAppContext) {
         let snap = window.find("wish-item-0");
         let label = snap.label().unwrap_or_default();
         assert!(label.starts_with("сделано"), "отметка сделана: {label}");
+        // Удаление идеи - в два шага (P0 UI-аудита): первый клик только спрашивает.
+        window.click("wish-remove-0", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("wish-item-0").is_empty(),
+            "первый клик не удаляет"
+        );
         window.click("wish-remove-0", cx);
         window.render_frame(cx);
         assert!(!window.find_all("wish-empty").is_empty(), "идея удалена");

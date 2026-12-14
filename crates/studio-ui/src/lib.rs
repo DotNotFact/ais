@@ -4368,6 +4368,8 @@ impl Shell {
             for (i, item) in items.iter().enumerate() {
                 let toggle_id = item.id.clone();
                 let remove_id = item.id.clone();
+                // Ключ подтверждения: удаление идеи - в два шага, как у очереди.
+                let wish_key = format!("wish:{remove_id}");
                 let done = item.done;
                 let mut text_div = div()
                     .flex_1()
@@ -4434,12 +4436,18 @@ impl Shell {
                         .child(text_div)
                         .child(chip_button(
                             format!("wish-remove-{i}"),
-                            "Удалить",
+                            if self.pending_confirm.as_deref() == Some(wish_key.as_str()) {
+                                "Точно?"
+                            } else {
+                                "Удалить"
+                            },
                             palette,
                             &self.alloc_focus(cx, &format!("wish-remove:{remove_id}")),
                             cx,
                             move |this, _, cx| {
-                                this.wish_remove(&remove_id, cx);
+                                if this.confirm_twice(&wish_key, cx) {
+                                    this.wish_remove(&remove_id, cx);
+                                }
                             },
                         )),
                 );
