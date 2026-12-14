@@ -581,11 +581,17 @@ impl Shell {
 
     /// Клавиатура окна: Ctrl+K — палитра, Ctrl+1…7 — разделы, F5 — обновить
     /// снимок, Esc — закрыть слой; в палитре ↑↓/Enter ведут выбор команды.
+    #[allow(clippy::too_many_lines)] // диспетчер клавиш: один разбор состояний (палитра, очередь, тема).
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         if event.keystroke.modifiers.control {
             if key == "k" {
-                self.open_palette(window, cx);
+                // Ctrl+K - переключатель: открыть или закрыть (P0 UI-аудита).
+                if self.palette_open {
+                    self.close_palette(window, cx);
+                } else {
+                    self.open_palette(window, cx);
+                }
                 return;
             }
             // Ctrl+Enter: поставить задачу из «Создать» (v6; та же кнопка,
@@ -624,6 +630,20 @@ impl Shell {
             let query = self.palette_input.read(cx).value().to_string();
             let found = command::filter(&query);
             match key {
+                "tab" => {
+                    // Фокус-ловушка палитры (P0 UI-аудита): Tab/Shift+Tab листают
+                    // команды, а не уводят фокус в фон.
+                    if !found.is_empty() {
+                        let len = found.len();
+                        self.palette_selected = if event.keystroke.modifiers.shift {
+                            (self.palette_selected + len - 1) % len
+                        } else {
+                            (self.palette_selected + 1) % len
+                        };
+                    }
+                    cx.notify();
+                    return;
+                }
                 "down" => {
                     if !found.is_empty() {
                         self.palette_selected = (self.palette_selected + 1).min(found.len() - 1);

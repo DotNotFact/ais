@@ -2121,7 +2121,6 @@ fn palette_arrows_and_enter_choose_command(cx: &mut TestAppContext) {
             Some(true),
             "клик по «Команды» открыл палитру и отдал фокус её инпуту"
         );
-        window.press("ctrl-k", cx);
         window.press("down", cx);
         window.press("enter", cx);
         window.render_frame(cx);
