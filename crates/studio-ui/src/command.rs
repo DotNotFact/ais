@@ -28,7 +28,7 @@ pub struct Command {
 }
 
 /// Все команды окна: семь разделов и тема.
-pub const COMMANDS: [Command; 8] = [
+pub const COMMANDS: [Command; 9] = [
     Command {
         id: "create",
         label: "Создать",
@@ -70,6 +70,12 @@ pub const COMMANDS: [Command; 8] = [
         label: "Настройки",
         hint: "пути и числа",
         action: Action::Go(Tab::Settings),
+    },
+    Command {
+        id: "docs",
+        label: "Документы",
+        hint: "база знаний",
+        action: Action::Go(Tab::Docs),
     },
     Command {
         id: "theme",

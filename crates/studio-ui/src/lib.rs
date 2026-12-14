@@ -81,11 +81,13 @@ pub enum Tab {
     Health,
     /// «Настройки» — числа и пути из `settings.json`.
     Settings,
+    /// «Документы» - чтение базы знаний `docs\*.md` в окне.
+    Docs,
 }
 
 impl Tab {
     /// Порядок разделов в навигации и в Tab-порядке фокуса — один список.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Create,
         Self::Queue,
         Self::Results,
@@ -93,6 +95,7 @@ impl Tab {
         Self::Wishlist,
         Self::Health,
         Self::Settings,
+        Self::Docs,
     ];
 
     /// Стабильный id элемента (headless-тесты и хоткеи).
@@ -106,6 +109,7 @@ impl Tab {
             Self::Wishlist => "tab-wishlist",
             Self::Health => "tab-health",
             Self::Settings => "tab-settings",
+            Self::Docs => "tab-docs",
         }
     }
 
@@ -120,6 +124,7 @@ impl Tab {
             Self::Wishlist => "Хочу",
             Self::Health => "Что работает",
             Self::Settings => "Настройки",
+            Self::Docs => "Документы",
         }
     }
 
@@ -134,6 +139,7 @@ impl Tab {
             Self::Wishlist => Icon::Wish,
             Self::Health => Icon::Health,
             Self::Settings => Icon::Settings,
+            Self::Docs => Icon::Docs,
         }
     }
 
@@ -147,7 +153,8 @@ impl Tab {
             Self::Compare => Self::Wishlist,
             Self::Wishlist => Self::Health,
             Self::Health => Self::Settings,
-            Self::Settings => Self::Create,
+            Self::Settings => Self::Docs,
+            Self::Docs => Self::Create,
         }
     }
 
@@ -155,13 +162,14 @@ impl Tab {
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::Create => Self::Settings,
+            Self::Create => Self::Docs,
             Self::Queue => Self::Create,
             Self::Results => Self::Queue,
             Self::Compare => Self::Results,
             Self::Wishlist => Self::Compare,
             Self::Health => Self::Wishlist,
             Self::Settings => Self::Health,
+            Self::Docs => Self::Settings,
         }
     }
 }
@@ -319,6 +327,11 @@ pub struct Shell {
     settings_count_input: Entity<InputState>,
     settings_rewrite_input: Entity<InputState>,
     settings_status: SharedString,
+    /// «Документы»: список `docs\*.md`, выбранный документ и его текст.
+    docs_list: Vec<String>,
+    docs_selected: Option<String>,
+    docs_text: SharedString,
+    docs_status: SharedString,
     tab_focus: Vec<FocusHandle>,
     theme_focus: FocusHandle,
     /// Tab-остановки кнопок шапки (v6 рейл/инспектор): клавиатурный путь
@@ -393,16 +406,10 @@ impl Shell {
         })
         .detach();
         // Стартовый тост: инциденты из прошлых запусков видны сразу, а не только в health.
-        let incidents_total = facade.incidents_health().total;
-        let toast = (incidents_total > 0).then(|| {
-            (
-                format!(
-                    "Инцидентов watchdog из прошлых запусков: {incidents_total} — журнал logs/incidents.jsonl"
-                ),
-                std::time::Instant::now(),
-            )
-        });
+        let (incidents_total, toast) = incidents_toast(&facade);
         let harness_skills = facade.harness_skills().unwrap_or_default();
+        // «Документы»: список и первый документ читаются один раз при открытии.
+        let (docs_list, docs_first, docs_text) = docs_init(&facade);
         Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
@@ -446,6 +453,10 @@ impl Shell {
             settings_count_input: cx.new(|cx| InputState::new(window, cx)),
             settings_rewrite_input: cx.new(|cx| InputState::new(window, cx)),
             settings_status: SharedString::new(""),
+            docs_list,
+            docs_selected: docs_first,
+            docs_text: SharedString::from(docs_text),
+            docs_status: SharedString::new(""),
             tab_focus,
             theme_focus,
             nav_focus,
@@ -1555,6 +1566,7 @@ impl Shell {
             Tab::Wishlist => self.wish_screen(palette, cx).into_any_element(),
             Tab::Health => self.health_screen(palette).into_any_element(),
             Tab::Settings => self.settings_screen(palette, bp, cx).into_any_element(),
+            Tab::Docs => self.docs_screen(palette, bp, cx).into_any_element(),
         }
     }
 
@@ -1907,6 +1919,92 @@ impl Shell {
                     SharedString::from(format!("Записано файлов: {} → {dir}", written.len()));
             }
             Err(err) => self.harness_status = SharedString::from(err.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// «Документы»: слева список `docs\*.md`, справа текст выбранного.
+    /// v1 - читаемый вид (заголовки, код, списки, таблицы), без интерактива;
+    /// документ читается один раз при выборе, а не в кадре.
+    fn docs_screen(
+        &self,
+        palette: Palette,
+        bp: layout::Breakpoint,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let mut list = div().flex().flex_col().gap(step(1));
+        for name in &self.docs_list {
+            let id = format!("docs-item-{name}");
+            let name_click = name.clone();
+            let selected = self.docs_selected.as_deref() == Some(name.as_str());
+            list = list.child(button(
+                id,
+                name.clone(),
+                palette,
+                selected,
+                false,
+                &self.alloc_focus(cx, &format!("docs-focus-{name}")),
+                cx,
+                move |this, _, cx| this.select_doc(&name_click, cx),
+            ));
+        }
+        let list = div()
+            .id("docs-list")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(step(1))
+            .w(px(300.))
+            .flex_shrink_0()
+            .child(list);
+        let list = if bp == layout::Breakpoint::Narrow {
+            list.w_full()
+        } else {
+            list
+        };
+        let content = div()
+            .id("docs-content")
+            .test_support()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .child(md_blocks(&self.docs_text, palette))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(self.docs_status.clone()),
+            );
+        let row = div().flex().gap(step(3)).child(list).child(content);
+        let row = if bp == layout::Breakpoint::Narrow {
+            row.flex_col()
+        } else {
+            row.flex_row()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(step(3))
+            .child(Self::screen_title(
+                palette,
+                "AI STUDIO / NO. 09 · DOCS",
+                "Документы",
+                "База знаний из docs\\: читается, не правится",
+            ))
+            .child(row)
+    }
+
+    /// Выбор документа: прочитать ОДИН раз и запомнить (в кадре I/O нет).
+    fn select_doc(&mut self, name: &str, cx: &mut Context<Self>) {
+        match self.facade.docs_read(name) {
+            Ok(text) => {
+                self.docs_selected = Some(name.to_string());
+                self.docs_text = SharedString::from(text);
+                self.docs_status = SharedString::new("");
+            }
+            Err(err) => self.docs_status = SharedString::from(err.to_string()),
         }
         cx.notify();
     }
@@ -4979,6 +5077,14 @@ impl Shell {
                         .child("Состояние движков придёт от демона — в этом срезе данных нет."),
                 );
             }
+            Tab::Docs => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child("База знаний: выбери документ слева; текст читается справа."),
+                );
+            }
             Tab::Settings => {
                 col = col.child(
                     div()
@@ -5449,6 +5555,73 @@ impl Render for Shell {
         }
         root
     }
+}
+
+/// «Документы» при старте: список `docs\*.md`, первый выбранный и его текст.
+/// Читается один раз при открытии окна (в кадре I/O нет).
+fn docs_init(facade: &ReadFacade) -> (Vec<String>, Option<String>, String) {
+    let list = facade.docs_list().unwrap_or_default();
+    let first = list.first().cloned();
+    let text = first.as_deref().map_or_else(String::new, |name| {
+        facade.docs_read(name).unwrap_or_default()
+    });
+    (list, first, text)
+}
+
+/// Стартовый тост об инцидентах прошлых запусков: (сколько учтено, тост).
+fn incidents_toast(facade: &ReadFacade) -> (usize, Option<(String, std::time::Instant)>) {
+    let total = facade.incidents_health().total;
+    let toast = (total > 0).then(|| {
+        (
+            format!(
+                "Инцидентов watchdog из прошлых запусков: {total} - журнал logs/incidents.jsonl"
+            ),
+            std::time::Instant::now(),
+        )
+    });
+    (total, toast)
+}
+
+/// Мини-разбор Markdown для вкладки «Документы» (v1): заголовки, блоки кода,
+/// списки, таблицы, цитаты, пустые строки. Инлайн-маркеры (жирный, обратные
+/// кавычки) снимаются - это читаемый вид, а не полный Markdown.
+fn md_blocks(text: &str, palette: Palette) -> impl IntoElement {
+    let mut col = div().flex().flex_col().gap(step(1));
+    let mut in_code = false;
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        let shown = line.replace("**", "").replace('`', "");
+        let mut row = div();
+        if in_code {
+            row = row
+                .text_size(font(0))
+                .text_color(gpui_color(palette.accent));
+        } else if line.starts_with("###") || line.starts_with("####") {
+            row = row.text_size(font(2)).text_color(gpui_color(palette.text));
+        } else if line.starts_with("##") {
+            row = row
+                .text_size(font(3))
+                .text_color(gpui_color(palette.accent));
+        } else if line.starts_with('#') {
+            row = row
+                .text_size(font(4))
+                .text_color(gpui_color(palette.accent));
+        } else if line.starts_with('|') {
+            row = row.text_size(font(0)).text_color(gpui_color(palette.muted));
+        } else if line.starts_with("> ") {
+            row = row.text_size(font(1)).text_color(gpui_color(palette.muted));
+        } else if line.trim().is_empty() {
+            row = row.h(px(4.));
+        } else {
+            row = row.text_size(font(1));
+        }
+        col = col.child(row.child(shown));
+    }
+    col
 }
 
 #[cfg(test)]

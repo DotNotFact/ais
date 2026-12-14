@@ -6423,8 +6423,48 @@ impl ReadFacade {
         harness_manifest_from(&canon, project_kind, skills)
     }
 
-    /// Реестр моделей и корней (`data\models.json`): один источник «где что лежит».
+    /// Документы базы знаний (`<AiRoot>\docs\*.md`), по алфавиту.
     ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] - каталог docs не читается.
+    pub fn docs_list(&self) -> Result<Vec<String>, ApiError> {
+        let dir = Path::new(&self.settings().ai_root).join("docs");
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|e| ApiError::Harness(format!("docs не читается: {} ({e})", dir.display())))?;
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().to_str().map(ToOwned::to_owned))
+            .filter(|n| n.to_ascii_lowercase().ends_with(".md"))
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// Текст документа базы знаний по имени (`docs\<имя>`): только `.md` и только
+    /// внутри docs (никаких `..` и разделителей пути).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] - имя не `.md`/содержит путь, файла нет или ошибка чтения.
+    pub fn docs_read(&self, name: &str) -> Result<String, ApiError> {
+        let clean = name.trim();
+        let ok_name = !clean.is_empty()
+            && clean.to_ascii_lowercase().ends_with(".md")
+            && !clean.contains(['\\', '/', ':'])
+            && clean != "..";
+        if !ok_name {
+            return Err(ApiError::Harness(format!(
+                "недопустимое имя документа «{name}»: нужно имя .md без пути"
+            )));
+        }
+        let path = Path::new(&self.settings().ai_root).join("docs").join(clean);
+        std::fs::read_to_string(&path)
+            .map_err(|e| ApiError::Harness(format!("не удалось прочитать {}: {e}", path.display())))
+    }
+
+    /// Реестр моделей и корней (`data\models.json`): один источник «где что лежит».    ///
     /// # Errors
     ///
     /// [`ApiError::Harness`] - файла нет или он невалиден (с причиной).
@@ -8840,6 +8880,27 @@ mod tests {
             agents.contains("первого зелёного verify"),
             "TODO включить хуки после первого зелёного verify"
         );
+    }
+
+    #[test]
+    fn docs_list_and_read_are_sandboxed() {
+        let f = Fixture::new("docs-read");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let docs = Path::new(&f.ai_root).join("docs");
+        fs::create_dir_all(&docs).expect("docs");
+        fs::write(docs.join("b.md"), "# B\n").expect("b");
+        fs::write(docs.join("a.md"), "# A\n").expect("a");
+        fs::write(docs.join("note.txt"), "x").expect("txt");
+        let list = facade.docs_list().expect("список");
+        assert_eq!(list, ["a.md", "b.md"], "только .md, по алфавиту");
+        assert_eq!(facade.docs_read("a.md").expect("чтение"), "# A\n");
+        assert!(
+            facade.docs_read("..\\settings.json").is_err(),
+            "выход из docs запрещён"
+        );
+        assert!(facade.docs_read("note.txt").is_err(), "только .md");
+        assert!(facade.docs_read("nope.md").is_err(), "нет файла");
     }
 
     #[test]

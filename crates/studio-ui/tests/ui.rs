@@ -112,6 +112,32 @@ fn open_shell_sized(
     })
 }
 
+/// Вкладка «Документы»: список `docs\*.md` и текст выбранного (v1).
+#[gpui_kit::test]
+fn docs_tab_lists_and_shows_document(cx: &mut TestAppContext) {
+    let root = fixture_root("docs-tab");
+    std::fs::create_dir_all(root.join("docs")).expect("docs");
+    std::fs::write(root.join("docs").join("a.md"), "# Заголовок A\nтекст\n").expect("a.md");
+    std::fs::write(root.join("docs").join("b.md"), "# Заголовок B\n").expect("b.md");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-docs", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("docs-list").is_empty(),
+            "список документов"
+        );
+        window.click("docs-item-b.md", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("docs-content").is_empty(),
+            "текст документа"
+        );
+    });
+}
+
 /// Карточка задачи показывает бюджет из payload (F9): токены · секунды · деньги.
 #[gpui_kit::test]
 fn queue_detail_shows_budget_from_payload(cx: &mut TestAppContext) {
