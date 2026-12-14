@@ -291,6 +291,9 @@ pub struct Shell {
     harness_files: Vec<(String, String)>,
     harness_dir_input: Entity<InputState>,
     harness_status: SharedString,
+    /// Режим «Подробно» (индекс в [`HARNESS_MODES`]) и последний переписанный промпт.
+    harness_mode: usize,
+    harness_rewritten: SharedString,
     queue_status: SharedString,
     /// Статус экрана «Результаты» (reveal/open папки файла; ошибка — дословно).
     results_status: SharedString,
@@ -432,6 +435,8 @@ impl Shell {
             harness_files: Vec::new(),
             harness_dir_input: cx.new(|cx| InputState::new(window, cx)),
             harness_status: SharedString::new(""),
+            harness_mode: 0,
+            harness_rewritten: SharedString::new(""),
             queue_status: SharedString::new(""),
             results_status: SharedString::new(""),
             selected_row: None,
@@ -1796,6 +1801,7 @@ impl Shell {
     /// Панель harness (H5–H6 MVP): чекбоксы скиллов канона, каталог записи,
     /// «Собрать» (манифест) и «Записать» (apply внутри `AiRoot`). Логика — в фасаде;
     /// здесь только показ и клики.
+    #[allow(clippy::too_many_lines)] // панель: список скиллов + режимы + запись одной функцией.
     fn harness_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let mut list = div().flex().flex_col().gap(step(1));
         for skill in &self.harness_skills {
@@ -1860,6 +1866,40 @@ impl Shell {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(step(2))
+                    .child(button(
+                        "harness-mode",
+                        format!("Режим: {}", HARNESS_MODES[self.harness_mode].0),
+                        palette,
+                        false,
+                        false,
+                        &self.alloc_focus(cx, "harness-mode"),
+                        cx,
+                        |this, _, cx| this.cycle_harness_mode(cx),
+                    ))
+                    .child(button(
+                        "harness-rewrite",
+                        "Переписать бриф",
+                        palette,
+                        false,
+                        false,
+                        &self.alloc_focus(cx, "harness-rewrite"),
+                        cx,
+                        |this, _, cx| this.rewrite_brief(cx),
+                    )),
+            )
+            .child(
+                div()
+                    .id("harness-rewritten")
+                    .test_support()
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.text))
+                    .child(self.harness_rewritten.clone()),
+            )
+            .child(
+                div()
                     .id("harness-status")
                     .role(gpui_kit::Role::Status)
                     .test_support()
@@ -1917,6 +1957,32 @@ impl Shell {
             Ok(written) => {
                 self.harness_status =
                     SharedString::from(format!("Записано файлов: {} → {dir}", written.len()));
+            }
+            Err(err) => self.harness_status = SharedString::from(err.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// Следующий режим «Подробно»: план → задача → фича → очистка.
+    fn cycle_harness_mode(&mut self, cx: &mut Context<Self>) {
+        self.harness_mode = next_mode(self.harness_mode);
+        cx.notify();
+    }
+
+    /// «Переписать бриф»: текст брифа → генератор промптов выбранного режима →
+    /// блок результата (модель переписчика - по роли `rewrite` из реестра).
+    fn rewrite_brief(&mut self, cx: &mut Context<Self>) {
+        let idea = self.brief_input.read(cx).value().to_string();
+        if idea.trim().is_empty() {
+            self.harness_status = SharedString::from("Сначала напиши текст задачи в поле «Бриф»");
+            cx.notify();
+            return;
+        }
+        let kind = HARNESS_MODES[self.harness_mode].1;
+        match self.facade.generate_prompt(&idea, kind) {
+            Ok(prompt) => {
+                self.harness_rewritten = SharedString::from(prompt);
+                self.harness_status = SharedString::from(format!("Переписано: режим {kind}"));
             }
             Err(err) => self.harness_status = SharedString::from(err.to_string()),
         }
@@ -5582,6 +5648,19 @@ fn incidents_toast(facade: &ReadFacade) -> (usize, Option<(String, std::time::In
     (total, toast)
 }
 
+/// Режимы «Подробно»: подпись для кнопки и `kind` генератора промптов.
+const HARNESS_MODES: [(&str, &str); 4] = [
+    ("план", "plan"),
+    ("задача", "task"),
+    ("фича", "feature"),
+    ("очистка", "clean"),
+];
+
+/// Следующий индекс режима «Подробно» по кругу (план → задача → фича → очистка).
+const fn next_mode(current: usize) -> usize {
+    (current + 1) % HARNESS_MODES.len()
+}
+
 /// Мини-разбор Markdown для вкладки «Документы» (v1): заголовки, блоки кода,
 /// списки, таблицы, цитаты, пустые строки. Инлайн-маркеры (жирный, обратные
 /// кавычки) снимаются - это читаемый вид, а не полный Markdown.
@@ -5629,6 +5708,28 @@ mod tests {
     use super::*;
 
     /// Порядок разделов замкнут в обе стороны и совпадает с `ALL`.
+    #[test]
+    fn modes_cycle_through_all_and_wrap() {
+        assert_eq!(next_mode(0), 1);
+        assert_eq!(
+            next_mode(HARNESS_MODES.len() - 1),
+            0,
+            "после последнего - первый"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        let mut i = 0;
+        for _ in 0..HARNESS_MODES.len() {
+            seen.insert(HARNESS_MODES[i].1);
+            i = next_mode(i);
+        }
+        assert_eq!(i, 0, "круг замкнулся");
+        assert_eq!(
+            seen,
+            ["plan", "task", "feature", "clean"].into_iter().collect(),
+            "все четыре режима достижимы"
+        );
+    }
+
     #[test]
     fn tab_order_is_closed_ring() {
         for (i, tab) in Tab::ALL.iter().enumerate() {

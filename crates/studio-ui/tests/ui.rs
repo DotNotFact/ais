@@ -244,6 +244,11 @@ fn harness_panel_builds_and_applies(cx: &mut TestAppContext) {
             !window.find_all("harness-build").is_empty(),
             "панель harness видна на «Создать»"
         );
+        assert!(
+            !window.find_all("harness-rewrite").is_empty()
+                && !window.find_all("harness-mode").is_empty(),
+            "кнопки режима и переписывания брифа есть"
+        );
         window.click("harness-build", cx);
         window.render_frame(cx);
         assert_eq!(
