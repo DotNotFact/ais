@@ -314,6 +314,26 @@ pub struct ModelEntry {
     pub tags: Vec<String>,
     /// Роли, которые модель может исполнять: `rewrite`, `interview`, `judge`…
     pub roles: Vec<String>,
+    /// Цена за 1000 входных токенов в целых микроединицах валюты (денежная единица × 1e6).
+    /// Нет цены - стоимость не считается (честный ноль, а не выдумка).
+    pub price_in_micro_per_1k: Option<u64>,
+    /// Цена за 1000 выходных токенов в микроединицах.
+    pub price_out_micro_per_1k: Option<u64>,
+}
+
+impl ModelEntry {
+    /// Стоимость токенов по ценам записи (микроединицы); нет цен - `None`.
+    ///
+    /// Целые микроединицы и умножение перед делением: без `f64` и без
+    /// потери копеек.
+    #[must_use]
+    pub fn cost_micro_usd(&self, tokens_in: u64, tokens_out: u64) -> Option<u64> {
+        let price_in = self.price_in_micro_per_1k?;
+        let price_out = self.price_out_micro_per_1k?;
+        let cost_in = tokens_in.checked_mul(price_in)?.checked_div(1000)?;
+        let cost_out = tokens_out.checked_mul(price_out)?.checked_div(1000)?;
+        cost_in.checked_add(cost_out)
+    }
 }
 
 impl Default for Settings {
@@ -795,6 +815,31 @@ mod tests {
         assert_eq!(backend_of("claude"), None, "claude - не бэкенд LlmClient");
         assert_eq!(backend_of(""), None);
         assert_eq!(backend_of("нечто"), None);
+    }
+
+    #[test]
+    fn model_cost_is_integer_micro_units() {
+        let entry = ModelEntry {
+            price_in_micro_per_1k: Some(1_500_000),
+            price_out_micro_per_1k: Some(3_000_000),
+            ..ModelEntry::default()
+        };
+        assert_eq!(
+            entry.cost_micro_usd(1000, 1000),
+            Some(1_500_000 + 3_000_000)
+        );
+        assert_eq!(
+            entry.cost_micro_usd(500, 0),
+            Some(750_000),
+            "половина от цены за 1k"
+        );
+        assert_eq!(entry.cost_micro_usd(0, 0), Some(0));
+        let no_price = ModelEntry::default();
+        assert_eq!(
+            no_price.cost_micro_usd(1000, 1000),
+            None,
+            "нет цены - не выдумываем"
+        );
     }
 
     #[test]

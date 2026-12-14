@@ -49,13 +49,29 @@ async fn wait_until(deadline: Option<std::time::Instant>) {
     }
 }
 
-/// Перерасход бюджета по токенам: текст ошибки или `None`.
+/// Перерасход бюджета по факту прогона: текст ошибки или `None`.
 ///
-/// Резерв ДО вызова и точный usage провайдеров - остаток F9; здесь сверяется
-/// факт, который вернул sink.
-fn token_overrun(budget: Option<studio_core::budget::Budget>, used: u64) -> Option<String> {
-    let max = budget?.max_tokens;
-    (max > 0 && used > max).then(|| format!("Бюджет задачи исчерпан (токены): {used} из {max}"))
+/// Резерв ДО вызова - в `BudgetLedger` (studio-core); здесь сверяется факт,
+/// который вернул sink. Нулевой лимит = без ограничения.
+fn budget_overrun(
+    budget: Option<studio_core::budget::Budget>,
+    used_tokens: u64,
+    used_micro_usd: u64,
+) -> Option<String> {
+    let b = budget?;
+    if b.max_tokens > 0 && used_tokens > b.max_tokens {
+        return Some(format!(
+            "Бюджет задачи исчерпан (токены): {used_tokens} из {}",
+            b.max_tokens
+        ));
+    }
+    if b.max_micro_usd > 0 && used_micro_usd > b.max_micro_usd {
+        return Some(format!(
+            "Бюджет задачи исчерпан (деньги): {used_micro_usd} из {} микроединиц",
+            b.max_micro_usd
+        ));
+    }
+    None
 }
 
 /// Бюджет задачи из payload; неверное значение - текст ошибки (карточка error,
@@ -282,6 +298,16 @@ impl<S: EngineSink> Worker<S> {
         }
     }
 
+    /// Стоимость прогона в микроединицах по цене модели роли `rewrite`;
+    /// нет цены в реестре - 0 (не выдумываем).
+    fn run_cost_micro(&self, output: &SinkOutput) -> u64 {
+        self.facade
+            .as_ref()
+            .and_then(|facade| facade.settings().model_for_role("rewrite").cloned())
+            .and_then(|entry| entry.cost_micro_usd(output.tokens_in, output.tokens_out))
+            .unwrap_or(0)
+    }
+
     /// Токен прогона: регистрация в слоте воркера и в фасаде (`free_pc` отменяет по id).
     fn register_run_token(&self, id: &str) -> CancellationToken {
         let token = CancellationToken::new();
@@ -393,9 +419,11 @@ impl<S: EngineSink> Worker<S> {
         drop(guard);
         match outcome {
             Ok(output) => {
-                // Бюджет по токенам (F9): перерасход - error-карточка, а не done.
+                // Бюджет по факту прогона (F9): токены и деньги. Перерасход -
+                // error-карточка, а не done.
                 let used = output.tokens_in.saturating_add(output.tokens_out);
-                if let Some(error) = token_overrun(budget, used) {
+                let cost = self.run_cost_micro(&output);
+                if let Some(error) = budget_overrun(budget, used, cost) {
                     self.queue.mark_error(&item.id, error.clone())?;
                     self.write_telemetry(&item, &job, seconds, &[], Some(&error), &output);
                     return Ok(Step::Failed { id: item.id, error });
