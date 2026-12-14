@@ -29,6 +29,7 @@
 //! (файлы/ноды `object_info`/лицензии) в [`build_job`], VRAM/диск — 3.4+. Чтение/запись
 //! `projects.json` на диске — вызывающая сторона (CLI/api; [`projects::load_registry`]).
 
+pub mod budget;
 pub mod build_job;
 pub mod dict;
 pub mod graph;
