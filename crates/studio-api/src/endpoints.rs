@@ -290,6 +290,10 @@ pub fn router(facade: &Arc<ReadFacade>) -> Router {
             let f = Arc::clone(facade);
             move |_req| harness_result(f.harness_skills(), |skills| json!({ "skills": skills }))
         })
+        .get("/api/models", {
+            let f = Arc::clone(facade);
+            move |_req| harness_result(f.models_registry(), |registry| json!(registry))
+        })
         .post("/api/prompt-generate", {
             let f = Arc::clone(facade);
             move |req| handle_prompt_generate(&f, req)

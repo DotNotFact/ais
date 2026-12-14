@@ -39,6 +39,7 @@ pub mod lab;
 pub mod lesson;
 pub mod license;
 pub mod load;
+pub mod models;
 pub mod plugins;
 pub mod projects;
 pub mod recipe;

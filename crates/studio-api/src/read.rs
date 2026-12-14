@@ -6423,6 +6423,16 @@ impl ReadFacade {
         harness_manifest_from(&canon, project_kind, skills)
     }
 
+    /// Реестр моделей и корней (`data\models.json`): один источник «где что лежит».
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Harness`] - файла нет или он невалиден (с причиной).
+    pub fn models_registry(&self) -> Result<studio_core::models::ModelsRegistry, ApiError> {
+        studio_core::models::ModelsRegistry::load(&self.settings().models_registry_path())
+            .map_err(ApiError::Harness)
+    }
+
     /// Скиллы канона для панели харнеса (те же имена, что принимает
     /// [`Self::harness_manifest`]); отсортированы. Ошибка — канон не найден.
     ///
@@ -8830,6 +8840,24 @@ mod tests {
             agents.contains("первого зелёного verify"),
             "TODO включить хуки после первого зелёного verify"
         );
+    }
+
+    #[test]
+    fn models_registry_reads_from_data_dir() {
+        let f = Fixture::new("models-registry");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let path = facade.settings().models_registry_path();
+        std::fs::create_dir_all(path.parent().expect("каталог data")).expect("data");
+        std::fs::write(
+            &path,
+            r#"{"roots": {"comfy": "D:/AI/ComfyUI/models"},
+                "models": [{"id": "m", "root": "comfy", "path": "x.safetensors"}]}"#,
+        )
+        .expect("models.json");
+        let reg = facade.models_registry().expect("реестр читается");
+        assert_eq!(reg.models[0].id, "m");
+        assert!(reg.path_of("m").expect("путь").ends_with("x.safetensors"));
     }
 
     #[test]

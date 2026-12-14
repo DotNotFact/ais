@@ -406,6 +406,12 @@ impl Default for Settings {
 impl Settings {
     // ── Производные пути (C# [JsonIgnore]-свойства Settings.cs:44–55; дословно Path.Combine) ──
 
+    /// Реестр моделей и корней (`data\models.json`, см. [`crate::models`]).
+    #[must_use]
+    pub fn models_registry_path(&self) -> PathBuf {
+        self.data_dir().join("models.json")
+    }
+
     /// Данные студии: `<AiRoot>\data` (до 13.12.2026 — `app\`, где рядом жил
     /// C#-проект; после его снятия данные отделены от кода).
     #[must_use]
