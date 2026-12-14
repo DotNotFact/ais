@@ -2678,6 +2678,28 @@ impl Shell {
                         queue::status_label(&row.status)
                     )),
             );
+        // Бюджет задачи (F9), если задан: токены · секунды · деньги в микроединицах.
+        if let Some(budget) = row
+            .payload
+            .as_object()
+            .and_then(|body| studio_core::budget::from_payload(body).ok().flatten())
+        {
+            col = col.child(
+                div()
+                    .id("queue-detail-budget")
+                    .test_support()
+                    .aria_label(format!(
+                        "бюджет: {} токенов · {} секунд · {} микроединиц",
+                        budget.max_tokens, budget.max_seconds, budget.max_micro_usd
+                    ))
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(format!(
+                        "бюджет: {} ток · {} с · {} ден. (микро)",
+                        budget.max_tokens, budget.max_seconds, budget.max_micro_usd
+                    )),
+            );
+        }
         // Прогресс одиночной идущей задачи (percent/stage из Live снимка фасада).
         if let Some(progress) = row_progress_text(row) {
             col = col.child(

@@ -112,6 +112,33 @@ fn open_shell_sized(
     })
 }
 
+/// Карточка задачи показывает бюджет из payload (F9): токены · секунды · деньги.
+#[gpui_kit::test]
+fn queue_detail_shows_budget_from_payload(cx: &mut TestAppContext) {
+    let root = fixture_root("queue-budget");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let mut p = serde_json::Map::new();
+    p.insert("recipe".to_string(), Value::String("photo".to_string()));
+    p.insert("topic".to_string(), Value::String("Бюджет".to_string()));
+    p.insert(
+        "text".to_string(),
+        Value::String("задача с бюджетом для теста".to_string()),
+    );
+    p.insert("maxSeconds".to_string(), Value::from(600));
+    p.insert("maxTokens".to_string(), Value::from(1000));
+    facade.enqueue(&p).expect("постановка с бюджетом");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-detail-budget").is_empty(),
+            "бюджет виден в карточке задачи"
+        );
+    });
+}
+
 /// Постановка тестовой задачи через фасад (реальный `BuildJob` + реальная очередь фикстуры):
 /// рецепт photo, тема, бриф ≥ 4 букв (иначе `IdeaTooShort` — не цель теста).
 fn enqueue_job(facade: &ReadFacade, topic: &str) {
