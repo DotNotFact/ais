@@ -38,6 +38,29 @@ use tokio_util::sync::CancellationToken;
 /// пользователь «Стоп»/`free_pc` видит причину, а не пустую ошибку).
 pub const STOPPED_ERROR: &str = "Остановлено: ПК освобождают (free_pc) — задача прервана";
 
+/// Причина остановки по бюджету задачи (F9): отведённое на неё время истекло.
+pub const BUDGET_ERROR: &str = "Бюджет задачи исчерпан (время) — задача остановлена";
+
+/// Ждать дедлайна; без дедлайна ветка `select!` не завершается никогда.
+async fn wait_until(deadline: Option<std::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// Бюджет задачи из payload; неверное значение - текст ошибки (карточка error,
+/// не молчаливый ноль).
+fn budget_of(
+    item: &studio_queue::QueueItem,
+) -> Result<Option<studio_core::budget::Budget>, String> {
+    match item.payload.as_object() {
+        Some(body) => studio_core::budget::from_payload(body)
+            .map_err(|why| format!("Бюджет задачи задан неверно: {why}")),
+        None => Ok(None),
+    }
+}
+
 /// Результат движка: файлы + тексты стадий переписчика для телеметрии
 /// (`Telemetry.Record`: brief/prompt/rewriter/prompts — sink знает их из
 /// стадий `RunItem` 1–2; у фейков — пустые).
@@ -233,6 +256,28 @@ impl<S: EngineSink> Worker<S> {
         self
     }
 
+    /// Перечитывание плана film-задачи на ▶ (Program.cs:379): doc.md и исследование
+    /// читаются заново. Ошибку restore не маскируем под успех: остаётся прежний план.
+    fn refresh_film_job(&self, job: &mut BuiltJob, payload: &serde_json::Value) {
+        if job.recipe.engine != Engine::Film {
+            return;
+        }
+        if let Some(facade) = &self.facade {
+            if let Ok(fresh) = facade.restore(payload) {
+                *job = fresh;
+            }
+        }
+    }
+
+    /// Сброс живого прогресса на старте задачи (Dashboard.cs:49-54).
+    fn reset_live(&self, id: &str) {
+        let mut live = self
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.reset(id);
+    }
+
     /// Выполнить одну готовую задачу (аналог C# `RunItem`).
     ///
     /// # Errors
@@ -266,21 +311,19 @@ impl<S: EngineSink> Worker<S> {
         // исследование читаются заново — правки текста подхватываются
         // без перезапуска. Ошибку restore не маскируем под успех: C# при
         // неудаче оставляет старую задачу — здесь то же (fresh только при Ok).
-        if job.recipe.engine == Engine::Film {
-            if let Some(facade) = &self.facade {
-                if let Ok(fresh) = facade.restore(&item.payload) {
-                    job = fresh;
-                }
-            }
-        }
+        self.refresh_film_job(&mut job, &item.payload);
         // Live.Reset на старте задачи (Dashboard.cs:49-54).
-        {
-            let mut live = self
-                .live
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            live.reset(&item.id);
-        }
+        self.reset_live(&item.id);
+        // Бюджет задачи (F9): потолки из payload (`ais make --max-seconds N`).
+        // Неверное значение - карточка error, а не молчаливый ноль: неизвестный
+        // тариф не равен нулю.
+        let budget = match budget_of(&item) {
+            Ok(b) => b,
+            Err(error) => {
+                self.queue.mark_error(&item.id, error.clone())?;
+                return Ok(Step::Failed { id: item.id, error });
+            }
+        };
         // Токен прогона (free_pc): регистрация ДО VRAM-шлюза — отмена во время
         // ожидания мьютекса срабатывает сразу на входе в гонку ниже. Тот же клон
         // — в фасаде: free_pc отменяет его по id задачи из слота фасада.
@@ -294,6 +337,9 @@ impl<S: EngineSink> Worker<S> {
         }
         let guard = self.vram.lock().await;
         let started = std::time::Instant::now();
+        // Дедлайн бюджета - от НАЧАЛА работы (монотонные часы), а не от постановки:
+        // ожидание в очереди считается отдельно (см. остаток дизайна F9).
+        let deadline = budget.and_then(|b| b.deadline(started));
         let live = Arc::clone(&self.live);
         let progress_item_id = item.id.clone();
         let progress = move |stage_index: i64, text: &str, percent: f64| {
@@ -309,6 +355,7 @@ impl<S: EngineSink> Worker<S> {
         let outcome = tokio::select! {
             biased;
             () = token.cancelled() => Err(STOPPED_ERROR.to_owned()),
+            () = wait_until(deadline) => Err(BUDGET_ERROR.to_owned()),
             out = self.sink.run(&job, &item.mode, &progress) => out,
         };
         // Слот свободен ещё под VRAM-шлюзом: следующий шаг зарегистрирует свой
@@ -730,6 +777,46 @@ mod tests {
         assert_eq!(it.status, "error");
         assert_eq!(it.error.as_deref(), Some(STOPPED_ERROR));
         assert!(!worker.stop_now(), "после финиша слот токена пуст");
+    }
+
+    #[tokio::test]
+    async fn budget_deadline_interrupts_long_run() {
+        // Бюджет задачи (F9): maxSeconds=1, sink сам не завершается - по дедлайну
+        // задача останавливается с BUDGET_ERROR, а не висит до снятия процесса.
+        let queue = tmp_queue("budget");
+        let id = queue
+            .add(
+                Some(job()),
+                "raw".to_string(),
+                json!({"maxSeconds": 1}),
+                "тест".to_string(),
+                true,
+                "2026-12-10T00:00:00".to_string(),
+            )
+            .expect("постановка")
+            .id;
+        let started = Arc::new(AtomicBool::new(false));
+        let worker = Worker::new(
+            Arc::clone(&queue),
+            Arc::new(VramMutex::new(14.4)),
+            LongSink {
+                started: Arc::clone(&started),
+            },
+        );
+        let step = tokio::time::timeout(std::time::Duration::from_secs(6), worker.step())
+            .await
+            .expect("шаг завершается по бюджету, а не по сну sink")
+            .expect("шаг");
+        assert_eq!(
+            step,
+            Step::Failed {
+                id: id.clone(),
+                error: BUDGET_ERROR.to_string()
+            }
+        );
+        let it = queue.find(&id).expect("элемент найден");
+        assert_eq!(it.status, "error");
+        assert_eq!(it.error.as_deref(), Some(BUDGET_ERROR));
     }
 
     #[tokio::test]

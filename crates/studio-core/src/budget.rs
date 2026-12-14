@@ -41,6 +41,14 @@ pub struct Reservation {
     pub micro_usd_upper: u64,
 }
 
+impl Budget {
+    /// Дедлайн работы: `start + max_seconds`; `None` при нуле (без ограничения).
+    #[must_use]
+    pub fn deadline(self, start: Instant) -> Option<Instant> {
+        (self.max_seconds > 0).then(|| start + Duration::from_secs(self.max_seconds))
+    }
+}
+
 /// Вердикт допуска вызова.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Admit {
@@ -400,6 +408,30 @@ mod tests {
         assert_eq!(
             l.settle_once("a", 10, 10),
             Err(BudgetError::UnknownCall("a".into()))
+        );
+    }
+
+    #[test]
+    fn deadline_is_none_without_time_limit() {
+        let start = Instant::now();
+        let with_time = Budget {
+            max_tokens: 0,
+            max_micro_usd: 0,
+            max_seconds: 5,
+        };
+        assert_eq!(
+            with_time.deadline(start),
+            Some(start + Duration::from_secs(5))
+        );
+        let no_time = Budget {
+            max_tokens: 10,
+            max_micro_usd: 10,
+            max_seconds: 0,
+        };
+        assert_eq!(
+            no_time.deadline(start),
+            None,
+            "ноль секунд - без ограничения"
         );
     }
 
