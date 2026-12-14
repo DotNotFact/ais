@@ -335,6 +335,8 @@ pub struct Shell {
     docs_selected: Option<String>,
     docs_text: SharedString,
     docs_status: SharedString,
+    /// Ключ разрушительного действия, ждущего второго клика («remove:<id>», «clear»).
+    pending_confirm: Option<String>,
     tab_focus: Vec<FocusHandle>,
     theme_focus: FocusHandle,
     /// Tab-остановки кнопок шапки (v6 рейл/инспектор): клавиатурный путь
@@ -462,6 +464,7 @@ impl Shell {
             docs_selected: docs_first,
             docs_text: SharedString::from(docs_text),
             docs_status: SharedString::new(""),
+            pending_confirm: None,
             tab_focus,
             theme_focus,
             nav_focus,
@@ -2432,14 +2435,20 @@ impl Shell {
                         ))
                         .child(button(
                             "queue-clear",
-                            "Очистить завершённые",
+                            if self.pending_confirm.as_deref() == Some("clear") {
+                                "Точно очистить?"
+                            } else {
+                                "Очистить завершённые"
+                            },
                             palette,
                             false,
                             false,
                             &self.alloc_focus(cx, "queue-clear"),
                             cx,
                             |this, _, cx| {
-                                this.clear_finished(cx);
+                                if this.confirm_twice("clear", cx) {
+                                    this.clear_finished(cx);
+                                }
                             },
                         ))
                         .child(button(
@@ -3108,16 +3117,24 @@ impl Shell {
                 },
             ));
             let id = row.id.clone();
+            let confirm_key = format!("remove:{id}");
+            let label = if self.pending_confirm.as_deref() == Some(confirm_key.as_str()) {
+                "Точно убрать?"
+            } else {
+                "Убрать"
+            };
             ops = ops.child(button(
                 "detail-remove",
-                "Убрать",
+                label,
                 palette,
                 false,
                 false,
                 &self.alloc_focus(cx, &format!("detail-remove:{id}")),
                 cx,
                 move |this, _, cx| {
-                    this.remove_row(&id, cx);
+                    if this.confirm_twice(&confirm_key, cx) {
+                        this.remove_row(&id, cx);
+                    }
                 },
             ));
         }
@@ -3260,6 +3277,19 @@ impl Shell {
             Err(err) => SharedString::from(err.to_string()),
         };
         cx.notify();
+    }
+
+    /// Двухшаговое подтверждение разрушительного действия: первый клик -
+    /// вопрос («Точно убрать?»), второй - действие. `true` - выполнять.
+    fn confirm_twice(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if self.pending_confirm.as_deref() == Some(key) {
+            self.pending_confirm = None;
+            true
+        } else {
+            self.pending_confirm = Some(key.to_string());
+            cx.notify();
+            false
+        }
     }
 
     /// Убрать карточку (Queue.cs `Remove`; идущую очередь не убирает).

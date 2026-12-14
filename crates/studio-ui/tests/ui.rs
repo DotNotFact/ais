@@ -138,6 +138,33 @@ fn docs_tab_lists_and_shows_document(cx: &mut TestAppContext) {
     });
 }
 
+/// Разрушительное «Убрать» в очереди требует второго клика (P0 UI-аудита).
+#[gpui_kit::test]
+fn queue_remove_needs_second_click(cx: &mut TestAppContext) {
+    let root = fixture_root("queue-confirm");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    enqueue_job(&facade, "Подтверждение");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("queue-row-0").is_empty(), "строка есть");
+        window.click("detail-remove", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-row-0").is_empty(),
+            "первый клик только спрашивает"
+        );
+        window.click("detail-remove", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("queue-row-0").is_empty(),
+            "второй клик убирает"
+        );
+    });
+}
+
 /// Карточка задачи показывает бюджет из payload (F9): токены · секунды · деньги.
 #[gpui_kit::test]
 fn queue_detail_shows_budget_from_payload(cx: &mut TestAppContext) {
@@ -672,12 +699,22 @@ fn queue_owner_buttons_move_and_remove(cx: &mut TestAppContext) {
         );
         // Убрать карточку Беты (выбрана после сдвига? выбор по id Альфы —
         // деталь Альфы: убрать её, останется одна Бета).
+        // Удаление - в два шага: первый клик спрашивает, второй убирает.
+        window.click("detail-remove", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("queue-row-1").is_empty(),
+            "первый клик только подтверждает намерение"
+        );
         window.click("detail-remove", cx);
         window.render_frame(cx);
         assert!(
             window.find_all("queue-row-1").is_empty(),
-            "строк стало меньше"
+            "второй клик убирает строку"
         );
+        // Очистка завершённых - тоже в два шага.
+        window.click("queue-clear", cx);
+        window.render_frame(cx);
         window.click("queue-clear", cx);
         window.render_frame(cx);
         assert!(
