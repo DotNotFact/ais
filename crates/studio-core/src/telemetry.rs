@@ -141,6 +141,10 @@ pub struct TelemetryInput {
     pub files: Vec<String>,
     /// Длительность прогона, секунд.
     pub seconds: u64,
+    /// Токены входа LLM-стадий (0 - LLM не было или usage неизвестен).
+    pub tokens_in: u64,
+    /// Токены выхода LLM-стадий.
+    pub tokens_out: u64,
     /// Текст сбоя (None — успех).
     pub error: Option<String>,
     /// Этап сбоя (C# stage; None — JSON null как в C#).
@@ -191,6 +195,8 @@ pub fn record(input: &TelemetryInput, time_iso_s: &str) -> Value {
         "voice": input.voice_lines,
         "files": input.files,
         "seconds": input.seconds,
+        "tokensIn": input.tokens_in,
+        "tokensOut": input.tokens_out,
         "ok": input.error.is_none(),
         "seed": input.seed,
         "rewriter": input.rewriter,

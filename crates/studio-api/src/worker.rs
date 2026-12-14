@@ -49,6 +49,15 @@ async fn wait_until(deadline: Option<std::time::Instant>) {
     }
 }
 
+/// Перерасход бюджета по токенам: текст ошибки или `None`.
+///
+/// Резерв ДО вызова и точный usage провайдеров - остаток F9; здесь сверяется
+/// факт, который вернул sink.
+fn token_overrun(budget: Option<studio_core::budget::Budget>, used: u64) -> Option<String> {
+    let max = budget?.max_tokens;
+    (max > 0 && used > max).then(|| format!("Бюджет задачи исчерпан (токены): {used} из {max}"))
+}
+
 /// Бюджет задачи из payload; неверное значение - текст ошибки (карточка error,
 /// не молчаливый ноль).
 fn budget_of(
@@ -80,6 +89,10 @@ pub struct SinkOutput {
     pub voice_lines: Vec<String>,
     /// Инструкция голоса из ответа переписчика (TTS без голоса библиотеки).
     pub instruct: Option<String>,
+    /// Токены входа, потраченные LLM-стадиями (0 у фейков и медиа без LLM).
+    pub tokens_in: u64,
+    /// Токены выхода.
+    pub tokens_out: u64,
 }
 
 /// Живой прогресс текущей задачи для окна (C# Live, Dashboard.cs:10-54):
@@ -269,6 +282,19 @@ impl<S: EngineSink> Worker<S> {
         }
     }
 
+    /// Токен прогона: регистрация в слоте воркера и в фасаде (`free_pc` отменяет по id).
+    fn register_run_token(&self, id: &str) -> CancellationToken {
+        let token = CancellationToken::new();
+        *self
+            .current_token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
+        if let Some(facade) = &self.facade {
+            facade.register_run_stop(id, token.clone());
+        }
+        token
+    }
+
     /// Сброс живого прогресса на старте задачи (Dashboard.cs:49-54).
     fn reset_live(&self, id: &str) {
         let mut live = self
@@ -327,14 +353,7 @@ impl<S: EngineSink> Worker<S> {
         // Токен прогона (free_pc): регистрация ДО VRAM-шлюза — отмена во время
         // ожидания мьютекса срабатывает сразу на входе в гонку ниже. Тот же клон
         // — в фасаде: free_pc отменяет его по id задачи из слота фасада.
-        let token = CancellationToken::new();
-        *self
-            .current_token
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
-        if let Some(facade) = &self.facade {
-            facade.register_run_stop(&item.id, token.clone());
-        }
+        let token = self.register_run_token(&item.id);
         let guard = self.vram.lock().await;
         let started = std::time::Instant::now();
         // Дедлайн бюджета - от НАЧАЛА работы (монотонные часы), а не от постановки:
@@ -374,6 +393,13 @@ impl<S: EngineSink> Worker<S> {
         drop(guard);
         match outcome {
             Ok(output) => {
+                // Бюджет по токенам (F9): перерасход - error-карточка, а не done.
+                let used = output.tokens_in.saturating_add(output.tokens_out);
+                if let Some(error) = token_overrun(budget, used) {
+                    self.queue.mark_error(&item.id, error.clone())?;
+                    self.write_telemetry(&item, &job, seconds, &[], Some(&error), &output);
+                    return Ok(Step::Failed { id: item.id, error });
+                }
                 // Live.Stage(4, «готово», 100) перед done (Program.cs:1004).
                 {
                     let mut live = self
@@ -436,6 +462,8 @@ impl<S: EngineSink> Worker<S> {
             voice_lines: output.voice_lines.clone(),
             files: files.to_vec(),
             seconds,
+            tokens_in: output.tokens_in,
+            tokens_out: output.tokens_out,
             error: error.map(str::to_owned),
             seed: job.seed,
             mode: item.mode.clone(),
@@ -817,6 +845,80 @@ mod tests {
         let it = queue.find(&id).expect("элемент найден");
         assert_eq!(it.status, "error");
         assert_eq!(it.error.as_deref(), Some(BUDGET_ERROR));
+    }
+
+    /// Sink с заданным расходом токенов (проверка бюджета по токенам).
+    struct TokenSink {
+        tokens: (u64, u64),
+    }
+
+    impl EngineSink for TokenSink {
+        fn run<'a>(
+            &'a self,
+            _job: &'a BuiltJob,
+            _mode: &'a str,
+            _progress: &'a (dyn Fn(i64, &str, f64) + Sync),
+        ) -> impl Future<Output = Result<SinkOutput, String>> + 'a {
+            std::future::ready(Ok(SinkOutput {
+                tokens_in: self.tokens.0,
+                tokens_out: self.tokens.1,
+                ..SinkOutput::default()
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn token_budget_exceeded_is_error_not_done() {
+        // Бюджет по токенам (F9): факт от sink сверх потолка - error, а не done.
+        let queue = tmp_queue("budget-tokens");
+        let id = queue
+            .add(
+                Some(job()),
+                "raw".to_string(),
+                json!({"maxTokens": 100}),
+                "тест".to_string(),
+                true,
+                "2026-12-10T00:00:00".to_string(),
+            )
+            .expect("постановка")
+            .id;
+        let worker = Worker::new(
+            Arc::clone(&queue),
+            Arc::new(VramMutex::new(14.4)),
+            TokenSink { tokens: (80, 50) },
+        );
+        let step = worker.step().await.expect("шаг");
+        let Step::Failed { error, .. } = step else {
+            panic!("перерасход должен быть error, а не {step:?}");
+        };
+        assert!(error.contains("токены"), "{error}");
+        let it = queue.find(&id).expect("элемент");
+        assert_eq!(it.status, "error");
+        assert!(it.error.unwrap_or_default().contains("токены"));
+    }
+
+    #[tokio::test]
+    async fn token_budget_within_limit_is_done() {
+        let queue = tmp_queue("budget-tokens-ok");
+        queue
+            .add(
+                Some(job()),
+                "raw".to_string(),
+                json!({"maxTokens": 100}),
+                "тест".to_string(),
+                true,
+                "2026-12-10T00:00:00".to_string(),
+            )
+            .expect("постановка");
+        let worker = Worker::new(
+            Arc::clone(&queue),
+            Arc::new(VramMutex::new(14.4)),
+            TokenSink { tokens: (60, 30) },
+        );
+        assert!(matches!(
+            worker.step().await.expect("шаг"),
+            Step::Done { .. }
+        ));
     }
 
     #[tokio::test]

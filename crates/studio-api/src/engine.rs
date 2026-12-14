@@ -395,6 +395,10 @@ impl EngineSink for MediaEngineSink {
                 prompts: rewritten.prompts,
                 voice_lines: rewritten.voice_lines,
                 instruct: rewritten.instruct,
+                // Usage провайдеров пока не пробрасывается (TODO: остаток F9) -
+                // честные нули, а не выдуманные числа.
+                tokens_in: 0,
+                tokens_out: 0,
             })
         }
     }
