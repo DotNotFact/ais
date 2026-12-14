@@ -201,20 +201,41 @@ impl LlmClient {
         }
     }
 
-    /// Один запрос к модели: ответ потоком (`on_token` — живой вывод, Llm.cs:35).
+    /// Один запрос к модели: ответ потоком (`on_token` - живой вывод, Llm.cs:35).
     /// Возвращает [`clean`](Self::clean)-нутый полный ответ.
     ///
     /// # Errors
     ///
-    /// [`LlmError`] — не-2xx, поле `error`, битый кадр, таймаут простоя, отмена.
+    /// [`LlmError`] - не-2xx, поле `error`, битый кадр, таймаут простоя, отмена.
     pub async fn chat(
+        &self,
+        system: &str,
+        user: &str,
+        opts: &ChatOptions<'_>,
+        on_token: impl FnMut(&str),
+        cancel: &CancellationToken,
+    ) -> Result<String, LlmError> {
+        Ok(self
+            .chat_with_usage(system, user, opts, on_token, cancel)
+            .await?
+            .text)
+    }
+
+    /// То же, что [`Self::chat`], но с расходом токенов провайдера в [`ChatReply`]:
+    /// Ollama - `prompt_eval_count`/`eval_count` финального чанка, OpenAI-совместимый -
+    /// `usage.{prompt,completion}_tokens`. Неизвестный usage - нули (не выдумываем).
+    ///
+    /// # Errors
+    ///
+    /// Как у [`Self::chat`].
+    pub async fn chat_with_usage(
         &self,
         system: &str,
         user: &str,
         opts: &ChatOptions<'_>,
         mut on_token: impl FnMut(&str),
         cancel: &CancellationToken,
-    ) -> Result<String, LlmError> {
+    ) -> Result<ChatReply, LlmError> {
         // OpenAI-совместимый бэкенд — отдельная нестримовая ветка (llama.cpp);
         // Ollama-путь ниже не тронут.
         if matches!(self.cfg.llm_backend, LlmBackend::OpenAi) {
@@ -266,6 +287,7 @@ impl LlmClient {
         }
 
         let mut sb = String::new();
+        let mut usage = (0u64, 0u64);
         loop {
             let line = tokio::select! {
                 r = tokio::time::timeout(
@@ -294,10 +316,15 @@ impl LlmClient {
                 on_token(tok);
             }
             if chunk.get("done").and_then(Value::as_bool) == Some(true) {
+                usage = usage_ollama(&chunk);
                 break;
             }
         }
-        Ok(Self::clean(&sb))
+        Ok(ChatReply {
+            text: Self::clean(&sb),
+            tokens_in: usage.0,
+            tokens_out: usage.1,
+        })
     }
 
     /// Один запрос к OpenAI-совместимому серверу (llama.cpp): POST
@@ -316,7 +343,7 @@ impl LlmClient {
         user: &str,
         mut on_token: impl FnMut(&str),
         cancel: &CancellationToken,
-    ) -> Result<String, LlmError> {
+    ) -> Result<ChatReply, LlmError> {
         let body = json!({
             "model": self.model,
             "stream": false,
@@ -354,8 +381,13 @@ impl LlmClient {
             ));
         };
         // Не стримится: живой вывод — один вызов с полным текстом (Ollama шлёт по токенам).
+        let (tokens_in, tokens_out) = usage_openai(&v);
         on_token(content);
-        Ok(Self::clean(content))
+        Ok(ChatReply {
+            text: Self::clean(content),
+            tokens_in,
+            tokens_out,
+        })
     }
 
     /// Какие модели Ollama сейчас лежат в памяти (имя → ГБ видеопамяти; C# `LoadedAsync`,
@@ -461,4 +493,63 @@ fn round_gb(bytes: i64) -> f64 {
         floor + 1.0
     };
     r / 10.0
+}
+
+/// Ответ модели вместе с расходом токенов провайдера (usage).
+///
+/// Неизвестный usage - нули: выдумывать число хуже, чем честно не знать
+/// (бюджет по токенам тогда просто не сработает).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatReply {
+    /// Полный очищенный ответ.
+    pub text: String,
+    /// Токены запроса (prompt).
+    pub tokens_in: u64,
+    /// Токены ответа (completion).
+    pub tokens_out: u64,
+}
+
+/// Usage OpenAI-ответа: (`prompt_tokens`, `completion_tokens`); нет поля - нули.
+fn usage_openai(v: &Value) -> (u64, u64) {
+    let usage = v.get("usage");
+    (
+        usage
+            .and_then(|u| u.get("prompt_tokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        usage
+            .and_then(|u| u.get("completion_tokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+    )
+}
+
+/// Usage финального Ollama-чанка: `prompt_eval_count`/`eval_count`.
+fn usage_ollama(chunk: &Value) -> (u64, u64) {
+    (
+        chunk
+            .get("prompt_eval_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        chunk.get("eval_count").and_then(Value::as_u64).unwrap_or(0),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_parsing_both_protocols() {
+        let openai = json!({"usage": {"prompt_tokens": 120, "completion_tokens": 34}});
+        assert_eq!(usage_openai(&openai), (120, 34));
+        assert_eq!(
+            usage_openai(&json!({})),
+            (0, 0),
+            "нет usage - нули, не выдумка"
+        );
+        let ollama = json!({"done": true, "prompt_eval_count": 200, "eval_count": 50});
+        assert_eq!(usage_ollama(&ollama), (200, 50));
+        assert_eq!(usage_ollama(&json!({"done": true})), (0, 0));
+    }
 }

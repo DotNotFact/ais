@@ -395,10 +395,8 @@ impl EngineSink for MediaEngineSink {
                 prompts: rewritten.prompts,
                 voice_lines: rewritten.voice_lines,
                 instruct: rewritten.instruct,
-                // Usage провайдеров пока не пробрасывается (TODO: остаток F9) -
-                // честные нули, а не выдуманные числа.
-                tokens_in: 0,
-                tokens_out: 0,
+                tokens_in: rewritten.tokens_in,
+                tokens_out: rewritten.tokens_out,
             })
         }
     }
@@ -413,6 +411,9 @@ struct Rewritten {
     prompts: Vec<String>,
     rewriter: String,
     instruct: Option<String>,
+    /// Токены провайдера на бриф и промпт (0 - Claude CLI или фейк).
+    tokens_in: u64,
+    tokens_out: u64,
 }
 
 /// Кандидат промпта для `clean.md` (аналог `Lab.IsCandidateOf`, Program.cs:428):
@@ -545,7 +546,7 @@ impl MediaEngineSink {
             },
             0.0,
         );
-        let brief = self
+        let (brief, brief_in, brief_out) = self
             .rewrite_call(
                 use_claude, &claude, &llm, &system1, &job.idea, false, false, None, None, &cancel,
             )
@@ -555,6 +556,8 @@ impl MediaEngineSink {
             return Ok(Rewritten {
                 brief,
                 rewriter,
+                tokens_in: brief_in,
+                tokens_out: brief_out,
                 ..Rewritten::default()
             });
         }
@@ -586,7 +589,7 @@ impl MediaEngineSink {
         )?;
         // Live.Stage(2, «пишу промпт под модель») (Program.cs:432/576).
         progress(2, "пишу промпт под модель", 0.0);
-        let answer = self
+        let (answer, answer_in, answer_out) = self
             .rewrite_call(
                 use_claude,
                 &claude,
@@ -617,6 +620,8 @@ impl MediaEngineSink {
             prompts,
             rewriter,
             instruct,
+            tokens_in: brief_in + answer_in,
+            tokens_out: brief_out + answer_out,
         })
     }
 
@@ -636,17 +641,22 @@ impl MediaEngineSink {
         image: Option<&Path>,
         schema: Option<&Value>,
         cancel: &CancellationToken,
-    ) -> Result<String, String> {
+    ) -> Result<(String, u64, u64), String> {
         if use_claude && image.is_none() {
-            return claude.chat(system, user, json, cancel).await;
+            // Claude CLI usage не отдаёт - честные нули.
+            return claude
+                .chat(system, user, json, cancel)
+                .await
+                .map(|t| (t, 0, 0));
         }
         let mut opts = studio_media::ChatOptions::new(&self.cfg);
         opts.json = json;
         opts.unload = unload;
         opts.image_path = image;
         opts.schema = schema;
-        llm.chat(system, user, &opts, |_| {}, cancel)
+        llm.chat_with_usage(system, user, &opts, |_| {}, cancel)
             .await
+            .map(|r| (r.text, r.tokens_in, r.tokens_out))
             .map_err(|e| e.to_string())
     }
 
@@ -699,7 +709,7 @@ impl MediaEngineSink {
             "minItems": job.vary - 1,
             "maxItems": job.vary - 1,
         });
-        let Ok(raw) = self
+        let Ok((raw, _, _)) = self
             .rewrite_call(
                 use_claude,
                 claude,
