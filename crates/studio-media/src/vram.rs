@@ -11,7 +11,7 @@
 //! - `FreeAll` = unload LLM + free Comfy (Program.cs:1208–1212);
 //! - Ollama `keep_alive` 0/"2m" (Llm.cs:46).
 //!
-//! Named mutex / лок-файл в C# НЕТ — единственный `Mutex` (`Local\AiStudio.ComfyStart`,
+//! Named mutex / лок-файл в C# НЕТ — единственный `Mutex` (`Local\Ais.ComfyStart`,
 //! Comfy.cs:48) страхует старт процесса `ComfyUI` (правило 2 / волна studio-proc).
 //! Занятость: `WaitAsync(0)` → дословная ошибка «Уже идёт другая генерация…»
 //! (Program.cs:721).

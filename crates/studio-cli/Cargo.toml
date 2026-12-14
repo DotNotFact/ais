@@ -8,7 +8,7 @@ publish = false
 license = "MIT OR Apache-2.0"
 
 [[bin]]
-name = "aistudio-rs"
+name = "ais"
 path = "src/main.rs"
 
 [dependencies]

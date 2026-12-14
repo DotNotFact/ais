@@ -39,13 +39,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\aistudio-rs.exe dist\aistudio-rs.exe
-          Copy-Item target\release\aistudio-rs-ui.exe dist\aistudio-rs-ui.exe
-          Compress-Archive -Path dist\* -DestinationPath aistudio-rs-$env:GITHUB_REF_NAME-win-x64.zip -Force
+          Copy-Item target\release\ais.exe dist\ais.exe
+          Copy-Item target\release\ais-ui.exe dist\ais-ui.exe
+          Compress-Archive -Path dist\* -DestinationPath ais-$env:GITHUB_REF_NAME-win-x64.zip -Force
 
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/aistudio-rs.exe dist/aistudio-rs-ui.exe aistudio-rs-$env:GITHUB_REF_NAME-win-x64.zip --title $env:GITHUB_REF_NAME --generate-notes
+          gh release create $env:GITHUB_REF_NAME dist/ais.exe dist/ais-ui.exe ais-$env:GITHUB_REF_NAME-win-x64.zip --title $env:GITHUB_REF_NAME --generate-notes

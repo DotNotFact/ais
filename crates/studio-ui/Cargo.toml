@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 
 # Бинарник окна (задача 6.1a «запуск окна»): `studio_ui::run` в отдельном exe, без CLI.
 [[bin]]
-name = "aistudio-rs-ui"
+name = "ais-ui"
 path = "src/bin/aistudio-rs-ui.rs"
 
 [dependencies]

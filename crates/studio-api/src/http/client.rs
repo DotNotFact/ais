@@ -460,7 +460,7 @@ mod tests {
         std::fs::write(&log_path, "прежний старт\n").expect("прежний лог");
 
         let (mut out, mut err) = open_daemon_log(&log_path).expect("лог открывается");
-        writeln!(out, "aistudio-rs демон: слушаю http://127.0.0.1:0").expect("stdout в лог");
+        writeln!(out, "ais демон: слушаю http://127.0.0.1:0").expect("stdout в лог");
         writeln!(err, "демон: ошибка приёма").expect("stderr в лог");
         drop(out);
         drop(err);
@@ -468,7 +468,7 @@ mod tests {
         let text = std::fs::read_to_string(&log_path).expect("лог читается");
         assert_eq!(
             text,
-            "прежний старт\naistudio-rs демон: слушаю http://127.0.0.1:0\nдемон: ошибка приёма\n"
+            "прежний старт\nais демон: слушаю http://127.0.0.1:0\nдемон: ошибка приёма\n"
         );
     }
 

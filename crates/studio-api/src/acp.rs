@@ -1,5 +1,5 @@
 //! ACP-адаптер студии (задача 7.6, фаза 7): stdio JSONL, JSON-RPC 2.0, протокол ACP v1
-//! (stable, agentclientprotocol.com). Команда `aistudio-rs acp` (studio-cli) запускает
+//! (stable, agentclientprotocol.com). Команда `ais acp` (studio-cli) запускает
 //! [`AcpServer::serve`].
 //!
 //! Роли: studio-rs — АГЕНТ, внешний клиент (Orca/Zed/Cursor) — КЛИЕНТ. Транспорт —
@@ -213,7 +213,7 @@ pub struct AcpServer {
     api: Client,
     /// Корень песочницы (`AiRoot`) — проверка `cwd` и путей `resource_link`.
     ai_root: String,
-    /// Путь к `aistudio-rs`: демон не поднят → `--no-window`. `None` — не поднимать (тесты).
+    /// Путь к `ais`: демон не поднят → `--no-window`. `None` — не поднимать (тесты).
     exe: Option<PathBuf>,
     sessions: Mutex<HashMap<String, Session>>,
     /// Счётчик id сессий (`acp-000001`).

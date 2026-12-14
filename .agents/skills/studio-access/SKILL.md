@@ -18,10 +18,10 @@ description: Контракт подключения любого клиента
 
 | Вход | Запуск | Транспорт |
 |---|---|---|
-| MCP | `aistudio-rs.exe mcp` | stdio, построчный JSON-RPC 2.0 |
-| ACP | `aistudio-rs.exe acp` | stdio, построчный JSON-RPC 2.0 (ACP v1, студия = агент) |
-| HTTP | демон `aistudio-rs.exe --no-window` | `127.0.0.1:<DaemonPort>` из `settings.json` (до cutover 8191) |
-| CLI | `aistudio-rs.exe make <рецепт> --topic <тема> …` | тот же HTTP, живой демон |
+| MCP | `ais.exe mcp` | stdio, построчный JSON-RPC 2.0 |
+| ACP | `ais.exe acp` | stdio, построчный JSON-RPC 2.0 (ACP v1, студия = агент) |
+| HTTP | демон `ais.exe --no-window` | `127.0.0.1:<DaemonPort>` из `settings.json` (до cutover 8191) |
+| CLI | `ais.exe make <рецепт> --topic <тема> …` | тот же HTTP, живой демон |
 
 Демон не поднят — мост сам запускает `--no-window` в фоне и ждёт `/api/health`.
 Второй демон не поднимается: порт — это лок (один инстанс).
@@ -31,7 +31,7 @@ description: Контракт подключения любого клиента
 Запись в `.mcp.json` клиента (образец — `D:\AI\.mcp.json`):
 
 ```json
-{ "mcpServers": { "ai-studio": { "command": "<путь>\\aistudio-rs.exe", "args": ["mcp"] } } }
+{ "mcpServers": { "ai-studio": { "command": "<путь>\\ais.exe", "args": ["mcp"] } } }
 ```
 
 Инструменты (`tools/list`):

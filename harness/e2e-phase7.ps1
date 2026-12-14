@@ -20,7 +20,7 @@
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }   # UTF-8 для stdout без консоли (MCP 7.8)
 $root = Split-Path $PSScriptRoot -Parent; Set-Location $root
-$exe = Join-Path $root 'target\release\aistudio-rs.exe'
+$exe = Join-Path $root 'target\release\ais.exe'
 if (!(Test-Path $exe)) { Write-Host "FAIL e2e-phase7 (нет $exe — сначала cargo build --release)"; exit 1 }
 
 $checks = 0
@@ -57,7 +57,7 @@ try {
     $outsideId = & $slash $outside
 
     # ── демон: тот же exe, что видит владелец ──
-    $proc = Start-Process -FilePath (Join-Path $bin 'aistudio-rs.exe') -ArgumentList '--no-window' `
+    $proc = Start-Process -FilePath (Join-Path $bin 'ais.exe') -ArgumentList '--no-window' `
         -WorkingDirectory $tmp -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $tmp 'daemon.out') -RedirectStandardError (Join-Path $tmp 'daemon.err')
     $base = "http://127.0.0.1:$port"
@@ -94,7 +94,7 @@ try {
     ) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 8 }
     $mcpInPath = Join-Path $tmp 'mcp.in.jsonl'
     [System.IO.File]::WriteAllLines($mcpInPath, $mcpIn, [System.Text.UTF8Encoding]::new($false))
-    $mcp = Start-Process -FilePath (Join-Path $bin 'aistudio-rs.exe') -ArgumentList 'mcp' -WorkingDirectory $tmp `
+    $mcp = Start-Process -FilePath (Join-Path $bin 'ais.exe') -ArgumentList 'mcp' -WorkingDirectory $tmp `
         -WindowStyle Hidden -PassThru -Wait `
         -RedirectStandardInput $mcpInPath -RedirectStandardOutput (Join-Path $tmp 'mcp.out.jsonl') `
         -RedirectStandardError (Join-Path $tmp 'mcp.err')
@@ -125,7 +125,7 @@ try {
     ) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 8 }
     $acpInPath = Join-Path $tmp 'acp.in.jsonl'
     [System.IO.File]::WriteAllLines($acpInPath, $acpIn, [System.Text.UTF8Encoding]::new($false))
-    $acp = Start-Process -FilePath (Join-Path $bin 'aistudio-rs.exe') -ArgumentList 'acp' -WorkingDirectory $tmp `
+    $acp = Start-Process -FilePath (Join-Path $bin 'ais.exe') -ArgumentList 'acp' -WorkingDirectory $tmp `
         -WindowStyle Hidden -PassThru -Wait `
         -RedirectStandardInput $acpInPath -RedirectStandardOutput (Join-Path $tmp 'acp.out.jsonl') `
         -RedirectStandardError (Join-Path $tmp 'acp.err')
@@ -167,7 +167,7 @@ finally {
     if ($daemonPid) { & taskkill /PID "$daemonPid".Trim() /F 2>&1 | Out-Null }
     elseif ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 500
-    $left = @(Get-Process -Name 'aistudio-rs' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($tmp, [StringComparison]::OrdinalIgnoreCase) })
+    $left = @(Get-Process -Name 'ais' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($tmp, [StringComparison]::OrdinalIgnoreCase) })
     Check 'после остановки демона сирот нет' ($left.Count -eq 0) "живые: $($left.Id -join ',')"
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

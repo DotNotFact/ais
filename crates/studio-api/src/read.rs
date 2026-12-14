@@ -3611,7 +3611,7 @@ impl ReadFacade {
                 |c| c.target.clone(),
             );
         if target_name.is_empty() {
-            return Err("не указано имя кандидата — aistudio lab list".to_string());
+            return Err("не указано имя кандидата — ais lab list".to_string());
         }
         if target_name.contains(['*', '?']) {
             return Err(format!("некорректное имя «{cand}»"));

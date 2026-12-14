@@ -65,7 +65,7 @@ pub fn format_free_summary(list: &[StudioProcess], gpu: &GpuSnapshot) -> Vec<Str
     )];
     let left: Vec<&str> = list
         .iter()
-        .filter(|proc| !matches!(proc.role, Role::Ollama | Role::AiStudio))
+        .filter(|proc| !matches!(proc.role, Role::Ollama | Role::Ais))
         .map(|proc| proc.role.as_str())
         .collect();
     if !left.is_empty() {
@@ -211,7 +211,7 @@ mod tests {
             proc(Role::VoiceOver, 2),
             proc(Role::Ollama, 3),
             proc(Role::LegacyQueue, 4),
-            proc(Role::AiStudio, 5),
+            proc(Role::Ais, 5),
         ];
         let killed: Vec<u32> = free_kill_roles(&list).iter().map(|p| p.pid).collect();
         assert_eq!(
@@ -225,7 +225,7 @@ mod tests {
     fn free_summary_excludes_ollama_and_studio() {
         let list = vec![
             proc(Role::Ollama, 1),
-            proc(Role::AiStudio, 2),
+            proc(Role::Ais, 2),
             proc(Role::Python, 3),
         ];
         let lines = format_free_summary(&list, &gpu(1024, 0));

@@ -462,7 +462,7 @@ impl Settings {
     /// Загрузить `settings.json` из `path` (C# `Settings.Load()`, Settings.cs:87–123).
     ///
     /// Путь вычисляет вызывающая сторона: C# — `AppContext.BaseDirectory\..\settings.json`
-    /// (Settings.cs:89–91; `bin\aistudio.exe` → `app\settings.json`).
+    /// (Settings.cs:89–91; `bin\ais.exe` → `app\settings.json`).
     ///
     /// Никогда не падает (паритет C#):
     /// 1. файла нет (или по пути каталог — `File.Exists` → false) → дефолты;

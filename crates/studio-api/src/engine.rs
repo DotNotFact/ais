@@ -839,10 +839,7 @@ fn patch_variant(
     studio_core::workflow_patch::set_everywhere(
         &mut wf,
         "filename_prefix",
-        &serde_json::json!(format!(
-            "aistudio/{}",
-            studio_core::telemetry::slug(job_name)
-        )),
+        &serde_json::json!(format!("ais/{}", studio_core::telemetry::slug(job_name))),
     );
     Ok(wf)
 }

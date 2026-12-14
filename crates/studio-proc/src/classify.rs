@@ -37,8 +37,8 @@ pub enum Role {
     NodeRemotion,
     /// `ffmpeg.exe` — склейка/кодирование видео.
     Ffmpeg,
-    /// `aistudio.exe` — ещё один экземпляр программы.
-    AiStudio,
+    /// `ais.exe` — ещё один экземпляр программы.
+    Ais,
 }
 
 impl Role {
@@ -56,7 +56,7 @@ impl Role {
             Self::Blender => "Blender",
             Self::NodeRemotion => "Node/Remotion",
             Self::Ffmpeg => "ffmpeg",
-            Self::AiStudio => "ais",
+            Self::Ais => "ais",
         }
     }
 }
@@ -78,7 +78,7 @@ pub const fn describe(role: Role) -> &'static str {
         Role::Blender => "рендер 3D",
         Role::NodeRemotion => "монтаж motion-роликов",
         Role::Ffmpeg => "склейка/кодирование видео",
-        Role::AiStudio => "ещё один экземпляр программы",
+        Role::Ais => "ещё один экземпляр программы",
     }
 }
 
@@ -169,9 +169,9 @@ pub fn classify(info: &ProcInfo, ai_root: &str) -> Option<(Role, &'static str)> 
         return Some((Role::Ffmpeg, "склейка/кодирование видео"));
     }
     // Procs.cs:69 — второй экземпляр AI Studio.
-    if name == "aistudio.exe" {
+    if name == "ais.exe" {
         return Some((
-            Role::AiStudio,
+            Role::Ais,
             "ещё один экземпляр программы (например, команда агента)",
         ));
     }
@@ -276,12 +276,8 @@ mod tests {
                 Role::Ffmpeg,
             ),
             (
-                info(
-                    "aistudio.exe",
-                    r"aistudio.exe",
-                    r"D:\AI\app\bin\aistudio.exe",
-                ),
-                Role::AiStudio,
+                info("ais.exe", r"ais.exe", r"D:\AI\app\bin\ais.exe"),
+                Role::Ais,
             ),
         ]
     }
@@ -417,7 +413,7 @@ mod tests {
             Role::Blender,
             Role::NodeRemotion,
             Role::Ffmpeg,
-            Role::AiStudio,
+            Role::Ais,
         ]
         .iter()
         .map(Role::as_str)

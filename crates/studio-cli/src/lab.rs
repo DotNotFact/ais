@@ -91,7 +91,7 @@ fn dispatch(args: &[String], settings_path: &Path) -> Result<u8, String> {
         "ab" => ab(&facade, args),
         _ => {
             println!(
-                "aistudio lab list — кандидаты и кейсы\naistudio lab ab --candidate <имя.vN> --case <id> — A/B в очередь + карточка «Сравнить»\naistudio lab promote --candidate <имя.vN> — закрепить после победы\naistudio lab rollback --candidate <имя.vN|цель.md> — вернуть последний бэкап"
+                "ais lab list — кандидаты и кейсы\nais lab ab --candidate <имя.vN> --case <id> — A/B в очередь + карточка «Сравнить»\nais lab promote --candidate <имя.vN> — закрепить после победы\nais lab rollback --candidate <имя.vN|цель.md> — вернуть последний бэкап"
             );
             Ok(2)
         }
@@ -101,7 +101,7 @@ fn dispatch(args: &[String], settings_path: &Path) -> Result<u8, String> {
 /// `lab list` (Lab.cs:89–108) — дословно построчно.
 fn list(facade: &Arc<ReadFacade>) {
     println!(
-        "Кандидаты промптов (data\\labs\\prompts) — A/B: aistudio lab ab --candidate <имя> --case <кейс>"
+        "Кандидаты промптов (data\\labs\\prompts) — A/B: ais lab ab --candidate <имя> --case <кейс>"
     );
     let candidates = facade.lab_candidates();
     for candidate in &candidates {
@@ -244,7 +244,7 @@ fn post_run(api: &Client, payload: &Map<String, Value>, wait: bool) -> Result<St
         // Ask-гейт демона: задача НЕ встала; владелец разрешает в окне/CLI, затем lab повторяется.
         let ask_id = node_text(resp.get("askId")).if_empty("?");
         return Err(format!(
-            "демон ждёт разрешения ask {ask_id}: разрешите в окне или `aistudio-rs ask resolve {ask_id} allow`, затем повторите lab"
+            "демон ждёт разрешения ask {ask_id}: разрешите в окне или `ais ask resolve {ask_id} allow`, затем повторите lab"
         ));
     }
     if status == 409 {
@@ -293,7 +293,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
 
     let candidates = facade.lab_candidates();
     let Some(candidate) = candidates.iter().find(|c| c.name == cand_name).cloned() else {
-        return Err(format!("нет кандидата «{cand_name}» — aistudio lab list"));
+        return Err(format!("нет кандидата «{cand_name}» — ais lab list"));
     };
     if facade.lab_target_path(&candidate.target, proj).is_none() {
         return Err(format!(
@@ -459,7 +459,7 @@ fn ab(facade: &Arc<ReadFacade>, args: &[String]) -> Result<u8, String> {
     println!("ОЧЕРЕДЬ: A и B ждут ▶ (группа «{group}»), сид у обоих {seed0}");
     println!("СРАВНИТЬ: в окне ais — вкладка «Сравнить», карточка {rid}");
     println!(
-        "После вердикта «лучше B»: aistudio lab promote --candidate {}",
+        "После вердикта «лучше B»: ais lab promote --candidate {}",
         candidate.name
     );
     Ok(0)

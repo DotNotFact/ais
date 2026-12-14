@@ -16,12 +16,12 @@ use crate::client::{Client, ClientError, ensure_daemon};
 
 /// Справка `harness`.
 const USAGE: &str = "\
-aistudio harness skills [--json]                    — скиллы канона (что можно включить в набор)
-aistudio harness manifest [--kind rust|cs|generic] [--skill имя]... [--out FILE]
+ais harness skills [--json]                    — скиллы канона (что можно включить в набор)
+ais harness manifest [--kind rust|cs|generic] [--skill имя]... [--out FILE]
                                                    — собрать манифест набора (JSON)
-aistudio harness apply --dir ПУТЬ --manifest FILE [--force]
+ais harness apply --dir ПУТЬ --manifest FILE [--force]
                                                    — записать набор в каталог (внутри корня студии)
-aistudio harness export --dir ПУТЬ --manifest FILE [--name ИМЯ]
+ais harness export --dir ПУТЬ --manifest FILE [--name ИМЯ]
                                                    — собрать детерминированный zip набора";
 
 /// Команда `harness`: код возврата — по исходу подкоманды.

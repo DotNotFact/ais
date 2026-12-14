@@ -44,12 +44,12 @@ const FOLLOW_POLL: Duration = Duration::from_secs(2);
 #[cfg(test)]
 const FOLLOW_POLL: Duration = Duration::from_millis(50);
 
-/// Справка `make` — дословно C# (Program.cs:1325–1327). «aistudio» — имя программы
-/// из C# (дословный паритет сообщений; Rust-бинарь — `aistudio-rs`).
+/// Справка `make` — дословно C# (Program.cs:1325–1327). «ais» — имя программы
+/// из C# (дословный паритет сообщений; Rust-бинарь — `ais`).
 const USAGE_LINES: [&str; 3] = [
-    "aistudio make <рецепт> --topic Тема --text \"идея\" [--raw] [--brand] [--proj проект] [--aspect 16:9] [--count N] [--duration S] [--image путь] [--takes N] [--voice-id голос] [--enqueue] [--group Г]",
-    "aistudio make lesson --topic Ponial --name Раздел/Урок --text-file doc.md [--extra-file исследование.md] [--takes 2] [--group \"Ponial / Раздел\"] [--wait]",
-    "aistudio make 3d --topic Тема (--text \"предмет\" | --image картинка.png) [--detail low|mid|high] [--size-cm 25] [--raw] [--seed N] [--wait]",
+    "ais make <рецепт> --topic Тема --text \"идея\" [--raw] [--brand] [--proj проект] [--aspect 16:9] [--count N] [--duration S] [--image путь] [--takes N] [--voice-id голос] [--enqueue] [--group Г]",
+    "ais make lesson --topic Ponial --name Раздел/Урок --text-file doc.md [--extra-file исследование.md] [--takes 2] [--group \"Ponial / Раздел\"] [--wait]",
+    "ais make 3d --topic Тема (--text \"предмет\" | --image картинка.png) [--detail low|mid|high] [--size-cm 25] [--raw] [--seed N] [--wait]",
 ];
 
 /// Результат `make`: код возврата + строки stdout/stderr (печатает `main`;
@@ -320,7 +320,7 @@ fn enqueue(
     if status == 202 {
         let id = resp.get("askId").and_then(Value::as_str).unwrap_or("?");
         bail!(
-            "демон ждёт разрешения ask {id}: разрешите в окне или `aistudio-rs ask resolve {id} allow`, затем повторите с --ask-id {id}"
+            "демон ждёт разрешения ask {id}: разрешите в окне или `ais ask resolve {id} allow`, затем повторите с --ask-id {id}"
         );
     }
     // Отказ `BuildJob` → 409 `{error, id: null, group: null}` (Dashboard.cs:302–306):

@@ -59,7 +59,7 @@ Run 'test'        'Cargo.toml'       { cargo test --workspace }
 # ui-headless дубль убран (шаг 2 GIT-FAST-TESTS, 13.12.2026): studio-ui тесты идут в гейте test (workspace).
 if (Want 'selftest') {
 if (-not (Test-Path Cargo.toml)) { Write-Host 'SKIP selftest (workspace — скелет)'; $skip++ }
-elseif (Test-Path .\target\release\aistudio-rs.exe) { Run 'selftest' 'target\release\aistudio-rs.exe' { & ".\target\release\aistudio-rs.exe" selftest } }
+elseif (Test-Path .\target\release\ais.exe) { Run 'selftest' 'target\release\ais.exe' { & ".\target\release\ais.exe" selftest } }
 else { Write-Host 'FAIL selftest (workspace есть, exe нет — сборка или имя крейта неверны)'; $fail++ }
 }
 # Inline-блоки ниже (orphans…routes-gate) меряются суммарно одним Stopwatch; Run-гейты внутри
@@ -70,7 +70,7 @@ $inlineRunBase = [double](($gateDurations.Values | Measure-Object -Sum).Sum)
 if (Want 'orphans') {
 $svc = if (Test-Path harness\service.pid) { (Get-Content harness\service.pid -ErrorAction SilentlyContinue | Select-Object -First 1) } else { '' }
 if ($svc) { $svc = "$svc".Trim() }
-$orph = Get-CimInstance Win32_Process -Filter "Name='aistudio-rs.exe'" | Where-Object { "$($_.ProcessId)" -ne $svc }
+$orph = Get-CimInstance Win32_Process -Filter "Name='ais.exe'" | Where-Object { "$($_.ProcessId)" -ne $svc }
 if ($orph) { Write-Host "FAIL orphans: $($orph.ProcessId -join ',')"; $fail++ } else { Write-Host 'PASS orphans' }
 }
 # hex-гейт: в studio-ui только токены. Паттерн с кавычкой-якорем — #123 в комментарии не ложное срабатывание.
@@ -316,7 +316,7 @@ $gateDurations['inline'] = [math]::Round([math]::Max(0, $inlineSw.Elapsed.TotalS
 # свой порт, свой exe (очередь и порт 8191 владельца не трогаются). Скрипт — harness\e2e-phase7.ps1.
 if (Want 'e2e-phase7') {
 if (-not (Test-Path harness\e2e-phase7.ps1)) { Write-Host 'SKIP e2e-phase7 (нет harness\e2e-phase7.ps1 — 7.7 не достигнута)'; $skip++ }
-elseif (-not (Test-Path .\target\release\aistudio-rs.exe)) { Write-Host 'FAIL e2e-phase7 (exe не собран — смотри build-гейт выше)'; $fail++ }
+elseif (-not (Test-Path .\target\release\ais.exe)) { Write-Host 'FAIL e2e-phase7 (exe не собран — смотри build-гейт выше)'; $fail++ }
 else { Run 'e2e-phase7' 'harness\e2e-phase7.ps1' { pwsh -NoProfile -ExecutionPolicy Bypass -File harness\e2e-phase7.ps1 } }
 }
 } finally {

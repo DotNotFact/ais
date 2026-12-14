@@ -199,7 +199,7 @@ pub fn run(settings_path: &Path, pid_path: &Path) -> anyhow::Result<()> {
     let mut server = bind(&ctx)?;
     let _lock = PidLock::acquire(pid_path)?;
     println!(
-        "aistudio-rs демон: слушаю http://{} (PID {}), PID-лок {}",
+        "ais демон: слушаю http://{} (PID {}), PID-лок {}",
         server.local_addr(),
         std::process::id(),
         pid_path.display()

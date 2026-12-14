@@ -23,9 +23,9 @@ use crate::client::{Client, ClientError, ensure_daemon};
 
 /// Справка `ask` (стиль соседних команд: что случилось + что делать дальше).
 const USAGE: &str = "\
-aistudio ask list — висящие запросы разрешения (политика ask)
-aistudio ask resolve <id> allow|deny — разрешить/отказать запросу из ask list
-aistudio ask wait <id> [--timeout-sec N] — ждать решения владельца (exit 0 = approved)";
+ais ask list — висящие запросы разрешения (политика ask)
+ais ask resolve <id> allow|deny — разрешить/отказать запросу из ask list
+ais ask wait <id> [--timeout-sec N] — ждать решения владельца (exit 0 = approved)";
 
 /// Шаг опроса статуса в `wait` (паритет follow-цикла `make --wait`: 2 с; тесты — 50 мс).
 #[cfg(not(test))]
@@ -136,9 +136,7 @@ fn list(api: &Client) -> Result<u8> {
             ask.get("expiresAtMs").and_then(Value::as_u64).unwrap_or(0),
         );
     }
-    println!(
-        "Разрешить: aistudio ask resolve <id> allow — отказать: aistudio ask resolve <id> deny"
-    );
+    println!("Разрешить: ais ask resolve <id> allow — отказать: ais ask resolve <id> deny");
     Ok(0)
 }
 
@@ -146,13 +144,13 @@ fn list(api: &Client) -> Result<u8> {
 fn resolve(api: &Client, args: &[String]) -> Result<u8> {
     let Some(id) = args.get(1).filter(|id| !id.is_empty()) else {
         println!("{USAGE}");
-        println!("Не хватает id: возьми его из `aistudio ask list`.");
+        println!("Не хватает id: возьми его из `ais ask list`.");
         return Ok(2);
     };
     let decision = args.get(2).map_or("", String::as_str);
     if !matches!(decision, "allow" | "deny") {
         println!("{USAGE}");
-        println!("Решение — allow или deny: aistudio ask resolve {id} allow|deny.");
+        println!("Решение — allow или deny: ais ask resolve {id} allow|deny.");
         return Ok(2);
     }
     let (status, body) = api
@@ -175,7 +173,7 @@ fn resolve(api: &Client, args: &[String]) -> Result<u8> {
         }
         404 | 409 => {
             eprintln!(
-                "ERROR {} — сверь id в `aistudio ask list` (запрос уже решён или истёк) и повтори",
+                "ERROR {} — сверь id в `ais ask list` (запрос уже решён или истёк) и повтори",
                 node_text(body.get("error"))
             );
             Ok(1)
@@ -194,7 +192,7 @@ fn resolve(api: &Client, args: &[String]) -> Result<u8> {
 fn wait(api: &Client, settings: &Settings, args: &[String]) -> Result<u8> {
     let Some(id) = args.get(1).filter(|id| !id.is_empty()) else {
         println!("{USAGE}");
-        println!("Не хватает id: возьми его из `aistudio ask list`.");
+        println!("Не хватает id: возьми его из `ais ask list`.");
         return Ok(2);
     };
     let timeout = match opt(args, "--timeout-sec") {
@@ -235,7 +233,7 @@ fn wait(api: &Client, settings: &Settings, args: &[String]) -> Result<u8> {
                 "pending" => {
                     if Instant::now() >= deadline {
                         eprintln!(
-                            "{id}: pending — за {} с решения нет; ответь в `aistudio ask list` или повтори wait",
+                            "{id}: pending — за {} с решения нет; ответь в `ais ask list` или повтори wait",
                             timeout.as_secs()
                         );
                         return Ok(1);
@@ -247,7 +245,7 @@ fn wait(api: &Client, settings: &Settings, args: &[String]) -> Result<u8> {
             },
             404 => {
                 eprintln!(
-                    "ERROR запроса {id} нет — он истёк и вычищен либо id с ошибкой; список свежих: aistudio ask list"
+                    "ERROR запроса {id} нет — он истёк и вычищен либо id с ошибкой; список свежих: ais ask list"
                 );
                 return Ok(1);
             }

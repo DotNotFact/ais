@@ -1,5 +1,5 @@
 //! MCP-сервер студии (задача 7.5, фаза 7): stdio JSONL, JSON-RPC 2.0 — паритет C#
-//! `Mcp.cs:135–166`. Команда `aistudio-rs mcp` (studio-cli) запускает [`McpServer::serve`].
+//! `Mcp.cs:135–166`. Команда `ais mcp` (studio-cli) запускает [`McpServer::serve`].
 //!
 //! Мост — ТОНКИЙ адаптер к живому демону по HTTP (D-P7-4): сам он ничего не пишет в
 //! `queue.json` и не строит `Job` — `BuildJob` и очередь остаются на сервере (7.4).
@@ -160,7 +160,7 @@ pub struct McpServer {
     api: Client,
     /// `(key, title)` из recipes.json — enum и описания для `generate` (Mcp.cs:29–50).
     recipes: Vec<(String, String)>,
-    /// Путь к `aistudio-rs`: демон не поднят → `--no-window` (Mcp.cs:325). `None` — не
+    /// Путь к `ais`: демон не поднят → `--no-window` (Mcp.cs:325). `None` — не
     /// поднимать (тесты).
     exe: Option<PathBuf>,
     /// Каталог `harness` студии (7.8) — найден от exe/рабочего каталога. `None` — харнеса

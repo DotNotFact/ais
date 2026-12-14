@@ -1,4 +1,4 @@
-//! aistudio-rs — CLI-хаб AI Studio (порт C#-версии `D:\AI\app`).
+//! ais — CLI-хаб AI Studio (порт C#-версии `D:\AI\app`).
 //!
 //! Фаза 2, задача 2.1 + фаза 7, задача 7.4: daemon-режим `--no-window` — HTTP-сервер
 //! studio-api на `127.0.0.1:<Settings::daemon_port>` (7.2-ядро + эндпоинты 7.3) поверх
@@ -33,7 +33,7 @@ mod selftest;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-aistudio-rs <команда>
+ais <команда>
 
 Команды:
   selftest    проверки приложения [--full] [--only <рецепт>] (порт C# SelfTest)
@@ -120,7 +120,7 @@ fn parse_invocation(args: &[String]) -> Invocation {
 }
 
 /// Путь settings.json (C# Settings.cs:89–91: `AppContext.BaseDirectory\..\settings.json` —
-/// `bin\aistudio.exe` → `app\settings.json`). Портативный exe: каталог exe → родитель.
+/// `bin\ais.exe` → `app\settings.json`). Портативный exe: каталог exe → родитель.
 /// `current_exe` не удался (практически невозможно) — `settings.json` от текущего каталога.
 // Путь settings.json по умолчанию — общий источник studio_api::read::default_settings_path
 // (задача 6.1b: дубли сняты; правило «REST + CLI-команды не дублируют логику»).
@@ -307,7 +307,7 @@ mod tests {
         );
     }
 
-    /// Оба входа к окну (`aistudio-rs ui` и бинарник `aistudio-rs-ui`) зовут ОДНУ функцию
+    /// Оба входа к окну (`ais ui` и бинарник `ais-ui`) зовут ОДНУ функцию
     /// с одной сигнатурой (P0-B.4): код окна один, второго кода запуска нет. Сигнатура
     /// фиксируется компилятором; сам вызов не выполняется — окно действие владельца.
     #[test]

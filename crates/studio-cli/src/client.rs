@@ -8,7 +8,7 @@
 pub use studio_api::http::{Client, ClientError};
 
 /// Поднять демон, если он не отвечает (паритет C# `EnsureServer`, Mcp.cs:321–328):
-/// `aistudio-rs --no-window` в фоне → опрос `/api/health` 30 × 500 мс. Вывод
+/// `ais --no-window` в фоне → опрос `/api/health` 30 × 500 мс. Вывод
 /// дочернего демона — в `<AiRoot>/logs/daemon.log` (путь несёт `Client` из
 /// настроек, см. `studio_api::http::daemon_log_path`), а не в null.
 ///
