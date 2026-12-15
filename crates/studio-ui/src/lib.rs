@@ -267,12 +267,14 @@ pub fn local_time_hms() -> String {
 /// Модальный оверлей (диалог): стек [`Shell::overlay_stack`] хранит порядок
 /// открытия, Esc закрывает верхний слой (P0 UI-аудита, пункт 2: стек оверлеев
 /// вместо независимых флагов).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Overlay {
     /// Палитра команд (Ctrl+K).
     Palette,
     /// Лист инспектора (компактное и узкое окно).
     InspectorSheet,
+    /// Просмотрщик результата: путь файла (P0 UI-аудита, пункт 5).
+    Viewer(SharedString),
 }
 
 /// Оболочка окна: шапка, навигация, рабочая область, инспектор, статус-строка.
@@ -591,8 +593,8 @@ impl Shell {
     }
 
     /// Оверлей открыт (лежит в стеке).
-    fn overlay_open(&self, overlay: Overlay) -> bool {
-        self.overlay_stack.contains(&overlay)
+    fn overlay_open(&self, overlay: &Overlay) -> bool {
+        self.overlay_stack.contains(overlay)
     }
 
     /// Открыть оверлей: на вершину стека (повторный push того же слоя — no-op).
@@ -607,7 +609,8 @@ impl Shell {
     /// которая его открыла (хэндл жив в пуле `dyn_focus`).
     fn close_top_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.overlay_stack.pop() {
-            Some(Overlay::Palette) => {
+            // Палитра и просмотрщик возвращают фокус на раздел-источник.
+            Some(Overlay::Palette | Overlay::Viewer(_)) => {
                 let index = self.tab_index();
                 self.tab_focus[index].focus(window, cx);
             }
@@ -632,6 +635,67 @@ impl Shell {
         cx.notify();
     }
 
+    // ── Просмотрщик результата (P0 UI-аудита, пункт 5) ──
+
+    /// Открыть просмотрщик файла результата: стек оверлеев + фокус на
+    /// «Закрыть» (клавиатурный путь: Esc — закрыть, Enter — действие).
+    fn open_viewer(&mut self, file: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_stack
+            .retain(|overlay| !matches!(overlay, Overlay::Viewer(_)));
+        self.overlay_stack
+            .push(Overlay::Viewer(SharedString::from(file)));
+        let handle = self.alloc_focus(cx, "viewer-close");
+        handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Закрыть просмотрщик (кнопка «Закрыть» и Esc): фокус — на раздел.
+    fn close_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_stack
+            .retain(|overlay| !matches!(overlay, Overlay::Viewer(_)));
+        let index = self.tab_index();
+        self.tab_focus[index].focus(window, cx);
+        cx.notify();
+    }
+
+    /// Путь файла совпадает с путём в реестре keep: регистр и хвостовые
+    /// разделители Windows не важны (`keep_set` нормализует путь сам).
+    fn same_file_path(a: &str, b: &str) -> bool {
+        fn trim_seps(path: &str) -> &str {
+            path.trim_end_matches(['\\', '/'])
+        }
+        trim_seps(a).eq_ignore_ascii_case(trim_seps(b))
+    }
+
+    /// Файл в избранном (штамп keep): реестр `data\keep.json` через фасад.
+    /// Ошибку чтения реестра считаем «не отмечен» (штамп не виден — честно).
+    fn is_stamped(&self, file: &str) -> bool {
+        match self.facade.keep_stamped() {
+            Ok(paths) => paths.iter().any(|path| Self::same_file_path(path, file)),
+            Err(_) => false,
+        }
+    }
+
+    /// Штамп «в избранное» с файла/снятие: отказ фасада (вне песочницы или
+    /// файла нет) — дословно в статус экрана «Результаты».
+    fn keep_toggle(&mut self, file: &str, cx: &mut Context<Self>) {
+        let stamped = self.is_stamped(file);
+        self.results_status = match self.facade.keep_set(file, !stamped) {
+            Ok(true) if !stamped => SharedString::from("Файл в избранном"),
+            Ok(true) => SharedString::from("Штамп избранного снят"),
+            Ok(false) => SharedString::from("Файл вне песочницы output или отсутствует"),
+            Err(err) => SharedString::from(err.to_string()),
+        };
+        cx.notify();
+    }
+
+    /// Скопировать путь файла в буфер обмена (системный буфер gpui).
+    fn copy_result_path(&mut self, file: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(file.to_string()));
+        self.results_status = SharedString::from("Путь скопирован в буфер");
+        cx.notify();
+    }
+
     /// Клавиатура окна: Ctrl+K — палитра, Ctrl+1…7 — разделы, F5 — обновить
     /// снимок, Esc — закрыть слой; в палитре ↑↓/Enter ведут выбор команды.
     #[allow(clippy::too_many_lines)] // диспетчер клавиш: один разбор состояний (палитра, очередь, тема).
@@ -640,7 +704,7 @@ impl Shell {
         if event.keystroke.modifiers.control {
             if key == "k" {
                 // Ctrl+K - переключатель: открыть или закрыть (P0 UI-аудита).
-                if self.overlay_open(Overlay::Palette) {
+                if self.overlay_open(&Overlay::Palette) {
                     self.close_palette(window, cx);
                 } else {
                     self.open_palette(window, cx);
@@ -679,7 +743,7 @@ impl Shell {
         // Клавиатурный выбор команды палитры: ↑↓ двигают выбор (кламп),
         // Enter выполняет, прочие клавиши (печать фильтра) сбрасывают
         // выбор на первую команду. Esc — общий блок ниже.
-        if self.overlay_open(Overlay::Palette) {
+        if self.overlay_open(&Overlay::Palette) {
             let query = self.palette_input.read(cx).value().to_string();
             let found = command::filter(&query);
             match key {
@@ -1520,7 +1584,7 @@ impl Shell {
                 &self.alloc_focus(cx, "inspector-open"),
                 cx,
                 |this, window, cx| {
-                    if this.overlay_open(Overlay::InspectorSheet) {
+                    if this.overlay_open(&Overlay::InspectorSheet) {
                         this.close_inspector_sheet(window, cx);
                     } else {
                         this.push_overlay(Overlay::InspectorSheet);
@@ -3728,12 +3792,13 @@ impl Shell {
                     .border_color(gpui_color(palette.line_strong))
                     .overflow_hidden()
                     .cursor_pointer()
-                    // Клик по карточке — reveal файла в Проводнике (фасад-гейт
-                    // песочницы; ошибка — в статус экрана, не молча).
+                    // Клик по карточке — просмотрщик файла (P0 UI-аудита,
+                    // пункт 5): открыть в системной программе, скопировать путь,
+                    // штамп избранного; reveal/open — чипы под карточкой.
                     .on_click(cx.listener({
                         let picked = file.clone();
-                        move |this, _, _, cx| {
-                            this.reveal_result(&picked, cx);
+                        move |this, _, window, cx| {
+                            this.open_viewer(&picked, window, cx);
                         }
                     }));
                 card = card.child(self.result_preview(index, &name, file, &status_kind, palette));
@@ -3849,6 +3914,159 @@ impl Shell {
                 .text_color(gpui_color(palette.muted))
                 .child(self.results_status.clone()),
         )
+    }
+
+    /// Просмотрщик результата (P0 UI-аудита, пункт 5): модальный слой с
+    /// действиями файла — открыть в системной программе, скопировать путь,
+    /// штамп избранного (keep), показать в папке. Минимальная версия: без
+    /// встроенного превью (полировка P1); Esc закрывает (стек оверлеев).
+    #[allow(clippy::too_many_lines)] // оверлей одним экраном: подложка + панель + действия.
+    fn result_viewer(&self, file: &str, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let name = std::path::Path::new(file).file_name().map_or_else(
+            || file.to_string(),
+            |name| name.to_string_lossy().to_string(),
+        );
+        let status_kind = results::file_status(&self.facade, file);
+        let status = match status_kind {
+            results::FileStatus::Ok => "файл на месте",
+            results::FileStatus::Missing => "файла нет",
+            results::FileStatus::OutsideSandbox => "вне песочницы",
+        };
+        let stamped = self.is_stamped(file);
+        let file_open = file.to_string();
+        let file_copy = file.to_string();
+        let file_reveal = file.to_string();
+        let file_keep = file.to_string();
+        div()
+            .id("viewer-overlay")
+            .test_support()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_center()
+            .px(step(3))
+            // Подложка — как у палитры: клик мимо панели закрывает просмотрщик.
+            .child(
+                div()
+                    .id("viewer-backdrop")
+                    .test_support()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .bg(gpui_color(palette.bg).opacity(tokens::SCRIM_OPACITY))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_viewer(window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("viewer-panel")
+                    .role(gpui_kit::Role::Dialog)
+                    .test_support()
+                    .aria_label("Просмотр результата")
+                    .w_full()
+                    .max_w(px(560.))
+                    .flex()
+                    .flex_col()
+                    .gap(step(2))
+                    .p(step(3))
+                    .bg(gpui_color(palette.surface))
+                    .border_2()
+                    .border_color(gpui_color(palette.accent))
+                    .shadow_lg()
+                    // Панель гасит клик (как палитра): подложка слышит только
+                    // клики мимо панели.
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                    }))
+                    .child(div().text_size(font(2)).text_ellipsis().child(name))
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child(file.to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child(if stamped {
+                                format!("{status} · в избранном")
+                            } else {
+                                status.to_string()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(step(1))
+                            .pt(step(1))
+                            // Действия с файлом — только когда файл на месте
+                            // (иначе фасад честно откажет); путь копируется всегда.
+                            .when(status_kind == results::FileStatus::Ok, |row| {
+                                row.child(chip_button(
+                                    "viewer-open",
+                                    "Открыть",
+                                    palette,
+                                    &self.alloc_focus(cx, "viewer-open"),
+                                    cx,
+                                    move |this, _, cx| {
+                                        this.open_result(&file_open, cx);
+                                    },
+                                ))
+                                .child(chip_button(
+                                    "viewer-reveal",
+                                    "Показать в папке",
+                                    palette,
+                                    &self.alloc_focus(cx, "viewer-reveal"),
+                                    cx,
+                                    move |this, _, cx| {
+                                        this.reveal_result(&file_reveal, cx);
+                                    },
+                                ))
+                                .child(chip_button(
+                                    "viewer-keep",
+                                    if stamped {
+                                        "Убрать из избранного"
+                                    } else {
+                                        "В избранное"
+                                    },
+                                    palette,
+                                    &self.alloc_focus(cx, "viewer-keep"),
+                                    cx,
+                                    move |this, _, cx| {
+                                        this.keep_toggle(&file_keep, cx);
+                                    },
+                                ))
+                            })
+                            .child(chip_button(
+                                "viewer-copy",
+                                "Скопировать путь",
+                                palette,
+                                &self.alloc_focus(cx, "viewer-copy"),
+                                cx,
+                                move |this, _, cx| {
+                                    this.copy_result_path(&file_copy, cx);
+                                },
+                            ))
+                            .child(chip_button(
+                                "viewer-close",
+                                "Закрыть",
+                                palette,
+                                &self.alloc_focus(cx, "viewer-close"),
+                                cx,
+                                |this, window, cx| {
+                                    this.close_viewer(window, cx);
+                                },
+                            )),
+                    ),
+            )
     }
 
     // ── «Сравнить» ──
@@ -5753,13 +5971,18 @@ impl Render for Shell {
             root = root.child(self.bottom_nav(palette, cx));
         }
         root = root.child(self.status_bar(palette, bp));
-        // Оверлеи: лист ниже палитры (палитра под лист не открывается — лист
-        // и кнопка под ней накрыты оверлеем палитры; порядок кадра = порядок
-        // стека на практике).
-        if self.overlay_open(Overlay::InspectorSheet) && !bp.shows_inspector() {
+        // Оверлеи: лист ниже просмотрщика, просмотрщик ниже палитры (каждый
+        // следующий накрывает предыдущий; порядок кадра = порядок стека).
+        if self.overlay_open(&Overlay::InspectorSheet) && !bp.shows_inspector() {
             root = root.child(self.inspector_sheet(palette, cx));
         }
-        if self.overlay_open(Overlay::Palette) {
+        if let Some(file) = self.overlay_stack.iter().find_map(|overlay| match overlay {
+            Overlay::Viewer(file) => Some(file.clone()),
+            _ => None,
+        }) {
+            root = root.child(self.result_viewer(&file, palette, cx));
+        }
+        if self.overlay_open(&Overlay::Palette) {
             root = root.child(self.command_palette(palette, cx));
         }
         root

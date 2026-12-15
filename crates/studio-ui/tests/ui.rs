@@ -1317,6 +1317,88 @@ fn results_card_has_reveal_and_open_buttons(cx: &mut TestAppContext) {
     });
 }
 
+/// Просмотрщик результата (P0 UI-аудита, пункт 5): клик по карточке открывает
+/// диалог с действиями — скопировать путь (системный буфер), штамп избранного
+/// (keep.json), Esc закрывает.
+#[gpui_kit::test]
+fn result_viewer_actions_and_esc_close(cx: &mut TestAppContext) {
+    let root = fixture_root("viewer");
+    let settings = Settings::load(&root.join("settings.json"));
+    let out_dir = settings.output_root();
+    std::fs::create_dir_all(&out_dir).expect("output root");
+    let png = out_dir.join("shot.png");
+    std::fs::write(&png, b"\x89PNG\r\n\x1a\n").expect("png результата");
+    let queue_file = settings.queue_file();
+    if let Some(parent) = queue_file.parent() {
+        std::fs::create_dir_all(parent).expect("каталог очереди");
+    }
+    let doc = serde_json::json!({
+        "running": false,
+        "items": [{
+            "id": "aaaa0005", "group": "Тест", "status": "done", "mode": "local",
+            "added": "2026-12-06T10:00:00",
+            "files": [png.to_string_lossy()],
+            "payload": { "recipe": "photo", "topic": "Котик", "text": "нормальный текст задачи" }
+        }]
+    });
+    std::fs::write(&queue_file, doc.to_string()).expect("queue.json фикстуры");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-results", cx);
+        window.render_frame(cx);
+        // Клик по карточке — просмотрщик (role=dialog).
+        window.click("result-0", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("viewer-panel").is_empty(),
+            "клик по карточке открыл просмотрщик"
+        );
+        let dialogs = window.find_all_by_role(gpui_kit::Role::Dialog);
+        assert!(
+            dialogs
+                .iter()
+                .any(|d| d.label() == Some("Просмотр результата")),
+            "просмотрщик с role=dialog: {:?}",
+            dialogs.iter().map(|d| d.label()).collect::<Vec<_>>()
+        );
+        // Скопировать путь: системный буфер + статус экрана.
+        window.click("viewer-copy", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("results-status").label(),
+            Some("Путь скопирован в буфер"),
+            "статус после копирования"
+        );
+        let clip = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(
+            clip.as_deref(),
+            Some(png.to_string_lossy().as_ref()),
+            "путь файла в буфере обмена"
+        );
+        // Штамп избранного: keep.json записан, статус — дословно.
+        window.click("viewer-keep", cx);
+        window.render_frame(cx);
+        assert!(
+            root.join("data").join("keep.json").exists(),
+            "штамп записан в keep.json"
+        );
+        assert_eq!(
+            window.find("results-status").label(),
+            Some("Файл в избранном"),
+            "статус после штампа"
+        );
+        // Esc закрывает просмотрщик (стек оверлеев).
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("viewer-panel").is_empty(),
+            "Esc закрыл просмотрщик"
+        );
+    });
+}
+
 // ── «Настройки» и «Что работает» (задача 6.4): данные только через фасад ──
 
 /// «Настройки»: числа и пути из модели фасада (конфиг), не из UI-литералов; чистые
