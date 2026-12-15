@@ -6,6 +6,36 @@
 ## [Unreleased]
 
 ### Изменено
+- **aria-состояния: тема — switch, строки очереди — option в listbox, активные элементы — expanded/pressed (разрыв №3 аудита 15.12)** (15.12.2026).
+  ```diff
+  ~ Тема: роль Slider без состояния и без Space (lib.rs:1635, 1653–1661; эталон
+  ~   index.html:64 `role="switch" aria-checked`, app.js:1678); строки очереди —
+  ~   Button без aria-selected (эталон app.js:528,536: listbox + option);
+  ~   активные элементы без aria-current/pressed/expanded (app.js:854, 385,
+  ~   index.html:56)
+  + Тема: `Role::Switch` + `aria_toggled` (checked = светлая тема, паритет
+  +   app.js:1678); Space/Enter активируют фокусный switch (активация gpui —
+  +   двойной разбор в on_key_down дал бы два toggle); стрелки/Home/End сохранены
+  + Строки очереди: `Role::ListBoxOption` + `aria_selected`; панель задач —
+  +   `Role::List` (id `queue-list`)
+  + Навигация: активный раздел — `aria_selected` (ближайшее доступное состояние:
+  +   gpui-pre 0.3.14 не даёт aria-current/aria_pressed — остаток зафиксирован
+  +   в отчёте задачи); «Изменить» формы параметров — `aria_expanded`
+  +   (show_params); кнопка «Что будет использовано» — `aria_toggled` (лист
+  +   открыт = pressed); хелпер `button_with_aria` (тело общее с `button`,
+  +   вызовы без aria не тронуты)
+  ```
+  Тесты: `theme_toggle_switch_state_via_accesskit` (роль switch + checked до/после),
+  `theme_toggle_space_and_enter_activate`, `queue_rows_are_listbox_options` (роли +
+  aria-selected переезжает по клику), `nav_active_tab_marks_selected`,
+  `active_controls_carry_aria_states` (expanded у «Изменить», toggled у кнопки
+  инспектора); старый тест роли slider переписан на switch (поведение изменилось
+  по аудиту, не ослабление). Scoped-правило `crates/studio-ui/AGENTS.md` (роль
+  slider) обновлено в том же коммите (правило 9). Loader не тронут.
+  Scope: studio-ui. Files: `crates/studio-ui/src/lib.rs`, `crates/studio-ui/tests/ui.rs`,
+  `crates/studio-ui/AGENTS.md`, `CHANGELOG.md`. Refs:
+  `istok-pack/reports/uix-v6-audit-2026-12-15.md` разрыв №3, эталон design-v6
+  `index.html:56–66`, `app.js:854, 1019, 1637`. Commit: — (см. git log).
 - **Повторная постановка той же задачи — явный отказ, дубль в очередь не попадает (разрыв №2 аудита 15.12)** (15.12.2026).
   ```diff
   ~ Повторный клик по «Поставить в очередь» и Ctrl+Enter дублировали задачу: каждый submit

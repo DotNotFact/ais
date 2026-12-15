@@ -2109,7 +2109,8 @@ fn theme_toggle_activates_with_enter_key(cx: &mut TestAppContext) {
     });
 }
 
-// ── Срез 6.5b: роль slider у темы — стрелки + Home/End, значение через AccessKit ──
+// ── Срез 6.5b: тема — стрелки + Home/End, значение через AccessKit;
+// ── разрыв №3 аудита 15.12: роль switch + checked + Space/Enter ──
 
 /// Стрелки у переключателя темы (роль slider): left/right переключают тему.
 #[gpui_kit::test]
@@ -2166,14 +2167,21 @@ fn theme_toggle_home_end_set_theme(cx: &mut TestAppContext) {
     });
 }
 
-/// Значение slider'а через AccessKit: `aria_label` переключателя содержит текущую тему.
+/// Тема через AccessKit (разрыв №3 аудита 15.12): роль switch (эталон
+/// index.html:64 `role="switch"`), состояние — checked (aria-checked =
+/// светлая тема, паритет app.js:1678), значение — `aria_label`.
 #[gpui_kit::test]
-fn theme_toggle_slider_value_via_accesskit(cx: &mut TestAppContext) {
+fn theme_toggle_switch_state_via_accesskit(cx: &mut TestAppContext) {
     let handle = open_shell(cx, "theme-a11y");
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         let toggle = window.find("theme-toggle");
-        assert_eq!(toggle.role(), Some(gpui_kit::Role::Slider), "роль slider");
+        assert_eq!(toggle.role(), Some(gpui_kit::Role::Switch), "роль switch");
+        assert_eq!(
+            toggle.checked(),
+            Some(false),
+            "тёмная тема — checked=false (aria-checked)"
+        );
         assert_eq!(
             toggle.label(),
             Some("Тема: Тёмная"),
@@ -2181,10 +2189,163 @@ fn theme_toggle_slider_value_via_accesskit(cx: &mut TestAppContext) {
         );
         window.click("theme-toggle", cx);
         window.render_frame(cx);
+        let toggle = window.find("theme-toggle");
         assert_eq!(
-            window.find("theme-toggle").label(),
+            toggle.label(),
             Some("Тема: Светлая"),
             "значение обновляется при смене темы"
+        );
+        assert_eq!(
+            toggle.checked(),
+            Some(true),
+            "светлая тема — checked=true (app.js:1678)"
+        );
+    });
+}
+
+/// Space/Enter у переключателя темы (UIX §6, разрыв №3 аудита 15.12):
+/// активация без мыши — switch активируется Space/Enter.
+#[gpui_kit::test]
+fn theme_toggle_space_and_enter_activate(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "theme-space");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Клик фокусирует переключатель (тема → Светлая).
+        window.click("theme-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("status").label(), Some("Создать · Светлая"));
+        // Space — переключение (роль switch: активация с клавиатуры).
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Тёмная"),
+            "Space переключает тему"
+        );
+        // Enter — тоже активация switch.
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status").label(),
+            Some("Создать · Светлая"),
+            "Enter переключает тему"
+        );
+    });
+}
+
+/// Строки очереди (разрыв №3 аудита 15.12): панель — listbox, строки —
+/// option с aria-selected (эталон app.js:528,536); выбранная строка —
+/// selected=true, выбор переезжает по клику.
+#[gpui_kit::test]
+fn queue_rows_are_listbox_options(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-a11y");
+    enqueue_job(&facade, "Альфа");
+    enqueue_job(&facade, "Бета");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        let list = window.find("queue-list");
+        assert_eq!(list.role(), Some(gpui_kit::Role::List), "панель — listbox");
+        let first = window.find("queue-row-0");
+        assert_eq!(
+            first.role(),
+            Some(gpui_kit::Role::ListBoxOption),
+            "строка — option"
+        );
+        assert_eq!(
+            first.selected(),
+            Some(true),
+            "выбранная строка (старт — первая) — aria-selected"
+        );
+        let second = window.find("queue-row-1");
+        assert_eq!(
+            second.selected(),
+            Some(false),
+            "невбранная строка — aria-selected=false"
+        );
+        // Клик выбирает вторую строку: состояние выбора переезжает.
+        window.click("queue-row-1", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("queue-row-0").selected(),
+            Some(false),
+            "первая строка сняла выбор"
+        );
+        assert_eq!(
+            window.find("queue-row-1").selected(),
+            Some(true),
+            "вторая строка выбрана"
+        );
+    });
+}
+
+/// Навигация (разрыв №3 аудита 15.12): активный раздел — aria-selected
+/// (эталон app.js:854 `aria-current="true"`; gpui-pre 0.3.14 не даёт
+/// aria-current — ближайшее доступное состояние).
+#[gpui_kit::test]
+fn nav_active_tab_marks_selected(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "nav-a11y");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-create").selected(),
+            Some(true),
+            "старт — «Создать» активен"
+        );
+        assert_eq!(
+            window.find("tab-queue").selected(),
+            Some(false),
+            "остальные разделы не активны"
+        );
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-create").selected(),
+            Some(false),
+            "«Создать» стал неактивен"
+        );
+        assert_eq!(
+            window.find("tab-queue").selected(),
+            Some(true),
+            "«Очередь» активна"
+        );
+    });
+}
+
+/// Активные элементы (разрыв №3 аудита 15.12): «Изменить» — aria-expanded
+/// (эталон app.js:385), кнопка инспектора — aria-pressed/toggled
+/// (эталон index.html:56).
+#[gpui_kit::test]
+fn active_controls_carry_aria_states(cx: &mut TestAppContext) {
+    // «Изменить» формы параметров — на широком окне (старт: форма раскрыта,
+    // `show_params: true` — UIX §4.1 «Изменить» на месте).
+    let handle = open_shell(cx, "aria-expanded");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let toggle = window.find("create-params-toggle");
+        assert_eq!(toggle.expanded(), Some(true), "форма раскрыта на старте");
+        window.click("create-params-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("create-params-toggle").expanded(),
+            Some(false),
+            "клик свернул форму — aria-expanded=false"
+        );
+    });
+    // Кнопка «Что будет использовано» — на узком окне (лист вместо инспектора).
+    let handle = open_shell_sized(cx, "aria-pressed", 375., 700.);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let btn = window.find("inspector-open");
+        assert_eq!(btn.checked(), Some(false), "лист закрыт — не нажата");
+        window.click("inspector-open", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("inspector-open").checked(),
+            Some(true),
+            "лист открыт — aria-pressed (toggled)"
         );
     });
 }

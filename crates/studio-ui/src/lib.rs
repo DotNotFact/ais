@@ -1277,6 +1277,32 @@ fn button(
     cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
+    button_with_aria(id, label, palette, primary, big, stop, cx, handler, None)
+}
+
+/// aria-состояние кнопки оболочки (разрыв №3 аудита 15.12): `Expanded` —
+/// раскрытие формы («Изменить»/«Свернуть», паритет app.js:385), `Toggled` —
+/// нажатое состояние (aria-pressed, паритет index.html:56). gpui-pre 0.3.14
+/// не даёт aria-current/aria_pressed — ближайшее доступное состояние.
+enum ButtonAria {
+    Expanded(bool),
+    Toggled(bool),
+}
+
+/// Кнопка оболочки с aria-состоянием: тело общее с [`button`], состояние
+/// вешается на тот же элемент (иначе вызовы без aria не пришлось бы менять).
+#[allow(clippy::too_many_arguments)]
+fn button_with_aria(
+    id: impl Into<gpui_kit::ElementId>,
+    label: impl Into<SharedString>,
+    palette: Palette,
+    primary: bool,
+    big: bool,
+    stop: &FocusStop,
+    cx: &Context<Shell>,
+    handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    aria: Option<&ButtonAria>,
+) -> impl IntoElement {
     let mut base = div()
         .id(id)
         .role(gpui_kit::Role::Button)
@@ -1328,6 +1354,11 @@ fn button(
             .flex()
             .items_center()
             .justify_center();
+    }
+    if let Some(ButtonAria::Expanded(value)) = aria {
+        base = base.aria_expanded(*value);
+    } else if let Some(ButtonAria::Toggled(value)) = aria {
+        base = base.aria_toggled(gpui_kit::Toggled::from(*value));
     }
     base
 }
@@ -1621,8 +1652,11 @@ impl Shell {
             ))
     }
 
-    /// Переключатель темы (`PillSwitch` v6, шаблон 4): роль Slider, трек+куб;
-    /// стрелки — toggle, Home — тёмная, End — светлая (тесты 6.5b).
+    /// Переключатель темы (`PillSwitch` v6, шаблон 4): роль switch (разрыв №3
+    /// аудита 15.12; эталон index.html:64 `role="switch" aria-checked`),
+    /// трек+куб; Space/Enter — toggle, стрелки — toggle, Home — тёмная,
+    /// End — светлая (тесты 6.5b). Состояние — `aria_toggled` (checked =
+    /// светлая тема, паритет app.js:1678).
     fn theme_toggle(
         &self,
         palette: Palette,
@@ -1632,10 +1666,11 @@ impl Shell {
         let focused = self.focused_key.as_deref() == Some("theme");
         div()
             .id("theme-toggle")
-            .role(gpui_kit::Role::Slider)
+            .role(gpui_kit::Role::Switch)
             .test_support()
             .track_focus(&self.theme_focus)
             .aria_label(format!("Тема: {}", theme_label(self.theme)))
+            .aria_toggled(gpui_kit::Toggled::from(self.theme == Theme::Light))
             .px(step(3))
             .py(step(1))
             .bg(gpui_color(palette.bg2))
@@ -1651,6 +1686,9 @@ impl Shell {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                // Space/Enter НЕ разбираются здесь: gpui активирует фокусный
+                // элемент с on_click клавишами Enter/Space сам (двойной разбор
+                // дал бы два toggle — тест theme_toggle_space_and_enter_activate).
                 match event.keystroke.key.as_str() {
                     "left" | "right" | "up" | "down" => this.toggle_theme(),
                     "home" => this.set_theme(Theme::Dark),
@@ -1780,6 +1818,10 @@ impl Shell {
             .test_support()
             .track_focus(&self.tab_focus[index])
             .aria_label(tab.label())
+            // Активный раздел — aria-selected (разрыв №3 аудита 15.12;
+            // эталон app.js:854 `aria-current="true"`; gpui-pre 0.3.14 не
+            // даёт aria-current — ближайшее доступное состояние).
+            .aria_selected(selected)
             .flex()
             .items_center()
             .gap(step(3))
@@ -1861,6 +1903,8 @@ impl Shell {
                     .test_support()
                     .track_focus(&self.tab_focus[i])
                     .aria_label(tab.label())
+                    // Активный раздел — aria-selected (см. nav_item).
+                    .aria_selected(selected)
                     .flex()
                     .flex_1()
                     .items_center()
@@ -1904,7 +1948,10 @@ impl Shell {
             .overflow_y_scroll();
         if bp != layout::Breakpoint::Wide {
             // Кнопка по ширине текста, не во всю рабочую область.
-            area = area.child(div().flex().w(px(220.)).child(button(
+            // aria-pressed (эталон index.html:56) — состояние листа:
+            // toggled = лист инспектора открыт (разрыв №3 аудита 15.12).
+            let sheet_open = self.overlay_open(&Overlay::InspectorSheet);
+            area = area.child(div().flex().w(px(220.)).child(button_with_aria(
                 "inspector-open",
                 "Что будет использовано",
                 palette,
@@ -1920,6 +1967,7 @@ impl Shell {
                         cx.notify();
                     }
                 },
+                Some(&ButtonAria::Toggled(sheet_open)),
             )));
         }
         // Pending-ask баннер (A2-UI): список guard читается в рендере — тот же
@@ -2725,6 +2773,30 @@ impl Shell {
             || "ПАРАМЕТРЫ РЕЦЕПТА".to_string(),
             |recipe| format!("ПАРАМЕТРЫ РЕЦЕПТА «{}»", clean_title(&recipe.title)),
         );
+        // aria-expanded (эталон app.js:385 `toggle-params`) — состояние
+        // формы параметров (разрыв №3 аудита 15.12). Остановка кадра и
+        // aria-состояние — в переменных: элемент с aria живёт до конца
+        // функции (Rust 2024: impl Trait захватывает lifetimes аргументов).
+        let params_stop = self.alloc_focus(cx, "create-params-toggle");
+        let params_aria = ButtonAria::Expanded(self.show_params);
+        let params_btn = button_with_aria(
+            "create-params-toggle",
+            if self.show_params {
+                "Свернуть"
+            } else {
+                "Изменить"
+            },
+            palette,
+            false,
+            false,
+            &params_stop,
+            cx,
+            |this, _, cx| {
+                this.show_params = !this.show_params;
+                cx.notify();
+            },
+            Some(&params_aria),
+        );
         let mut panel = div()
             .flex()
             .flex_col()
@@ -2747,23 +2819,7 @@ impl Shell {
                             .text_ellipsis()
                             .child(self.params_summary(cx)),
                     )
-                    .child(button(
-                        "create-params-toggle",
-                        if self.show_params {
-                            "Свернуть"
-                        } else {
-                            "Изменить"
-                        },
-                        palette,
-                        false,
-                        false,
-                        &self.alloc_focus(cx, "create-params-toggle"),
-                        cx,
-                        |this, _, cx| {
-                            this.show_params = !this.show_params;
-                            cx.notify();
-                        },
-                    )),
+                    .child(params_btn),
             );
         if self.show_params {
             let mut fields = div().flex().flex_wrap().gap(step(3));
@@ -3071,7 +3127,16 @@ impl Shell {
                 },
             ));
         }
-        let mut list_inner = div().flex().flex_col().gap(step(1));
+        // Панель задач — listbox для строк (эталон app.js:528:
+        // `<div class="qpanel" role="listbox" aria-label="Задачи">`).
+        let mut list_inner = div()
+            .id("queue-list")
+            .test_support()
+            .role(gpui_kit::Role::List)
+            .aria_label("Задачи очереди")
+            .flex()
+            .flex_col()
+            .gap(step(1));
         if visible.is_empty() {
             list_inner = list_inner.child(
                 div()
@@ -3226,12 +3291,17 @@ impl Shell {
             ),
         };
         let row_stop = self.alloc_focus(cx, &format!("queue-row:{}", row.id));
+        // Строка списка — option внутри listbox (разрыв №3 аудита 15.12;
+        // эталон app.js:528,536: `role="listbox"` панели + `role="option"`
+        // строки с aria-selected). gpui-pre 0.3.14 не даёт aria-current —
+        // ближайшее доступное состояние выбора — aria-selected.
         let mut line = div()
             .id(format!("queue-row-{i}"))
-            .role(gpui_kit::Role::Button)
+            .role(gpui_kit::Role::ListBoxOption)
             .test_support()
             .track_focus(&row_stop.handle)
             .aria_label(label)
+            .aria_selected(is_selected)
             .flex()
             .flex_col()
             .bg(gpui_color(if is_selected {
