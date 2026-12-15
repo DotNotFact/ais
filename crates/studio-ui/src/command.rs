@@ -27,8 +27,8 @@ pub struct Command {
     pub action: Action,
 }
 
-/// Все команды окна: семь разделов и тема.
-pub const COMMANDS: [Command; 9] = [
+/// Все команды окна: разделы и тема.
+pub const COMMANDS: [Command; 10] = [
     Command {
         id: "create",
         label: "Создать",
@@ -64,6 +64,12 @@ pub const COMMANDS: [Command; 9] = [
         label: "Что работает",
         hint: "движки и ПК",
         action: Action::Go(Tab::Health),
+    },
+    Command {
+        id: "spend",
+        label: "Расходы",
+        hint: "токены и деньги прогонов",
+        action: Action::Go(Tab::Spend),
     },
     Command {
         id: "settings",

@@ -511,6 +511,68 @@ fn status_bar_and_card_show_spend_or_no_data(cx: &mut TestAppContext) {
     });
 }
 
+/// Вкладка «Расходы» (BACKLOG «Цена модели + учёт денег в UI», срез 3):
+/// пустая честная сводка без прогонов; с прогонами — панели по задачам и
+/// месяцам из тех же данных (телеметрия + цены реестра), без нового хранилища.
+#[gpui_kit::test]
+fn spend_tab_shows_empty_state_and_aggregates(cx: &mut TestAppContext) {
+    // Прогонов нет: честная пустота.
+    let handle = open_shell(cx, "spend-tab-empty");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-spend", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("spend-empty").is_empty(),
+            "пустота видна без прогонов"
+        );
+        let element = window.find("spend-summary");
+        let label = element.label().unwrap_or_default().to_string();
+        assert!(label.contains("прогонов пока нет"), "{label}");
+    });
+
+    // С прогонами и ценой в реестре: сводка и панели по задачам/месяцам.
+    let extra = serde_json::json!({ "Models": [
+        { "Id": "fast", "Provider": "ollama", "Roles": ["rewrite"],
+          "PriceInMicroPer1k": 1_000_000, "PriceOutMicroPer1k": 2_000_000 }
+    ]});
+    let root = fixture_root_ext("spend-tab-data", extra);
+    let runs = root.join("data").join("runs");
+    std::fs::create_dir_all(&runs).expect("runs");
+    std::fs::write(
+        runs.join("20261201-000000_a.json"),
+        serde_json::json!({
+            "time": "2026-12-01T10:00:00", "recipe": "photo", "topic": "Коты",
+            "tokensIn": 100, "tokensOut": 200, "ok": true
+        })
+        .to_string(),
+    )
+    .expect("run");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-spend", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("spend-empty").is_empty(),
+            "пустоты нет при наличии прогонов"
+        );
+        // Сводка: 1 прогон, 300 токенов, 0.5 ден. (100×1/1000 + 200×2/1000).
+        let element = window.find("spend-summary");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(label, "1 прогон · 300 ток · 0.5 ден.");
+        // Панель по задачам: тема из телеметрии прогонов.
+        let element = window.find("spend-by-topic-Коты");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(label, "Коты: 300 ток · 0.5 ден.");
+        // Панель по месяцам: месяц прогона.
+        let element = window.find("spend-by-month-2026-12");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(label, "2026-12: 300 ток · 0.5 ден.");
+    });
+}
+
 /// Переключения темы и вкладки меняют палитру и строку статуса (перенесено из юнит-тестов 6.0).
 #[gpui_kit::test]
 fn select_and_toggle_change_state(cx: &mut TestAppContext) {
@@ -2613,7 +2675,8 @@ fn palette_dialog_role_and_backdrop_closes(cx: &mut TestAppContext) {
     });
 }
 
-/// Ctrl+2…7 переключают разделы с клавиатуры (UIX §6).
+/// Ctrl+2…9 переключают разделы с клавиатуры (UIX §6; разделов девять —
+/// «Расходы» встал между «Что работает» и «Настройки», BACKLOG срез 3).
 #[gpui_kit::test]
 fn ctrl_digits_navigate_sections(cx: &mut TestAppContext) {
     let handle = open_shell(cx, "ctrl-digits");
@@ -2626,7 +2689,9 @@ fn ctrl_digits_navigate_sections(cx: &mut TestAppContext) {
             (4, "Сравнить"),
             (5, "Хочу"),
             (6, "Что работает"),
-            (7, "Настройки"),
+            (7, "Расходы"),
+            (8, "Настройки"),
+            (9, "Документы"),
         ] {
             window.press(&format!("ctrl-{digit}"), cx);
             window.render_frame(cx);

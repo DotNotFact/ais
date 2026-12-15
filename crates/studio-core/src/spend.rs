@@ -160,6 +160,54 @@ pub fn sum_runs<'a>(
     totals
 }
 
+/// Отчёт по расходам: общая сводка + агрегация по месяцам и по темам задач.
+///
+/// Агрегация из тех же данных (телеметрия прогонов + цены реестра), без нового
+/// хранилища. Ключи отсортированы (BTreeMap): месяц «ГГГГ-ММ», тема — строка.
+/// Темы без прогонов с usage не попадают в `by_topic` (прогон без темы — не задача).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpendReport {
+    /// Общая сводка.
+    pub totals: SpendTotals,
+    /// По месяцам («ГГГГ-ММ» из поля `time` прогонов).
+    pub by_month: Vec<(String, SpendTotals)>,
+    /// По темам задач.
+    pub by_topic: Vec<(String, SpendTotals)>,
+}
+
+/// Отчёт по записям прогонов (записи без usage пропускаются).
+#[must_use]
+pub fn report<'a>(
+    records: impl Iterator<Item = &'a Value>,
+    price: Option<&ModelEntry>,
+) -> SpendReport {
+    let mut totals = SpendTotals::default();
+    let mut months: std::collections::BTreeMap<String, SpendTotals> =
+        std::collections::BTreeMap::new();
+    let mut topics: std::collections::BTreeMap<String, SpendTotals> =
+        std::collections::BTreeMap::new();
+    for rec in records {
+        if let Some(usage) = run_usage(rec) {
+            totals.add_run(&usage, price);
+            months
+                .entry(usage.month.clone())
+                .or_default()
+                .add_run(&usage, price);
+            if !usage.topic.is_empty() {
+                topics
+                    .entry(usage.topic.clone())
+                    .or_default()
+                    .add_run(&usage, price);
+            }
+        }
+    }
+    SpendReport {
+        totals,
+        by_month: months.into_iter().collect(),
+        by_topic: topics.into_iter().collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +324,39 @@ mod tests {
             totals.cost_micro,
             Some(10 * 1_000_000 / 1000 + 20 * 2_000_000 / 1000)
         );
+    }
+
+    #[test]
+    fn report_groups_by_month_and_topic() {
+        let rec = |time: &str, topic: &str, tin: u64, tout: u64| {
+            serde_json::json!({
+                "time": time, "topic": topic, "recipe": "photo",
+                "tokensIn": tin, "tokensOut": tout,
+            })
+        };
+        let records = [
+            rec("2026-11-20T10:00:00", "Коты", 10, 20),
+            rec("2026-12-01T10:00:00", "Коты", 30, 40),
+            rec("2026-12-05T10:00:00", "Собаки", 5, 5),
+            // Запись без темы - не задача: в by_topic не попадает.
+            rec("2026-12-06T10:00:00", "", 1, 1),
+        ];
+        let report = report(records.iter(), None);
+        assert_eq!(report.totals.runs, 4);
+        assert_eq!(report.totals.tokens_total(), 112);
+        // Месяцы отсортированы и посчитаны верно.
+        let months: Vec<(&str, u64)> = report
+            .by_month
+            .iter()
+            .map(|(m, t)| (m.as_str(), t.tokens_total()))
+            .collect();
+        assert_eq!(months, vec![("2026-11", 30), ("2026-12", 82)]);
+        // Темы: без темы не задача; «Коты» - два прогона.
+        let topics: Vec<(&str, usize)> = report
+            .by_topic
+            .iter()
+            .map(|(t, s)| (t.as_str(), s.runs))
+            .collect();
+        assert_eq!(topics, vec![("Коты", 2), ("Собаки", 1)]);
     }
 }

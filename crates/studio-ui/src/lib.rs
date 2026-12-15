@@ -66,7 +66,7 @@ mod focus_actions {
 }
 use focus_actions::{FocusNextField, FocusPrevField};
 
-/// Семь разделов окна — навигация слева (UIX §1: объекты, а не «модули»).
+/// Девять разделов окна — навигация слева (UIX §1: объекты, а не «модули»).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     /// «Создать» — бриф, рецепт, параметры.
@@ -81,6 +81,8 @@ pub enum Tab {
     Wishlist,
     /// «Что работает» — состояние движков и ПК.
     Health,
+    /// «Расходы» — токены и деньги прогонов (BACKLOG «Цена модели + учёт денег»).
+    Spend,
     /// «Настройки» — числа и пути из `settings.json`.
     Settings,
     /// «Документы» - чтение базы знаний `docs\*.md` в окне.
@@ -89,13 +91,14 @@ pub enum Tab {
 
 impl Tab {
     /// Порядок разделов в навигации и в Tab-порядке фокуса — один список.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Create,
         Self::Queue,
         Self::Results,
         Self::Compare,
         Self::Wishlist,
         Self::Health,
+        Self::Spend,
         Self::Settings,
         Self::Docs,
     ];
@@ -110,6 +113,7 @@ impl Tab {
             Self::Compare => "tab-compare",
             Self::Wishlist => "tab-wishlist",
             Self::Health => "tab-health",
+            Self::Spend => "tab-spend",
             Self::Settings => "tab-settings",
             Self::Docs => "tab-docs",
         }
@@ -125,6 +129,7 @@ impl Tab {
             Self::Compare => "Сравнить",
             Self::Wishlist => "Хочу",
             Self::Health => "Что работает",
+            Self::Spend => "Расходы",
             Self::Settings => "Настройки",
             Self::Docs => "Документы",
         }
@@ -140,6 +145,7 @@ impl Tab {
             Self::Compare => Icon::Compare,
             Self::Wishlist => Icon::Wish,
             Self::Health => Icon::Health,
+            Self::Spend => Icon::Spend,
             Self::Settings => Icon::Settings,
             Self::Docs => Icon::Docs,
         }
@@ -154,7 +160,8 @@ impl Tab {
             Self::Results => Self::Compare,
             Self::Compare => Self::Wishlist,
             Self::Wishlist => Self::Health,
-            Self::Health => Self::Settings,
+            Self::Health => Self::Spend,
+            Self::Spend => Self::Settings,
             Self::Settings => Self::Docs,
             Self::Docs => Self::Create,
         }
@@ -170,7 +177,8 @@ impl Tab {
             Self::Compare => Self::Results,
             Self::Wishlist => Self::Compare,
             Self::Health => Self::Wishlist,
-            Self::Settings => Self::Health,
+            Self::Spend => Self::Health,
+            Self::Settings => Self::Spend,
             Self::Docs => Self::Settings,
         }
     }
@@ -2032,6 +2040,7 @@ impl Shell {
             Tab::Compare => self.compare_screen(palette, bp, cx).into_any_element(),
             Tab::Wishlist => self.wish_screen(palette, cx).into_any_element(),
             Tab::Health => self.health_screen(palette).into_any_element(),
+            Tab::Spend => self.spend_screen(palette).into_any_element(),
             Tab::Settings => self.settings_screen(palette, bp, cx).into_any_element(),
             Tab::Docs => self.docs_screen(palette, bp, cx).into_any_element(),
         }
@@ -5353,6 +5362,130 @@ impl Shell {
         col
     }
 
+    /// Экран «Расходы» (BACKLOG «Цена модели + учёт денег в UI», срез 3):
+    /// агрегация по задачам и месяцам из ТЕХ ЖЕ данных (телеметрия прогонов
+    /// `runs\*.json` + цены реестра `Models`), без нового хранилища. Прогонов
+    /// нет — честная пустота (UIX §5), не выдумка.
+    fn spend_screen(&self, palette: Palette) -> impl IntoElement {
+        let report = self.facade.spend_report();
+        let sub = if report.totals.runs == 0 {
+            "прогонов пока нет — расходы появятся после первого запуска задачи".to_owned()
+        } else {
+            let money = spend_money_text(report.totals.cost_micro, "нет цен в реестре");
+            format!(
+                "{} {} · {} ток · {money}",
+                report.totals.runs,
+                plural_ru(report.totals.runs, "прогон", "прогона", "прогонов"),
+                report.totals.tokens_total()
+            )
+        };
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(step(3))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(step(1))
+                    .child(
+                        div()
+                            .text_size(font(0))
+                            .text_color(gpui_color(palette.muted))
+                            .child("ais / NO. 04"),
+                    )
+                    .child(div().text_size(font(5)).child("Расходы")),
+            )
+            .child(
+                div()
+                    .id("spend-summary")
+                    .test_support()
+                    .aria_label(sub.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(sub),
+            );
+        if report.totals.runs == 0 {
+            return col.child(
+                div()
+                    .id("spend-empty")
+                    .test_support()
+                    .aria_label("Нет данных")
+                    .flex()
+                    .flex_col()
+                    .gap(step(2))
+                    .p(step(4))
+                    .bg(gpui_color(palette.bg2))
+                    .border_1()
+                    .border_color(gpui_color(palette.line_strong))
+                    .child(div().text_size(font(2)).child("Нет данных"))
+                    .child(
+                        div()
+                            .text_size(font(1))
+                            .text_color(gpui_color(palette.muted))
+                            .child("Телеметрия прогонов пуста: расходы появятся после первого запуска задачи"),
+                    ),
+            );
+        }
+        col = col
+            .child(Self::spend_panel(
+                palette,
+                "ПО ЗАДАЧАМ · ТЕМА ИЗ ТЕЛЕМЕТРИИ ПРОГОНОВ",
+                "spend-by-topic",
+                &report.by_topic,
+            ))
+            .child(Self::spend_panel(
+                palette,
+                "ПО МЕСЯЦАМ · ВРЕМЯ ПРОГОНОВ",
+                "spend-by-month",
+                &report.by_month,
+            ));
+        col
+    }
+
+    /// Панель «Расходов»: строки «ключ: токены · деньги» (ключ — тема задачи
+    /// или месяц «ГГГГ-ММ»); деньги — по ценам реестра, нет цен — «нет цен».
+    fn spend_panel(
+        palette: Palette,
+        title: &'static str,
+        id: &'static str,
+        rows: &[(String, studio_core::spend::SpendTotals)],
+    ) -> impl IntoElement {
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .bg(gpui_color(palette.bg))
+            .border_1()
+            .border_color(gpui_color(palette.line_strong))
+            .child(
+                div()
+                    .px(step(3))
+                    .py(step(2))
+                    .border_b_1()
+                    .border_color(gpui_color(palette.line))
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(title),
+            );
+        for (key, totals) in rows {
+            let money = spend_money_text(totals.cost_micro, "нет цен");
+            let line = format!("{key}: {} ток · {money}", totals.tokens_total());
+            panel = panel.child(
+                div()
+                    .id(format!("{id}-{key}"))
+                    .test_support()
+                    .aria_label(line.clone())
+                    .text_size(font(1))
+                    .px(step(3))
+                    .py(step(2))
+                    .border_b_1()
+                    .border_color(gpui_color(palette.line))
+                    .child(line),
+            );
+        }
+        panel
+    }
+
     /// Панель служб «Что работает» (v6 «ДВИЖКИ»): имя, мета приглушённо,
     /// лампа+состояние текстом (состояния текстом, кнопок нет).
     fn health_services_list(
@@ -5883,6 +6016,14 @@ impl Shell {
                         .text_size(font(1))
                         .text_color(gpui_color(palette.muted))
                         .child("Состояние движков придёт от демона — в этом срезе данных нет."),
+                );
+            }
+            Tab::Spend => {
+                col = col.child(
+                    div()
+                        .text_size(font(1))
+                        .text_color(gpui_color(palette.muted))
+                        .child("Расходы считаются из телеметрии прогонов и цен реестра — без нового хранилища."),
                 );
             }
             Tab::Docs => {

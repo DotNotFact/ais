@@ -1892,6 +1892,16 @@ impl ReadFacade {
         Some(studio_core::spend::sum_runs(matching.into_iter(), price))
     }
 
+    /// Отчёт по расходам (вкладка «Расходы»): агрегация тех же прогонов и цен,
+    /// что [`Self::spend_totals`], по месяцам и темам задач — без нового хранилища.
+    #[must_use]
+    pub fn spend_report(&self) -> studio_core::spend::SpendReport {
+        let settings = self.settings();
+        let price = settings.model_for_role("rewrite");
+        let records = self.run_records();
+        studio_core::spend::report(records.iter(), price)
+    }
+
     /// Карта метаданных галереи из runs/*.json: путь файла → (промпт, рецепт)
     /// (Dashboard.cs:635–643; промпт фолбэчится в строки голоса).
     fn library_meta(settings: &Settings) -> std::collections::HashMap<String, (String, String)> {
@@ -8045,6 +8055,61 @@ mod tests {
             "прогонов нет - нулевая сводка"
         );
         assert!(facade.task_spend("Коты", "photo").is_none());
+    }
+
+    /// Отчёт по расходам (срез 3): агрегация тех же прогонов по месяцам и темам,
+    /// без нового хранилища; ключи отсортированы.
+    #[test]
+    fn spend_report_groups_runs_by_month_and_topic() {
+        let f = Fixture::new("spend-report");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let runs = f.settings.runs_dir();
+        fs::create_dir_all(&runs).expect("runs");
+        for (name, time, topic, tin, tout) in [
+            (
+                "20261101-000000_a.json",
+                "2026-11-01T10:00:00",
+                "Коты",
+                10,
+                20,
+            ),
+            (
+                "20261201-000000_b.json",
+                "2026-12-01T10:00:00",
+                "Коты",
+                30,
+                40,
+            ),
+            (
+                "20261202-000000_c.json",
+                "2026-12-02T10:00:00",
+                "Собаки",
+                5,
+                5,
+            ),
+        ] {
+            fs::write(
+                runs.join(name),
+                serde_json::json!({
+                    "time": time, "recipe": "photo", "topic": topic,
+                    "tokensIn": tin, "tokensOut": tout, "ok": true
+                })
+                .to_string(),
+            )
+            .expect("run");
+        }
+        let report = facade.spend_report();
+        assert_eq!(report.totals.runs, 3);
+        assert_eq!(report.totals.tokens_total(), 110);
+        let months: Vec<(&str, u64)> = report
+            .by_month
+            .iter()
+            .map(|(m, t)| (m.as_str(), t.tokens_total()))
+            .collect();
+        assert_eq!(months, vec![("2026-11", 30), ("2026-12", 80)]);
+        let topics: Vec<&str> = report.by_topic.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(topics, vec!["Коты", "Собаки"], "темы отсортированы");
     }
 
     #[test]
