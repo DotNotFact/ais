@@ -3115,7 +3115,7 @@ impl Shell {
                                 .text_size(font(0))
                                 .text_color(gpui_color(palette.muted))
                                 .child(format!(
-                                    "{} {} · клик — выбрать · двойной — открыть деталь",
+                                    "{} {} · клик — выбрать · двойной — открыть файл, если готова",
                                     visible.len(),
                                     plural_ru(visible.len(), "строка", "строки", "строк")
                                 )),
@@ -3251,15 +3251,29 @@ impl Shell {
                 }
             }))
             // Двойной клик (gpui-pre не даёт on_double_click; click_count ставит
-            // Windows-платформа): выбрать строку и открыть её детали —
-            // на узком окне это лист инспектора, на широком он и так виден.
+            // Windows-платформа) — UIX §4.2 (разрыв №1 аудита 15.12): готовая
+            // задача открывает просмотрщик результата (существующий
+            // `Overlay::Viewer`, коммит b90b6fd), а не лист инспектора;
+            // не готовая — явный отказ в статусе очереди (эталон
+            // app.js:1280–1289: «Задача … ещё не готова — файла нет»).
             .on_mouse_down(gpui_kit::MouseButton::Left, {
                 let id = row.id.clone();
-                cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                let topic = row.topic.clone();
+                let done_file = match &row.status {
+                    QueueStatus::Known(KnownQueueStatus::Done) => row.files.first().cloned(),
+                    _ => None,
+                };
+                cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
                     if event.click_count >= 2 {
                         this.selected_row = Some(id.clone());
-                        this.push_overlay(Overlay::InspectorSheet);
-                        cx.notify();
+                        if let Some(file) = done_file.as_deref() {
+                            this.open_viewer(file, window, cx);
+                        } else {
+                            this.queue_status = SharedString::from(format!(
+                                "Задача «{topic}» ещё не готова — файла нет"
+                            ));
+                            cx.notify();
+                        }
                     }
                 })
             })

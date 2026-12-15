@@ -961,13 +961,39 @@ fn queue_roaming_moves_selection(cx: &mut TestAppContext) {
     });
 }
 
-/// Двойной клик по строке очереди: выбор строки + лист инспектора с её
-/// деталями. Проверяется на узком окне (375px): там лист появляется только
-/// по `inspector_open`, а инспектор в каркасе не ви₽
+/// Двойной клик по строке очереди (UIX §4.2, разрыв №1 аудита 15.12):
+/// готовая задача открывает просмотрщик результата (существующий
+/// `Overlay::Viewer`), а не лист инспектора; не готовая — явный отказ
+/// в статусе очереди, лист не открывается. Поведение проверено на обоих
+/// окнах: и на широком (инспектор в каркасе виден), и на узком (лист
+/// появлялся бы только по `inspector_open`).
 #[gpui_kit::test]
-fn queue_double_click_opens_inspector_sheet(cx: &mut TestAppContext) {
-    let facade = fixture_facade("queue-dblclick");
-    enqueue_job(&facade, "Альфа");
+fn queue_double_click_done_task_opens_viewer(cx: &mut TestAppContext) {
+    // Фикстура с предсказуемым корнем: в queue.json — готовая задача с файлом.
+    let root = fixture_root("queue-dblclick");
+    let queue_file = {
+        let s = Settings::load(&root.join("settings.json"));
+        s.queue_file()
+    };
+    std::fs::create_dir_all(queue_file.parent().expect("путь к queue.json")).expect("data\\queue");
+    let done_item = serde_json::json!({
+        "id": "dead1111",
+        "group": "Коты",
+        "status": "done",
+        "mode": "local",
+        "added": "2026-12-15T10:00:00Z",
+        "finished": "2026-12-15T10:05:00Z",
+        "files": [format!(r"{}\кот.png", root.display())],
+        "payload": { "recipe": "photo", "topic": "Коты", "text": "Кот на подоконнике" }
+    });
+    std::fs::write(
+        &queue_file,
+        serde_json::to_string_pretty(&serde_json::json!({ "items": [done_item] }))
+            .expect("queue.json"),
+    )
+    .expect("запись queue.json фикстуры");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    // Вторая задача — НЕ готовая (ждёт): отказ dblclick проверяется на ней.
     enqueue_job(&facade, "Бета");
     cx.update(gpui_kit::init);
     let handle = cx.update(|cx| {
@@ -990,20 +1016,56 @@ fn queue_double_click_opens_inspector_sheet(cx: &mut TestAppContext) {
         window.click("tab-queue", cx);
         window.render_frame(cx);
         assert!(
-            window.find_all("inspector-sheet").is_empty(),
-            "до dblclick листа нет"
+            window.find_all("viewer-overlay").is_empty(),
+            "до dblclick просмотрщика нет"
         );
+        // Готовая задача: dblclick — просмотрщик результата, НЕ лист инспектора.
+        window.double_click("queue-row-0", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("viewer-overlay").is_empty(),
+            "dblclick по готовой задаче открыл просмотрщик (UIX §4.2)"
+        );
+        assert!(
+            window.find_all("inspector-sheet").is_empty(),
+            "лист инспектора не открылся"
+        );
+        // Просмотрщик показывает файл готовой задачи.
+        let viewer = window.find("viewer-panel");
+        assert!(
+            viewer
+                .label()
+                .is_some_and(|label| label.contains("Просмотр результата")),
+            "просмотрщик результата: {:?}",
+            viewer.label()
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("viewer-overlay").is_empty(),
+            "Esc закрыл просмотрщик"
+        );
+        // Не готовая задача: dblclick — выбор строки + явный отказ в статусе,
+        // лист инспектора не открывается (старое поведение закрыто).
         window.double_click("queue-row-1", cx);
         window.render_frame(cx);
+        assert!(
+            window.find_all("inspector-sheet").is_empty(),
+            "dblclick по НЕ готовой задаче не открывает лист инспектора"
+        );
         let detail = window.find("queue-detail-topic");
         assert_eq!(
             detail.label(),
             Some("Бета"),
             "dblclick выбрал вторую строку"
         );
+        let status = window.find("queue-status");
         assert!(
-            !window.find_all("inspector-sheet").is_empty(),
-            "dblclick открыл лист инспектора"
+            status
+                .label()
+                .is_some_and(|label| label.contains("ещё не готова")),
+            "явный отказ в статусе очереди: {:?}",
+            status.label()
         );
     });
 }
@@ -1035,8 +1097,10 @@ fn esc_closes_top_overlay_first(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click("tab-queue", cx);
         window.render_frame(cx);
-        // Двойной клик по строке — лист инспектора (узкое окно).
-        window.double_click("queue-row-0", cx);
+        // Лист инспектора открывается кнопкой «Что будет использовано»
+        // (узкое окно); dblclick по строке с тех пор ведёт в просмотрщик
+        // результата (разрыв №1 аудита 15.12), а не в лист.
+        window.click("inspector-open", cx);
         window.render_frame(cx);
         assert!(
             !window.find_all("inspector-sheet").is_empty(),
