@@ -47,6 +47,7 @@ pub mod refine;
 pub mod reviews;
 pub mod sandbox;
 pub mod settings;
+pub mod spend;
 pub mod telemetry;
 pub mod timefmt;
 pub mod voices;

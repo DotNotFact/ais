@@ -2245,6 +2245,15 @@ impl Shell {
     /// здесь только показ и клики.
     #[allow(clippy::too_many_lines)] // панель: список скиллов + режимы + запись одной функцией.
     fn harness_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        // Цена модели переписчика (BACKLOG «Цена модели + учёт денег в UI»):
+        // модель — по роли `rewrite` из реестра `Models` настроек (тот же
+        // выбор, что у генератора промптов фасада), иначе прежний `LlmModel`;
+        // цены в реестре нет — «цена неизвестна», не выдумка.
+        let settings = self.facade.settings();
+        let rewrite_entry = settings.model_for_role("rewrite");
+        let model_name =
+            rewrite_entry.map_or_else(|| settings.llm_model.clone(), |entry| entry.id.clone());
+        let price = studio_core::spend::price_text(rewrite_entry);
         let mut list = div().flex().flex_col().gap(step(1));
         for skill in &self.harness_skills {
             let on = self.harness_selected.iter().any(|s| s == skill);
@@ -2343,6 +2352,15 @@ impl Shell {
                         cx,
                         Self::open_interview,
                     )),
+            )
+            .child(
+                div()
+                    .id("harness-model-price")
+                    .test_support()
+                    .aria_label(format!("модель переписчика: {model_name} · {price}"))
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(format!("модель переписчика: {model_name} · {price}")),
             )
             .child(
                 div()
@@ -3344,6 +3362,22 @@ impl Shell {
                     )),
             );
         }
+        // Цена LLM-модели задачи (переписчик стадии RunItem 1–2): модель по
+        // роли `rewrite` из реестра `Models`, иначе прежний `LlmModel`; цены в
+        // реестре нет — «цена неизвестна» (BACKLOG «Цена модели + учёт денег»).
+        let settings = self.facade.settings();
+        let rewrite_entry = settings.model_for_role("rewrite");
+        let model_name = rewrite_entry.map_or_else(|| settings.llm_model.clone(), |e| e.id.clone());
+        let price = studio_core::spend::price_text(rewrite_entry);
+        col = col.child(
+            div()
+                .id("queue-detail-model-price")
+                .test_support()
+                .aria_label(format!("модель LLM: {model_name} · {price}"))
+                .text_size(font(1))
+                .text_color(gpui_color(palette.muted))
+                .child(format!("модель LLM: {model_name} · {price}")),
+        );
         // Прогресс одиночной идущей задачи (percent/stage из Live снимка фасада).
         if let Some(progress) = row_progress_text(row) {
             col = col.child(

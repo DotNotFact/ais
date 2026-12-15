@@ -26,6 +26,12 @@ const RECIPES: &str = r#"[
 /// одной сборкой приложения (паритет `run()`: `studio_api::read::open_app`). Наносекунды
 /// в имени — уникальность на прогон (урок studio-cli 3.7 MINOR-1: переиспользование PID).
 fn fixture_root(tag: &str) -> std::path::PathBuf {
+    fixture_root_ext(tag, Value::Null)
+}
+
+/// Фикстура с дополнительными ключами `settings.json` (объект `extra`): тесты
+/// реестра `Models` (цены) и других полей настроек. Остальное — как `fixture_root`.
+fn fixture_root_ext(tag: &str, extra: Value) -> std::path::PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -33,7 +39,12 @@ fn fixture_root(tag: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(root.join("data")).expect("временный каталог создаётся");
     let settings = root.join("settings.json");
     // AiRoot — временный корень: песочница живая, только здесь и в папках проектов.
-    let json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
+    let mut json = serde_json::json!({ "AiRoot": root.to_string_lossy() });
+    if let Value::Object(map) = extra {
+        for (key, value) in map {
+            json[key] = value;
+        }
+    }
     std::fs::write(
         &settings,
         serde_json::to_string_pretty(&json).expect("json"),
@@ -364,6 +375,77 @@ fn harness_panel_builds_and_applies(cx: &mut TestAppContext) {
                 .starts_with("Записано файлов: 3"),
             "apply пишет три файла: {:?}",
             window.find("harness-status").label()
+        );
+    });
+}
+
+/// Цена модели переписчика в панели harness (BACKLOG «Цена модели + учёт денег
+/// в UI», срез 1): реестр пуст — модель прежний `LlmModel` и «цена неизвестна»
+/// (не выдумка); реестр с ролью `rewrite` и ценами — цена за 1M токенов
+/// (цена за 1k × 1000, целые микроединицы).
+#[gpui_kit::test]
+fn harness_panel_shows_model_price_or_unknown(cx: &mut TestAppContext) {
+    // Пустой реестр (дефолтная фикстура): честное «цена неизвестна».
+    let handle = open_shell_sized(cx, "price-empty", 1280., 2200.);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let element = window.find("harness-model-price");
+        let label = element.label().unwrap_or_default().to_string();
+        assert!(
+            label.contains("цена неизвестна"),
+            "нет цены в реестре — честное «неизвестна»: {label}"
+        );
+        assert!(
+            label.contains("gemma4:12b"),
+            "модель без записи реестра — прежний LlmModel: {label}"
+        );
+    });
+
+    // Реестр с ролью `rewrite`: модель и цена из реестра.
+    let extra = serde_json::json!({ "Models": [
+        { "Id": "fast", "Provider": "ollama", "Roles": ["rewrite"],
+          "PriceInMicroPer1k": 1_500_000, "PriceOutMicroPer1k": 3_000_000 }
+    ]});
+    let root = fixture_root_ext("price-known", extra);
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let element = window.find("harness-model-price");
+        let label = element.label().unwrap_or_default().to_string();
+        assert!(label.contains("fast"), "модель из реестра: {label}");
+        assert!(
+            label.contains("1500 ден. ед./1M вход"),
+            "цена за 1M (1.5 ден./1k × 1000): {label}"
+        );
+        assert!(
+            label.contains("3000 ден. ед./1M выход"),
+            "цена выхода: {label}"
+        );
+    });
+}
+
+/// Цена LLM-модели в карточке задачи (срез 1): та же строка, что в панели
+/// harness — реестр `Models` настроек, «цена неизвестна» без цен.
+#[gpui_kit::test]
+fn queue_detail_shows_model_price(cx: &mut TestAppContext) {
+    let extra = serde_json::json!({ "Models": [
+        { "Id": "fast", "Provider": "ollama", "Roles": ["rewrite"],
+          "PriceInMicroPer1k": 1_500_000, "PriceOutMicroPer1k": 3_000_000 }
+    ]});
+    let root = fixture_root_ext("queue-price", extra);
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    enqueue_job(&facade, "Цена модели");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        let element = window.find("queue-detail-model-price");
+        let label = element.label().unwrap_or_default().to_string();
+        assert!(
+            label.contains("1500 ден. ед./1M вход"),
+            "карточка задачи показывает цену из реестра: {label}"
         );
     });
 }
