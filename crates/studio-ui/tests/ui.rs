@@ -165,6 +165,77 @@ fn queue_remove_needs_second_click(cx: &mut TestAppContext) {
     });
 }
 
+/// «Очистить завершённые» требует второго клика (P0 UI-аудита, пункт 4): первый
+/// клик только спрашивает, второй убирает завершённые; ждущие остаются.
+#[gpui_kit::test]
+fn queue_clear_needs_second_click_and_keeps_waiting(cx: &mut TestAppContext) {
+    let root = fixture_root("queue-clear-confirm");
+    let settings = Settings::load(&root.join("settings.json"));
+    let queue_file = settings.queue_file();
+    if let Some(parent) = queue_file.parent() {
+        std::fs::create_dir_all(parent).expect("каталог очереди");
+    }
+    let doc = serde_json::json!({
+        "running": false,
+        "items": [
+            {
+                "id": "aaaa0003", "group": "Тест", "status": "done", "mode": "local",
+                "added": "2026-12-06T10:00:00", "files": [],
+                "payload": { "recipe": "photo", "topic": "Готовая", "text": "нормальный текст задачи" }
+            },
+            {
+                "id": "aaaa0004", "group": "Тест", "status": "waiting", "mode": "local",
+                "added": "2026-12-06T10:01:00", "files": [],
+                "payload": { "recipe": "photo", "topic": "Ждущая", "text": "нормальный текст задачи" }
+            }
+        ]
+    });
+    std::fs::write(&queue_file, doc.to_string()).expect("queue.json фикстуры");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        // Подписи всех строк (порядок не важен — проверяем состав).
+        let row_labels = |window: &gpui_kit::Window| -> Vec<String> {
+            (0..4)
+                .filter_map(|i| {
+                    window
+                        .find_all(format!("queue-row-{i}"))
+                        .first()
+                        .map(|snap| snap.label().unwrap_or_default().to_string())
+                })
+                .collect()
+        };
+        let labels = row_labels(window);
+        assert!(
+            labels.iter().any(|l| l.contains("Готовая")),
+            "завершённая строка на месте до очистки: {labels:?}"
+        );
+        // Первый клик — только вопрос: состав строки не изменился.
+        window.click("queue-clear", cx);
+        window.render_frame(cx);
+        let labels = row_labels(window);
+        assert!(
+            labels.iter().any(|l| l.contains("Готовая")),
+            "первый клик не очищает: {labels:?}"
+        );
+        // Второй клик — очищает завершённые; ждущая остаётся.
+        window.click("queue-clear", cx);
+        window.render_frame(cx);
+        let labels = row_labels(window);
+        assert!(
+            !labels.iter().any(|l| l.contains("Готовая")),
+            "завершённая убрана вторым кликом: {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l.contains("Ждущая")),
+            "ждущая не тронута очисткой: {labels:?}"
+        );
+    });
+}
+
 /// Карточка задачи показывает бюджет из payload (F9): токены · секунды · деньги.
 #[gpui_kit::test]
 fn queue_detail_shows_budget_from_payload(cx: &mut TestAppContext) {
