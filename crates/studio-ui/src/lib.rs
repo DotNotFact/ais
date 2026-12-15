@@ -366,10 +366,23 @@ pub struct Shell {
     /// лимита нет (худшие экраны: «Сравнить» 9 кнопок на элемент детали,
     /// очередь — по кнопке на строку; все укладываются по факту ключей).
     dyn_focus: RefCell<BTreeMap<String, FocusHandle>>,
+    /// Ключ Tab-остановки, которая сейчас в фокусе: считается в начале кадра
+    /// (`refresh_focus_key`), хелперы рисуют по флагу видимый ринг
+    /// (P0 UI-аудита, пункт 1). `None` — фокус не на известной остановке.
+    focused_key: Option<String>,
+}
+
+/// Tab-остановка кадра: хэндл фокуса + находится ли она в фокусе сейчас
+/// (P0 UI-аудита, пункт 1: видимый фокус — ринг рисуется по флагу;
+/// `FocusHandle::is_focused` требует `&Window`, которого у хелперов нет).
+struct FocusStop {
+    handle: FocusHandle,
+    focused: bool,
 }
 
 impl Shell {
     /// Оболочка на тёмной теме (тема по умолчанию — `studio_theme::THEME_DEFAULT`).
+    #[allow(clippy::too_many_lines)] // конструктор: все состояния слоёв + подписки окна одним телом.
     pub fn new(facade: Arc<ReadFacade>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Tab в контексте «Input» → focus_next/prev вместо IndentInline
         // Textarea (см. FocusNextField): регистр позже дефолтов gpui-kit-init,
@@ -378,6 +391,14 @@ impl Shell {
             gpui_kit::KeyBinding::new("tab", FocusNextField, Some("Input")),
             gpui_kit::KeyBinding::new("shift-tab", FocusPrevField, Some("Input")),
         ]);
+        // Смена фокуса → перерисовка сразу (видимый ринг, P0 UI-аудита
+        // пункт 1): наблюдатель pending-входа срабатывает на смену фокуса
+        // (образец — gpui test_pending_input_observers_notified_on_focus_change).
+        // Наблюдатель живёт в окне (pending_input_observers), хэндл — detach.
+        cx.observe_pending_input(window, |_this, _window, cx| {
+            cx.notify();
+        })
+        .detach();
         let mut param_inputs = BTreeMap::new();
         for key in create::OPTION_KEYS {
             param_inputs.insert(key.to_string(), cx.new(|cx| InputState::new(window, cx)));
@@ -482,6 +503,7 @@ impl Shell {
             nav_focus,
             inspector_focus,
             dyn_focus: RefCell::new(BTreeMap::new()),
+            focused_key: None,
         }
     }
 
@@ -558,12 +580,57 @@ impl Shell {
     /// связанной сущности, если контрол действует на выбранный объект
     /// (напр. `detail-cancel:<id строки>`): иначе после смены выбора тот же
     /// хэндл сядет на кнопку другой задачи.
-    fn alloc_focus(&self, cx: &Context<Self>, key: &str) -> FocusHandle {
-        self.dyn_focus
+    fn alloc_focus(&self, cx: &Context<Self>, key: &str) -> FocusStop {
+        let handle = self
+            .dyn_focus
             .borrow_mut()
             .entry(key.to_owned())
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
-            .clone()
+            .clone();
+        let focused = self.focused_key.as_deref() == Some(key);
+        FocusStop { handle, focused }
+    }
+
+    /// Ключ Tab-остановки в фокусе этого кадра (P0 UI-аудита, пункт 1):
+    /// пул `dyn_focus` и статические хэндлы опрашиваются через
+    /// `is_focused(window)` — `&Window` есть только в `render`, поэтому ключ
+    /// считается один раз в начале кадра, а хелперы читают флаг из [`FocusStop`].
+    fn refresh_focus_key(&mut self, window: &Window) {
+        let mut found = None;
+        for (key, handle) in self.dyn_focus.borrow().iter() {
+            if handle.is_focused(window) {
+                found = Some(key.clone());
+                break;
+            }
+        }
+        if found.is_none() {
+            for (key, handle) in [
+                ("theme", &self.theme_focus),
+                ("nav-toggle", &self.nav_focus),
+                ("inspector-toggle", &self.inspector_focus),
+            ] {
+                if handle.is_focused(window) {
+                    found = Some((*key).to_string());
+                    break;
+                }
+            }
+        }
+        if found.is_none() {
+            for (index, handle) in self.tab_focus.iter().enumerate() {
+                if handle.is_focused(window) {
+                    found = Some(format!("tab:{index}"));
+                    break;
+                }
+            }
+        }
+        self.focused_key = found;
+    }
+
+    /// Ключ контрола в фокусе (headless-тесты видимого фокуса): `None` —
+    /// фокус не на известной Tab-остановке.
+    #[must_use]
+    pub fn focused_control_key(&self) -> Option<String> {
+        self.focused_key.clone()
     }
 
     /// Индекс текущего раздела в [`Tab::ALL`].
@@ -644,8 +711,8 @@ impl Shell {
             .retain(|overlay| !matches!(overlay, Overlay::Viewer(_)));
         self.overlay_stack
             .push(Overlay::Viewer(SharedString::from(file)));
-        let handle = self.alloc_focus(cx, "viewer-close");
-        handle.focus(window, cx);
+        let stop = self.alloc_focus(cx, "viewer-close");
+        stop.handle.focus(window, cx);
         cx.notify();
     }
 
@@ -981,9 +1048,9 @@ fn row_progress_text(row: &QueueRow) -> Option<String> {
 
 /// Кнопка оболочки: 1 px граница, наведение светлее, primary — акцентная рамка 2 px.
 /// `big` — `.btn.big` v6 (16rem × 3rem, только постановка в очередь).
-/// `focus` — Tab-остановка этого кадра (`Shell::alloc_focus`): с ней
+/// `stop` — Tab-остановка этого кадра (`Shell::alloc_focus`): с ней
 /// `track_focus` + `on_click` активируется с клавиатуры (Enter/Space),
-/// как у кнопок шапки; визуально фокус не отличается (паритет шапки).
+/// как у кнопок шапки; в фокусе — видимый ринг 2 px (P0 UI-аудита, пункт 1).
 #[allow(clippy::too_many_arguments)]
 fn button(
     id: impl Into<gpui_kit::ElementId>,
@@ -991,7 +1058,7 @@ fn button(
     palette: Palette,
     primary: bool,
     big: bool,
-    focus: &FocusHandle,
+    stop: &FocusStop,
     cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
@@ -999,7 +1066,7 @@ fn button(
         .id(id)
         .role(gpui_kit::Role::Button)
         .test_support()
-        .track_focus(focus)
+        .track_focus(&stop.handle)
         .px(step(3))
         .py(step(2))
         // v6 .btn.primary: акцент-заливка + on_accent текст (не рамка).
@@ -1026,6 +1093,15 @@ fn button(
     if primary {
         base = base.border_2();
     }
+    if stop.focused {
+        // Видимый фокус (P0 UI-аудита, пункт 1; токен FOCUS_RING_PX = 2):
+        // ринг акцентом; у primary рамка уже акцентная — ринг контрастным.
+        base = base.border_2().border_color(gpui_color(if primary {
+            palette.text
+        } else {
+            palette.accent
+        }));
+    }
     if big {
         // v6 min-width 16rem; min 200px + shrink — на окне ~320px ряд не рвётся.
         base = base
@@ -1042,12 +1118,12 @@ fn button(
 }
 
 /// Малая кнопка строки очереди: текст 10 px, отступы 8/2 — не сжимает строку.
-/// `focus` — Tab-остановка кадра, как у `button`.
+/// `stop` — Tab-остановка кадра, как у `button`; в фокусе — ринг 2 px.
 fn chip_button(
     id: impl Into<gpui_kit::ElementId>,
     label: &'static str,
     palette: Palette,
-    focus: &FocusHandle,
+    stop: &FocusStop,
     cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
@@ -1055,7 +1131,7 @@ fn chip_button(
         .id(id)
         .role(gpui_kit::Role::Button)
         .test_support()
-        .track_focus(focus)
+        .track_focus(&stop.handle)
         .px(step(2))
         .py(step(1))
         .text_size(font(0))
@@ -1066,17 +1142,20 @@ fn chip_button(
         .cursor_pointer()
         .hover(|style| style.border_color(gpui_color(palette.muted)))
         .on_click(cx.listener(move |this, _, window, cx| handler(this, window, cx)))
+        .when(stop.focused, |chip| {
+            chip.border_2().border_color(gpui_color(palette.accent))
+        })
         .child(label)
 }
 
 /// Чип фильтра по группе (v6): активный — акцентная рамка и текст.
-/// `focus` — Tab-остановка кадра, как у `button`.
+/// `stop` — Tab-остановка кадра, как у `button`; в фокусе — ринг 2 px.
 fn group_chip(
     id: impl Into<gpui_kit::ElementId>,
     label: SharedString,
     active: bool,
     palette: Palette,
-    focus: &FocusHandle,
+    stop: &FocusStop,
     cx: &Context<Shell>,
     handler: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
@@ -1084,7 +1163,7 @@ fn group_chip(
         .id(id)
         .role(gpui_kit::Role::Button)
         .test_support()
-        .track_focus(focus)
+        .track_focus(&stop.handle)
         .aria_label(format!("Группа: {label}"))
         .px(step(2))
         .py(step(1))
@@ -1104,6 +1183,9 @@ fn group_chip(
         .cursor_pointer()
         .hover(|style| style.border_color(gpui_color(palette.muted)))
         .on_click(cx.listener(move |this, _, window, cx| handler(this, window, cx)))
+        .when(stop.focused, |chip| {
+            chip.border_2().border_color(gpui_color(palette.accent))
+        })
         .child(label)
 }
 
@@ -1140,13 +1222,14 @@ impl Shell {
                     .child("NO. 04 · RUST GPUI"),
             );
         }
+        let command_stop = self.alloc_focus(cx, "command-open");
         row.child(div().flex_1())
             .child(
                 div()
                     .id("command-open")
                     .role(gpui_kit::Role::Button)
                     .test_support()
-                    .track_focus(&self.alloc_focus(cx, "command-open"))
+                    .track_focus(&command_stop.handle)
                     .aria_label("Команды")
                     .flex()
                     .items_center()
@@ -1162,6 +1245,9 @@ impl Shell {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_palette(window, cx);
                     }))
+                    .when(command_stop.focused, |button| {
+                        button.border_2().border_color(gpui_color(palette.accent))
+                    })
                     .child(div().text_size(font(1)).child("Команды"))
                     .when(bp != layout::Breakpoint::Narrow, |button| {
                         button.child(chrome::kbd("Ctrl K", palette))
@@ -1188,11 +1274,12 @@ impl Shell {
             .iter()
             .find(|p| p.id == *self.selected_project)
             .map_or_else(|| self.selected_project.to_string(), |p| p.name.clone());
+        let project_stop = self.alloc_focus(cx, "project-open");
         div()
             .id("project-open")
             .role(gpui_kit::Role::Button)
             .test_support()
-            .track_focus(&self.alloc_focus(cx, "project-open"))
+            .track_focus(&project_stop.handle)
             .aria_label(format!("Проект: {name} — переключить"))
             .flex()
             .items_center()
@@ -1204,6 +1291,9 @@ impl Shell {
             .border_color(gpui_color(palette.line))
             .cursor_pointer()
             .hover(|style| style.border_color(gpui_color(palette.muted)))
+            .when(project_stop.focused, |button| {
+                button.border_2().border_color(gpui_color(palette.accent))
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 let ids: Vec<String> = this
                     .facade
@@ -1226,6 +1316,7 @@ impl Shell {
 
     /// Кнопка сворачивания навигации в рейл (v6 `#railBtn`, шапка).
     fn nav_toggle_button(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let focused = self.focused_key.as_deref() == Some("nav-toggle");
         div()
             .id("nav-toggle")
             .role(gpui_kit::Role::Button)
@@ -1255,6 +1346,9 @@ impl Shell {
                 this.nav_collapsed = !this.nav_collapsed;
                 cx.notify();
             }))
+            .when(focused, |button| {
+                button.border_2().border_color(gpui_color(palette.accent))
+            })
             .child(chrome::icon(
                 chrome::Icon::PanelH,
                 if self.nav_collapsed {
@@ -1268,6 +1362,7 @@ impl Shell {
 
     /// Кнопка скрытия инспектора (v6 `#inspBtn`, шапка, только Wide).
     fn inspector_toggle_button(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let focused = self.focused_key.as_deref() == Some("inspector-toggle");
         div()
             .id("inspector-toggle")
             .role(gpui_kit::Role::Button)
@@ -1297,6 +1392,9 @@ impl Shell {
                 this.inspector_hidden = !this.inspector_hidden;
                 cx.notify();
             }))
+            .when(focused, |button| {
+                button.border_2().border_color(gpui_color(palette.accent))
+            })
             .child(chrome::icon(
                 chrome::Icon::Grid,
                 if self.inspector_hidden {
@@ -1316,6 +1414,7 @@ impl Shell {
         bp: layout::Breakpoint,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let focused = self.focused_key.as_deref() == Some("theme");
         div()
             .id("theme-toggle")
             .role(gpui_kit::Role::Slider)
@@ -1329,6 +1428,9 @@ impl Shell {
             .border_color(gpui_color(palette.line))
             .cursor_pointer()
             .hover(|style| style.border_color(gpui_color(palette.muted)))
+            .when(focused, |pill| {
+                pill.border_2().border_color(gpui_color(palette.accent))
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_theme();
                 cx.notify();
@@ -1454,6 +1556,9 @@ impl Shell {
         };
         // .nav button v6: min-height ~36, padding 4/16, gap 12, левый бар 2px
         // акцентом у текущего (aria-current), счётчик справа акцентом 10px.
+        // Видимый фокус (P0 UI-аудита, пункт 1): в фокусе — 1-px акцентная
+        // рамка по периметру (левый бар 2 px сохраняется).
+        let focused = self.focused_key.as_deref() == Some(&format!("tab:{index}"));
         let mut item = div()
             .id(tab.id())
             .role(gpui_kit::Role::Button)
@@ -1479,6 +1584,11 @@ impl Shell {
                 this.tab = tab;
                 cx.notify();
             }))
+            .when(focused, |item| {
+                item.border_1()
+                    .border_color(gpui_color(palette.accent))
+                    .border_l_2()
+            })
             .child(chrome::icon(tab.icon(), icon_color, bg));
         if bp == layout::Breakpoint::Compact {
             item = item.justify_center().px(px(0.));
@@ -1528,6 +1638,7 @@ impl Shell {
             } else {
                 palette.muted
             };
+            let focused = self.focused_key.as_deref() == Some(&format!("tab:{i}"));
             row = row.child(
                 div()
                     .id(tab.id())
@@ -1546,6 +1657,9 @@ impl Shell {
                         this.tab = tab;
                         cx.notify();
                     }))
+                    .when(focused, |button| {
+                        button.border_1().border_color(gpui_color(palette.accent))
+                    })
                     .child(chrome::icon(tab.icon(), icon_color, bg)),
             );
         }
@@ -2245,12 +2359,13 @@ impl Shell {
             } else {
                 palette.muted
             };
+            let recipe_stop = self.alloc_focus(cx, &format!("recipe-{key}"));
             list = list.child(
                 div()
                     .id(format!("recipe-{i}"))
                     .role(gpui_kit::Role::Button)
                     .test_support()
-                    .track_focus(&self.alloc_focus(cx, &format!("recipe-{key}")))
+                    .track_focus(&recipe_stop.handle)
                     .aria_label(title.clone())
                     .flex()
                     .items_center()
@@ -2271,6 +2386,9 @@ impl Shell {
                         this.selected_recipe = SharedString::from(key.clone());
                         cx.notify();
                     }))
+                    .when(recipe_stop.focused, |card| {
+                        card.border_2().border_color(gpui_color(palette.accent))
+                    })
                     .child(
                         div()
                             .w(px(44.))
@@ -2842,11 +2960,12 @@ impl Shell {
                 row.eta.clone().unwrap_or_else(|| "≈ —".to_string())
             ),
         };
+        let row_stop = self.alloc_focus(cx, &format!("queue-row:{}", row.id));
         let mut line = div()
             .id(format!("queue-row-{i}"))
             .role(gpui_kit::Role::Button)
             .test_support()
-            .track_focus(&self.alloc_focus(cx, &format!("queue-row:{}", row.id)))
+            .track_focus(&row_stop.handle)
             .aria_label(label)
             .flex()
             .flex_col()
@@ -2863,6 +2982,11 @@ impl Shell {
             }))
             .cursor_pointer()
             .hover(|style| style.bg(gpui_color(palette.surface)))
+            .when(row_stop.focused, |line| {
+                line.border_1()
+                    .border_color(gpui_color(palette.accent))
+                    .border_l_2()
+            })
             .on_click(cx.listener({
                 let id = row.id.clone();
                 move |this, _, _, cx| {
@@ -4200,12 +4324,13 @@ impl Shell {
                 palette.accent
             };
             let file_pick = card.file.clone();
+            let review_stop = self.alloc_focus(cx, &format!("review:{file_pick}"));
             list = list.child(
                 div()
                     .id(format!("review-{i}"))
                     .role(gpui_kit::Role::Button)
                     .test_support()
-                    .track_focus(&self.alloc_focus(cx, &format!("review:{file_pick}")))
+                    .track_focus(&review_stop.handle)
                     .aria_label(aria)
                     .flex()
                     .items_center()
@@ -4224,6 +4349,9 @@ impl Shell {
                         this.compare_selected = Some(file_pick.clone());
                         cx.notify();
                     }))
+                    .when(review_stop.focused, |item| {
+                        item.border_2().border_color(gpui_color(palette.accent))
+                    })
                     .child(
                         div()
                             .w(px(48.))
@@ -4663,6 +4791,7 @@ impl Shell {
                 // Ключ подтверждения: удаление идеи - в два шага, как у очереди.
                 let wish_key = format!("wish:{remove_id}");
                 let done = item.done;
+                let toggle_stop = self.alloc_focus(cx, &format!("wish-toggle:{toggle_id}"));
                 let mut text_div = div()
                     .flex_1()
                     .min_w(px(0.))
@@ -4690,9 +4819,7 @@ impl Shell {
                                 .id(format!("wish-toggle-{i}"))
                                 .role(gpui_kit::Role::Button)
                                 .test_support()
-                                .track_focus(
-                                    &self.alloc_focus(cx, &format!("wish-toggle:{toggle_id}")),
-                                )
+                                .track_focus(&toggle_stop.handle)
                                 .aria_label(if done {
                                     "Снять отметку"
                                 } else {
@@ -4715,6 +4842,9 @@ impl Shell {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.wish_toggle(&toggle_id, cx);
                                 }))
+                                .when(toggle_stop.focused, |box_| {
+                                    box_.border_2().border_color(gpui_color(palette.accent))
+                                })
                                 .when(done, |box_| {
                                     box_.child(
                                         div()
@@ -5928,6 +6058,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Видимый фокус (P0 UI-аудита, пункт 1): ключ контрола в фокусе
+        // считается до сборки дерева — хелперы читают флаг из остановок.
+        self.refresh_focus_key(window);
         let palette = self.palette();
         let width = f32::from(window.viewport_size().width);
         let bp = layout::Breakpoint::from_width(width);

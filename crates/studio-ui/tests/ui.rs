@@ -500,6 +500,68 @@ fn create_has_no_start_controls(cx: &mut TestAppContext) {
     });
 }
 
+/// Видимый фокус (P0 UI-аудита, пункт 1): Tab двигает фокус по остановкам,
+/// оболочка отслеживает ключ контрола в фокусе — ринг рисуется хелперами
+/// из того же флага (`focused_control_key`). Сущность Shell захватывается
+/// при создании окна (корень окна — обёртка `gpui_base::root::Root`).
+#[gpui_kit::test]
+fn tab_focus_tracked_for_visible_ring(cx: &mut TestAppContext) {
+    let facade = fixture_facade("focus-ring");
+    cx.update(gpui_kit::init);
+    let mut shell_entity: Option<gpui_kit::Entity<Shell>> = None;
+    let handle = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(1280.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let shell = cx.new(|cx| Shell::new(facade, window, cx));
+                shell_entity = Some(shell.clone());
+                shell
+            },
+        )
+        .expect("окно оболочки")
+        .0
+    });
+    let shell = shell_entity.expect("Shell создан при открытии окна");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let focused_key =
+            |cx: &gpui_kit::App| cx.read_entity(&shell, |shell, _| shell.focused_control_key());
+        // Старт: фокус не на известной остановке.
+        assert_eq!(focused_key(cx), None, "старт — фокуса нет");
+        // Tab-порядок = порядок в дереве: первая остановка — кнопка проекта
+        // в шапке; ключ отслежен и совпадает с фокусом AccessKit.
+        window.press("tab", cx);
+        window.render_frame(cx);
+        let first = focused_key(cx);
+        assert_eq!(
+            first.as_deref(),
+            Some("project-open"),
+            "первый Tab — кнопка проекта в шапке"
+        );
+        assert_eq!(
+            window.find("project-open").focused(),
+            Some(true),
+            "фокус действительно на кнопке проекта"
+        );
+        // Ещё Tab — следующая остановка шапки («Команды»).
+        window.press("tab", cx);
+        window.render_frame(cx);
+        let second = focused_key(cx);
+        assert_eq!(
+            second.as_deref(),
+            Some("command-open"),
+            "второй Tab — кнопка «Команды»"
+        );
+    });
+}
+
 /// Форма «Создать» живёт в обеих темах: переключение темы не ломает инпуты и статус.
 #[gpui_kit::test]
 fn create_form_renders_in_both_themes(cx: &mut TestAppContext) {
