@@ -2509,6 +2509,84 @@ fn ctrl_enter_submits_create_form(cx: &mut TestAppContext) {
     });
 }
 
+/// Разрыв №2 аудита 15.12: два быстрых submit — ОДНА задача в очереди.
+/// Повторная постановка той же формы (клик и Ctrl+Enter) — явный отказ
+/// «Задача уже в очереди — дубль не поставлен»; queue.json не растёт.
+/// Защита от дубля — `create::is_duplicate_waiting` (детерминированная,
+/// без таймеров: время-окно медленный второй клик не ловит).
+#[gpui_kit::test]
+fn create_double_submit_enqueues_one_task(cx: &mut TestAppContext) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("studio-ui-61b-{nanos}-dup"));
+    // Фикстура с предсказуемым корнем — чтобы проверить queue.json на диске.
+    std::fs::create_dir_all(root.join("data")).expect("временный каталог");
+    let settings = root.join("settings.json");
+    std::fs::write(
+        &settings,
+        serde_json::to_string_pretty(&serde_json::json!({ "AiRoot": root.to_string_lossy() }))
+            .expect("json"),
+    )
+    .expect("settings");
+    std::fs::write(root.join("data").join("recipes.json"), RECIPES).expect("recipes.json");
+    let facade = studio_api::read::open_app(&settings);
+
+    cx.update(gpui_kit::init);
+    let handle = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(1280.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
+        )
+        .expect("окно оболочки")
+        .0
+    });
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-topic", cx);
+        window.input("Коты", cx);
+        window.click("create-brief", cx);
+        window.input("Кот на подоконнике", cx);
+        // Первый submit — задача в очереди.
+        window.click("create-submit", cx);
+        window.render_frame(cx);
+        let status = window
+            .find("create-status")
+            .label()
+            .map(str::to_string)
+            .unwrap_or_default();
+        assert!(status.starts_with("QUEUED "), "первый submit: {status}");
+        // Второй быстрый submit той же формы — явный отказ, дубля нет.
+        window.click("create-submit", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("create-status").label(),
+            Some("Задача уже в очереди — дубль не поставлен"),
+            "второй submit — явный отказ"
+        );
+        // Ctrl+Enter — тот же путь и та же защита.
+        window.press("ctrl-enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("create-status").label(),
+            Some("Задача уже в очереди — дубль не поставлен"),
+            "Ctrl+Enter — тот же отказ"
+        );
+    });
+
+    // Реальный файл очереди фикстуры: ровно одна задача — дубль не поставлен.
+    let items = queue_items(&root);
+    assert_eq!(items.len(), 1, "два быстрых submit — одна задача");
+}
+
 // ── Tab-волна: полный Tab-проход по экранам, Shift+Tab, Ctrl+K/Ctrl+цифры, F5 ──
 
 /// Полный Tab-проход «Создать»: тема → кнопка генератора → бриф → параметры →

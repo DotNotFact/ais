@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use studio_api::{ApiError, QueueItem};
+use studio_api::{ApiError, KnownQueueStatus, QueueItem, QueueRow, QueueStatus};
 
 /// Полный набор опций рецептов (поле «options» recipes.json; C# Dashboard PAGES 1062–1069).
 ///
@@ -128,6 +128,34 @@ pub fn status_text(result: &Result<QueueItem, ApiError>) -> String {
         Ok(item) => format!("QUEUED {}", item.id),
         Err(err) => err.to_string(),
     }
+}
+
+/// Защита от дубля постановки (аудит 15.12, разрыв №2).
+///
+/// Если в очереди уже ЖДЁТ задача с теми же recipe/topic/text — повторная
+/// постановка (второй быстрый клик, Ctrl+Enter) — явный отказ, дубль в очередь
+/// не попадает. Готовые/ошибочные задачи дублем не считаются: владелец может
+/// намеренно поставить ту же задачу снова. Минимальное решение без таймеров и
+/// флага `submitting` (цена S аудита): отказ детерминирован и проверяется
+/// headless-тестом «два быстрых submit — одна задача»; время-окно (800 мс
+/// витрины app.js:1125–1130) дубль не ловит — медленный второй клик с тем же
+/// текстом всё равно дублировал бы задачу.
+#[must_use]
+pub fn is_duplicate_waiting(payload: &Map<String, Value>, rows: &[QueueRow]) -> bool {
+    let field = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_default()
+    };
+    let (recipe, topic, text) = (field("recipe"), field("topic"), field("text"));
+    rows.iter().any(|row| {
+        row.status == QueueStatus::Known(KnownQueueStatus::Waiting)
+            && row.payload.get("recipe").and_then(Value::as_str) == Some(recipe.as_str())
+            && row.payload.get("topic").and_then(Value::as_str) == Some(topic.as_str())
+            && row.payload.get("text").and_then(Value::as_str) == Some(text.as_str())
+    })
 }
 
 // ── Генератор промптов (A1-UI) ──
@@ -290,5 +318,89 @@ mod tests {
             status, "пустая идея: генератор промптов ждёт текст идеи",
             "ошибка дословна в статусе"
         );
+    }
+
+    /// Строка очереди фикстуры для защиты от дубля (разрыв №2 аудита 15.12).
+    fn row_fixture(status: QueueStatus, topic: &str, text: &str) -> QueueRow {
+        QueueRow {
+            id: "aaaa1111".to_string(),
+            position: 1,
+            status,
+            group: String::new(),
+            mode: "local".to_string(),
+            topic: topic.to_string(),
+            recipe_key: "photo".to_string(),
+            recipe_title: "Фото".to_string(),
+            eta: None,
+            vram: Vec::new(),
+            auto: false,
+            runnable: false,
+            expected_sec: None,
+            starts_in_sec: None,
+            left_sec: None,
+            stage_index: None,
+            stage: None,
+            percent: None,
+            total: None,
+            quiet_sec: None,
+            added: String::new(),
+            started: None,
+            finished: None,
+            error: None,
+            files: Vec::new(),
+            steps: Vec::new(),
+            work_dir: None,
+            payload: serde_json::json!({ "recipe": "photo", "topic": topic, "text": text }),
+        }
+    }
+
+    fn form_payload(topic: &str, text: &str) -> Map<String, Value> {
+        let mut p = Map::new();
+        p.insert("recipe".to_string(), Value::String("photo".to_string()));
+        p.insert("topic".to_string(), Value::String(topic.to_string()));
+        p.insert("text".to_string(), Value::String(text.to_string()));
+        p
+    }
+
+    #[test]
+    fn duplicate_waiting_blocks_resubmit() {
+        // Та же задача уже ждёт — повторная постановка дублем (явный отказ).
+        let rows = vec![row_fixture(
+            QueueStatus::Known(KnownQueueStatus::Waiting),
+            "Коты",
+            "Кот на подоконнике",
+        )];
+        assert!(
+            is_duplicate_waiting(&form_payload("Коты", "Кот на подоконнике"), &rows),
+            "ждущая та же задача — дубль"
+        );
+        // Другой текст — не дубль (владелец ставит разные задачи).
+        assert!(!is_duplicate_waiting(
+            &form_payload("Коты", "Собака в тумане"),
+            &rows
+        ));
+        // Пустая очередь — не дубль.
+        assert!(!is_duplicate_waiting(
+            &form_payload("Коты", "Кот на подоконнике"),
+            &[]
+        ));
+    }
+
+    #[test]
+    fn non_waiting_task_is_not_duplicate() {
+        // Готовая/ошибочная задача дублем НЕ считается: владелец может
+        // намеренно поставить ту же задачу снова.
+        for status in [
+            QueueStatus::Known(KnownQueueStatus::Done),
+            QueueStatus::Known(KnownQueueStatus::Error),
+            QueueStatus::Known(KnownQueueStatus::Cancelled),
+        ] {
+            let name = format!("{status:?}");
+            let rows = vec![row_fixture(status, "Коты", "Кот на подоконнике")];
+            assert!(
+                !is_duplicate_waiting(&form_payload("Коты", "Кот на подоконнике"), &rows),
+                "статус {name} — повторная постановка разрешена"
+            );
+        }
     }
 }

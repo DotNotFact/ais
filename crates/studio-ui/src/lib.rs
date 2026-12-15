@@ -2832,6 +2832,9 @@ impl Shell {
     }
 
     /// Постановка в очередь: значения из `InputState` → payload → фасад.
+    /// Защита от дубля (аудит 15.12, разрыв №2): если та же задача уже ждёт в
+    /// очереди — явный отказ, дубль не ставится (два быстрых клика / Ctrl+Enter
+    /// — одна задача в очереди).
     fn submit(&mut self, cx: &mut Context<Self>) {
         let mut params = BTreeMap::new();
         for key in self.selected_recipe_options() {
@@ -2846,7 +2849,13 @@ impl Shell {
             brief: self.brief_input.read(cx).value().to_string(),
             params,
         };
-        let result = self.facade.enqueue(&form.to_payload());
+        let payload = form.to_payload();
+        if create::is_duplicate_waiting(&payload, &self.facade.queue_snapshot().rows) {
+            self.create_status = SharedString::from("Задача уже в очереди — дубль не поставлен");
+            cx.notify();
+            return;
+        }
+        let result = self.facade.enqueue(&payload);
         self.create_status = SharedString::from(create::status_text(&result));
         cx.notify();
     }
