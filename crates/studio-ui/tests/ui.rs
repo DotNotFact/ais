@@ -744,6 +744,75 @@ fn queue_double_click_opens_inspector_sheet(cx: &mut TestAppContext) {
     });
 }
 
+/// Esc-стек оверлеев (P0 UI-аудита, пункт 2): Esc закрывает ВЕРХНИЙ слой —
+/// палитра поверх листа инспектора закрывается первым Esc, лист — вторым.
+/// Лист объявлен диалогом (role=dialog).
+#[gpui_kit::test]
+fn esc_closes_top_overlay_first(cx: &mut TestAppContext) {
+    let facade = fixture_facade("esc-stack");
+    enqueue_job(&facade, "Альфа");
+    cx.update(gpui_kit::init);
+    let handle = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(375.), px(700.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
+        )
+        .expect("узкое окно")
+        .0
+    });
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        // Двойной клик по строке — лист инспектора (узкое окно).
+        window.double_click("queue-row-0", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("inspector-sheet").is_empty(),
+            "лист открыт"
+        );
+        // Лист объявлен диалогом.
+        let dialogs = window.find_all_by_role(gpui_kit::Role::Dialog);
+        assert!(
+            dialogs.iter().any(|d| d.label() == Some("Инспектор")),
+            "лист с role=dialog: {:?}",
+            dialogs.iter().map(|d| d.label()).collect::<Vec<_>>()
+        );
+        // Палитра поверх листа.
+        window.press("ctrl-k", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("command-panel").is_empty(),
+            "палитра открыта поверх листа"
+        );
+        // Первый Esc — палитра (верх стека), лист остаётся.
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("command-panel").is_empty(),
+            "Esc закрыл палитру"
+        );
+        assert!(
+            !window.find_all("inspector-sheet").is_empty(),
+            "лист остался после первого Esc"
+        );
+        // Второй Esc — лист.
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("inspector-sheet").is_empty(),
+            "второй Esc закрыл лист"
+        );
+    });
+}
+
 /// Owner-кнопки очереди: ▶/⏸ всё, сдвиг и убрать карточку (Queue.cs
 /// Start/Pause/Move/Remove) — действия владельца в своём окне.
 #[gpui_kit::test]

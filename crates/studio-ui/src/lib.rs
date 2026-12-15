@@ -264,9 +264,22 @@ pub fn local_time_hms() -> String {
     format!("{hour:02}:{minute:02}:{second:02}")
 }
 
+/// Модальный оверлей (диалог): стек [`Shell::overlay_stack`] хранит порядок
+/// открытия, Esc закрывает верхний слой (P0 UI-аудита, пункт 2: стек оверлеев
+/// вместо независимых флагов).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Overlay {
+    /// Палитра команд (Ctrl+K).
+    Palette,
+    /// Лист инспектора (компактное и узкое окно).
+    InspectorSheet,
+}
+
 /// Оболочка окна: шапка, навигация, рабочая область, инспектор, статус-строка.
-/// Флаги — состояния слоёв окна (форма, лист, палитра, меню); один enum на четыре
-/// независимых слоя был бы ложной связью.
+///
+/// Флаги — состояния слоёв окна (форма, лист, палитра, меню); модальные слои
+/// живут стеком [`Overlay`]; один enum на четыре независимых слоя был бы
+/// ложной связью.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Shell {
     tab: Tab,
@@ -303,15 +316,13 @@ pub struct Shell {
     queue_group: Option<String>,
     /// Форма параметров раскрыта (UIX §4.1: «Изменить» на месте, без модальных окон).
     show_params: bool,
-    /// Инспектор открыт листом (компактное и узкое окно).
-    inspector_open: bool,
+    /// Стек модальных оверлеев (низ — первый открытый): Esc закрывает верхний.
+    overlay_stack: Vec<Overlay>,
     /// Навигация свёрнута в рейл вручную (v6 кнопка в шапке); на Compact
     /// рейл и так по брейкпоинту — флаг действует только на Wide.
     nav_collapsed: bool,
     /// Инспектор скрыт вручную на Wide (v6 кнопка в шапке).
     inspector_hidden: bool,
-    /// Палитра команд открыта (Ctrl+K).
-    palette_open: bool,
     palette_input: Entity<InputState>,
     /// Клавиатурный выбор команды палитры (↑↓ + Enter): индекс в текущем
     /// отфильтрованном списке; ввод текста сбрасывает его на первую команду.
@@ -444,10 +455,9 @@ impl Shell {
             selected_row: None,
             queue_group: None,
             show_params: true,
-            inspector_open: false,
+            overlay_stack: Vec::new(),
             nav_collapsed: false,
             inspector_hidden: false,
-            palette_open: false,
             palette_input: cx.new(|cx| InputState::new(window, cx)),
             palette_selected: 0,
             toast,
@@ -564,7 +574,7 @@ impl Shell {
 
     /// Открыть палитру команд и отдать ей фокус.
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette_open = true;
+        self.push_overlay(Overlay::Palette);
         self.palette_selected = 0;
         let handle = self.palette_input.read(cx).focus_handle(cx);
         handle.focus(window, cx);
@@ -573,9 +583,52 @@ impl Shell {
 
     /// Закрыть палитру; фокус возвращается на раздел-источник (UIX §5).
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette_open = false;
+        self.overlay_stack
+            .retain(|overlay| *overlay != Overlay::Palette);
         let index = self.tab_index();
         self.tab_focus[index].focus(window, cx);
+        cx.notify();
+    }
+
+    /// Оверлей открыт (лежит в стеке).
+    fn overlay_open(&self, overlay: Overlay) -> bool {
+        self.overlay_stack.contains(&overlay)
+    }
+
+    /// Открыть оверлей: на вершину стека (повторный push того же слоя — no-op).
+    fn push_overlay(&mut self, overlay: Overlay) {
+        if !self.overlay_stack.contains(&overlay) {
+            self.overlay_stack.push(overlay);
+        }
+    }
+
+    /// Esc: закрыть ВЕРХНИЙ оверлей стека (P0 UI-аудита, пункт 2). Фокус
+    /// возвращается на источник: палитра — на раздел, лист — на кнопку,
+    /// которая его открыла (хэндл жив в пуле `dyn_focus`).
+    fn close_top_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.overlay_stack.pop() {
+            Some(Overlay::Palette) => {
+                let index = self.tab_index();
+                self.tab_focus[index].focus(window, cx);
+            }
+            Some(Overlay::InspectorSheet) => {
+                if let Some(handle) = self.dyn_focus.borrow().get("inspector-open") {
+                    handle.focus(window, cx);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Закрыть лист инспектора (кнопка «Закрыть» и Esc): фокус — на кнопку
+    /// «Что будет использовано», если она есть в кадре (компактное окно).
+    fn close_inspector_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_stack
+            .retain(|overlay| *overlay != Overlay::InspectorSheet);
+        if let Some(handle) = self.dyn_focus.borrow().get("inspector-open") {
+            handle.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -587,7 +640,7 @@ impl Shell {
         if event.keystroke.modifiers.control {
             if key == "k" {
                 // Ctrl+K - переключатель: открыть или закрыть (P0 UI-аудита).
-                if self.palette_open {
+                if self.overlay_open(Overlay::Palette) {
                     self.close_palette(window, cx);
                 } else {
                     self.open_palette(window, cx);
@@ -626,7 +679,7 @@ impl Shell {
         // Клавиатурный выбор команды палитры: ↑↓ двигают выбор (кламп),
         // Enter выполняет, прочие клавиши (печать фильтра) сбрасывают
         // выбор на первую команду. Esc — общий блок ниже.
-        if self.palette_open {
+        if self.overlay_open(Overlay::Palette) {
             let query = self.palette_input.read(cx).value().to_string();
             let found = command::filter(&query);
             match key {
@@ -700,13 +753,9 @@ impl Shell {
                 return;
             }
         }
-        if key == "escape" {
-            if self.palette_open {
-                self.close_palette(window, cx);
-            } else if self.inspector_open {
-                self.inspector_open = false;
-                cx.notify();
-            }
+        // Esc-стек оверлеев (P0 UI-аудита, пункт 2): закрывается верхний слой.
+        if key == "escape" && !self.overlay_stack.is_empty() {
+            self.close_top_overlay(window, cx);
         }
     }
 
@@ -716,7 +765,8 @@ impl Shell {
             Action::Go(tab) => self.tab = tab,
             Action::ToggleTheme => self.toggle_theme(),
         }
-        self.palette_open = false;
+        self.overlay_stack
+            .retain(|overlay| *overlay != Overlay::Palette);
         let index = self.tab_index();
         self.tab_focus[index].focus(window, cx);
         cx.notify();
@@ -1469,9 +1519,13 @@ impl Shell {
                 false,
                 &self.alloc_focus(cx, "inspector-open"),
                 cx,
-                |this, _, cx| {
-                    this.inspector_open = !this.inspector_open;
-                    cx.notify();
+                |this, window, cx| {
+                    if this.overlay_open(Overlay::InspectorSheet) {
+                        this.close_inspector_sheet(window, cx);
+                    } else {
+                        this.push_overlay(Overlay::InspectorSheet);
+                        cx.notify();
+                    }
                 },
             )));
         }
@@ -2760,7 +2814,7 @@ impl Shell {
                 cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
                     if event.click_count >= 2 {
                         this.selected_row = Some(id.clone());
-                        this.inspector_open = true;
+                        this.push_overlay(Overlay::InspectorSheet);
                         cx.notify();
                     }
                 })
@@ -5344,10 +5398,13 @@ impl Shell {
     }
 
     /// Инспектор листом поверх контента (компактное и узкое окно).
+    /// Модальный слой: `role=dialog` + Esc-стек (P0 UI-аудита, пункт 2).
     fn inspector_sheet(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         div()
             .id("inspector-sheet")
+            .role(gpui_kit::Role::Dialog)
             .test_support()
+            .aria_label("Инспектор")
             .absolute()
             .top(px(layout::HEADER_PX))
             .right(px(0.))
@@ -5380,9 +5437,8 @@ impl Shell {
                         false,
                         &self.alloc_focus(cx, "inspector-close"),
                         cx,
-                        |this, _, cx| {
-                            this.inspector_open = false;
-                            cx.notify();
+                        |this, window, cx| {
+                            this.close_inspector_sheet(window, cx);
                         },
                     )),
             )
@@ -5697,11 +5753,14 @@ impl Render for Shell {
             root = root.child(self.bottom_nav(palette, cx));
         }
         root = root.child(self.status_bar(palette, bp));
-        if self.palette_open {
-            root = root.child(self.command_palette(palette, cx));
-        }
-        if self.inspector_open && !bp.shows_inspector() {
+        // Оверлеи: лист ниже палитры (палитра под лист не открывается — лист
+        // и кнопка под ней накрыты оверлеем палитры; порядок кадра = порядок
+        // стека на практике).
+        if self.overlay_open(Overlay::InspectorSheet) && !bp.shows_inspector() {
             root = root.child(self.inspector_sheet(palette, cx));
+        }
+        if self.overlay_open(Overlay::Palette) {
+            root = root.child(self.command_palette(palette, cx));
         }
         root
     }
