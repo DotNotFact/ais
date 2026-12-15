@@ -2855,3 +2855,242 @@ fn pending_ask_banner_visible_and_deny_resolves(cx: &mut TestAppContext) {
         "guard зафиксировал отказ владельца"
     );
 }
+
+// ── Пошаговый диалог-интервью (BACKLOG §2, скилл harness-interview) ──
+
+/// Окно с фасадом из заданного корня фикстуры и высокой рабочей области:
+/// панель harness (кнопка «Интервью») стоит после формы, клики дотягиваются
+/// без скролла (образец `harness_panel_builds_and_applies`).
+fn open_interview_shell(cx: &TestAppContext, root: &std::path::Path) -> gpui_kit::AnyWindowHandle {
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(1280.), px(2200.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
+        )
+        .expect("окно оболочки")
+        .0
+    })
+}
+
+/// Файл состояния диалога фикстуры (`data\interview.json`).
+fn interview_state_file(root: &std::path::Path) -> Value {
+    let path = root.join("data").join("interview.json");
+    let text = std::fs::read_to_string(&path).expect("interview.json существует");
+    serde_json::from_str(&text).expect("interview.json — валидный JSON")
+}
+
+/// Открыть диалог, ответить на первый вопрос и перейти дальше (Enter):
+/// вопрос меняется, ответ записан в файл состояния (open=true).
+#[gpui_kit::test]
+fn interview_opens_and_answers_question(cx: &mut TestAppContext) {
+    let root = fixture_root("interview-open");
+    let handle = open_interview_shell(cx, &root);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find_all("interview-panel").is_empty(),
+            "до клика диалога нет"
+        );
+        // Кнопка «Интервью» в панели harness открывает диалог.
+        window.click("harness-interview", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("interview-panel").is_empty(),
+            "диалог открыт"
+        );
+        // Роль диалога (как у палитры/просмотрщика).
+        let dialogs = window.find_all_by_role(gpui_kit::Role::Dialog);
+        assert!(
+            dialogs.iter().any(|d| d.label() == Some("Интервью")),
+            "панель с role=dialog: {:?}",
+            dialogs.iter().map(|d| d.label()).collect::<Vec<_>>()
+        );
+        // Первый вопрос — общий блок банка скилла.
+        assert_eq!(
+            window.find("interview-question").label(),
+            Some("Что ты делаешь?")
+        );
+        // Ответ + Enter — следующий вопрос.
+        window.click("interview-answer", cx);
+        window.input("десктоп", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("interview-question").label(),
+            Some("Кто пользователь?"),
+            "Enter перевёл на следующий вопрос"
+        );
+    });
+    // Состояние в файле: диалог открыт, ответ записан.
+    let state = interview_state_file(&root);
+    assert_eq!(
+        state["open"],
+        Value::Bool(true),
+        "диалог открыт (open=true)"
+    );
+    assert_eq!(
+        state["answers"]["purpose"],
+        Value::String("десктоп".into()),
+        "ответ записан в файл"
+    );
+}
+
+/// «Назад» возвращает на предыдущий вопрос (ответ сохраняется), «Пропустить»
+/// уходит дальше и ответ не записывает (уйдёт в «неизвестно»).
+#[gpui_kit::test]
+fn interview_back_and_skip(cx: &mut TestAppContext) {
+    let root = fixture_root("interview-back-skip");
+    let handle = open_interview_shell(cx, &root);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("harness-interview", cx);
+        window.render_frame(cx);
+        // Ответ на первый вопрос + Enter → второй.
+        window.click("interview-answer", cx);
+        window.input("десктоп", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("interview-question").label(),
+            Some("Кто пользователь?")
+        );
+        // «Назад» — первый вопрос.
+        window.click("interview-back", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("interview-question").label(),
+            Some("Что ты делаешь?"),
+            "«Назад» вернул на первый вопрос"
+        );
+        // Ответ первого вопроса записан (состояние в файле).
+        let state = interview_state_file(&root);
+        assert_eq!(state["answers"]["purpose"], Value::String("десктоп".into()));
+        // «Пропустить» — следующий вопрос, ответ не записан.
+        window.click("interview-skip", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("interview-question").label(),
+            Some("Кто пользователь?"),
+            "«Пропустить» перевёл дальше"
+        );
+        let state = interview_state_file(&root);
+        assert!(
+            state["answers"].get("purpose").is_none(),
+            "пропуск — ответ не записан (в «неизвестно»)"
+        );
+    });
+}
+
+/// «Завершить»: диалог закрыт, бриф собран из ответов и виден в панели
+/// harness (переписчик в тесте недоступен — честный статус, бриф на месте),
+/// состояние — open=false (интервью завершено).
+#[gpui_kit::test]
+fn interview_finish_produces_brief(cx: &mut TestAppContext) {
+    let root = fixture_root("interview-finish");
+    let handle = open_interview_shell(cx, &root);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("harness-interview", cx);
+        window.render_frame(cx);
+        // Ответ на первый вопрос, затем «Завершить».
+        window.click("interview-answer", cx);
+        window.input("десктоп", cx);
+        window.click("interview-finish", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("interview-panel").is_empty(),
+            "диалог закрыт после «Завершить»"
+        );
+        // Бриф виден в панели harness: режим + ответ владельца.
+        let rewritten = window
+            .find("harness-rewritten")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            rewritten.contains("Режим: plan"),
+            "бриф содержит режим: {rewritten}"
+        );
+        assert!(
+            rewritten.contains("Что ты делаешь? десктоп"),
+            "бриф содержит ответ: {rewritten}"
+        );
+        assert!(
+            rewritten.contains("неизвестно"),
+            "без ответа — «неизвестно»: {rewritten}"
+        );
+    });
+    // Интервью завершено: open=false.
+    let state = interview_state_file(&root);
+    assert_eq!(state["open"], Value::Bool(false), "завершено — open=false");
+}
+
+/// Esc закрывает диалог (верхний слой стека); прерванный диалог помечен
+/// open=true — восстановление при следующем запуске.
+#[gpui_kit::test]
+fn interview_esc_closes_and_marks_interrupted(cx: &mut TestAppContext) {
+    let root = fixture_root("interview-esc");
+    let handle = open_interview_shell(cx, &root);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("harness-interview", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("interview-panel").is_empty(),
+            "диалог открыт"
+        );
+        // Esc — закрыть (верхний слой стека оверлеев).
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("interview-panel").is_empty(),
+            "Esc закрыл диалог"
+        );
+    });
+    // Прерванный диалог — open=true (восстановится при следующем запуске).
+    let state = interview_state_file(&root);
+    assert_eq!(
+        state["open"],
+        Value::Bool(true),
+        "прерванный диалог — open=true"
+    );
+}
+
+/// Прерванный диалог восстанавливается при следующем запуске: состояние из
+/// файла (режим/индекс/ответы) — диалог открыт без клика, на своём вопросе.
+#[gpui_kit::test]
+fn interview_restores_interrupted_dialog(cx: &mut TestAppContext) {
+    let root = fixture_root("interview-restore");
+    // Состояние прошлого запуска: диалог прерван на режиме «фича», вопрос 2.
+    let state = serde_json::json!({
+        "open": true,
+        "mode": "feature",
+        "index": 1,
+        "answers": { "purpose": "десктоп" }
+    });
+    std::fs::write(root.join("data").join("interview.json"), state.to_string())
+        .expect("interview.json");
+    let handle = open_interview_shell(cx, &root);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("interview-panel").is_empty(),
+            "прерванный диалог восстановлен без клика"
+        );
+        // Режим «фича», индекс 1 → второй вопрос общего блока.
+        assert_eq!(
+            window.find("interview-question").label(),
+            Some("Кто пользователь?"),
+            "восстановлен на своём вопросе (режим фича, индекс 1)"
+        );
+    });
+}

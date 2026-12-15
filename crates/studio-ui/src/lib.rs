@@ -2348,6 +2348,7 @@ impl Shell {
                 div()
                     .id("harness-rewritten")
                     .test_support()
+                    .aria_label(self.harness_rewritten.clone())
                     .text_size(font(1))
                     .text_color(gpui_color(palette.text))
                     .child(self.harness_rewritten.clone()),
@@ -6336,6 +6337,7 @@ impl Shell {
                 div()
                     .id("interview-question")
                     .test_support()
+                    .aria_label(question.text)
                     .text_size(font(2))
                     .child(question.text),
             )
