@@ -32,6 +32,35 @@ pub enum QueueError {
     /// Ошибка сериализации при сохранении (теоретически невозможна для Value).
     #[error("queue.json битый и .bak не спас: {reason}")]
     Corrupt { reason: String },
+
+    /// Замок записи очереди занят другим процессом (AIS-10, plans/08 шаг 1): запись НЕ
+    /// выполнена. Явная ошибка (правило `state-owner.md`: тихий no-op запрещён) —
+    /// дождись освобождения замка.
+    #[error(
+        "замок записи очереди занят (процесс {holder_pid}, захват {since}) — запись не выполнена; дождись освобождения"
+    )]
+    Locked {
+        /// PID процесса, держащего замок.
+        holder_pid: u32,
+        /// Время захвата lock-файла (ISO UTC).
+        since: String,
+    },
+}
+
+impl QueueError {
+    /// Ошибка файлового замка становится явной ошибкой очереди: Busy →
+    /// [`QueueError::Locked`], IO → [`QueueError::Io`].
+    fn from_lock(e: studio_core::filelock::LockError) -> Self {
+        match e {
+            studio_core::filelock::LockError::Busy {
+                holder_pid, since, ..
+            } => Self::Locked { holder_pid, since },
+            studio_core::filelock::LockError::Io { path, reason } => Self::Io {
+                path,
+                source: std::io::Error::other(reason),
+            },
+        }
+    }
 }
 
 /// Результат восстановления Job из payload (аналог C# `(Job? Job, string? Error)`, Queue.cs:73).
@@ -89,6 +118,19 @@ impl JobQueue {
     #[must_use]
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// Журнал пересозданий протухших замков (AIS-10): `logs\` студии — брат-сосед каталога
+    /// очереди (`data\queue\queue.json` → `data\logs\filelock.log`). Фолбэк (нет брата —
+    /// файл в корне/одиночный путь): рядом с файлом.
+    fn filelock_journal(&self) -> PathBuf {
+        if let Some(data_dir) = self.file.parent().and_then(Path::parent) {
+            return data_dir.join("logs").join("filelock.log");
+        }
+        if let Some(dir) = self.file.parent() {
+            return dir.join("filelock.log");
+        }
+        PathBuf::from("filelock.log")
     }
 
     /// ▶ «Запустить всё»: идут все ждущие задачи по порядку (Queue.cs:68–69).
@@ -313,6 +355,10 @@ impl JobQueue {
     /// Запись под уже удержанным замком: мутация + save + откат — одна критическая секция,
     /// иначе между Err(save) и откатом другой поток успевает записать свою правку, и откат
     /// топчет уже сохранённое состояние (ревью волны 4, MAJOR-гонка).
+    ///
+    /// AIS-10: запись защищена ещё и межпроцессным замком (`<queue.json>.lock`,
+    /// [`studio_core::filelock`]) — занятой замок → [`QueueError::Locked`], запись не
+    /// выполняется.
     fn save_locked(&self, inner: &Inner) -> Result<(), QueueError> {
         let items: Vec<Value> = inner.items.iter().map(QueueItem::to_json).collect();
         let doc = serde_json::json!({ "running": false, "runningGroups": [], "items": items });
@@ -338,6 +384,17 @@ impl JobQueue {
         if let Some(parent) = self.file.parent() {
             let _ = fs::create_dir_all(parent);
         }
+
+        // AIS-10 (plans/08 шаг 1): межпроцессный замок записи queue.json — один
+        // процесс-владелец; повторный захват занятого замка — явная ошибка
+        // [`QueueError::Locked`] (правило `state-owner.md`: тихий no-op запрещён).
+        // Внутрипроцессный мьютекс (MINOR-1) уже удерживается — порядок замков
+        // согласован (мьютекс → файловый), дедлока нет. Замок берётся ПОСЛЕ создания
+        // каталога: lock-файл живёт рядом с целью, каталог обязан существовать.
+        let _file_lock =
+            studio_core::filelock::FileLock::acquire(&self.file, &self.filelock_journal())
+                .map_err(QueueError::from_lock)?;
+
         let tmp = tmp_path(&self.file);
         // 1. Пишем временный файл ЦЕЛИКОМ (Queue.cs:120–121 WriteAllText(tmp)).
         if let Err(e) = fs::write(&tmp, &text) {

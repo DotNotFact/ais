@@ -6,6 +6,30 @@
 ## [Unreleased]
 
 ### Изменено
+- **Один владелец `queue.json`/`settings.json`: межпроцессный замок записи (AIS-10, plans/08 шаг 1, срез 1)** (15.12.2026).
+  ```diff
+  ~ Settings::save / JobQueue::save_locked — запись без межпроцессного замка (внутрипроцессный
+  ~   мьютекс очереди / без замка у настроек): второй процесс (демон + окно/CLI) перезаписывает
+  ~   файл, данные теряются молча — «два владельца» из аудита (plans/08 §1)
+  + studio_core::filelock — lock-файл `<file>.lock` (PID + время захвата, create_new/O_EXCL):
+  +   повторный захват занятого замка — явная ошибка (SettingsError::Locked / QueueError::Locked),
+  +   не тихий no-op; протухший замок от мёртвого PID — пересоздание с записью в журнал
+  +   (data\logs\filelock.log, append-only); write_locked — запись под замком атомарна
+  +   (write-temp + rename)
+  ```
+  Инструкция владельца (13.12, `ses_d94990e50ffe`): «один владелец queue.json и settings.json,
+  файловый замок»; правило `personal-wiki rules\state-owner.md`: один владелец состояния + замок,
+  заглушка-но-op запрещена. Живость PID — `tasklist` (без новых зависимостей: std живости
+  процесса не даёт; fail-closed — живость проверить не удалось → замок считается занятым).
+  Фасады пишут под замком СВОИМИ схемами (с `.bak` — паритет C#); журнал пересозданий —
+  `data\logs\filelock.log`. Тесты написаны ДО кода (правило владельца): красный прогон
+  «unresolved import filelock» зафиксирован; сами тесты — срез 2. Loader не тронут.
+  Scope: studio-core + studio-queue. Files: `crates/studio-core/src/{filelock,settings,lib}.rs`,
+  `crates/studio-queue/src/queue.rs`, `crates/studio-core/AGENTS.md`,
+  `crates/studio-queue/AGENTS.md`, `docs/decisions.md`, `CHANGELOG.md`.
+  Refs: `istok-pack/ais-pack-archive/plans/08-rust-only-migration.md` §5 шаг 1,
+  `istok-pack/reports/opencode-mismatch-review.md` №6, `D:\personal-wiki\rules\state-owner.md`.
+  Commit: — (см. git log).
 - **Окно GPUI доведено до дизайн-витрины v6; бренд «ais»** (13.12.2026). Шрифт: Fira Code (VF, OFL) вшит ассетом `crates/studio-ui/assets/fonts/` и зарегистрирован при старте — раньше токен `FONT_FAMILY` нигде не применялся, окно рендерилось системным sans. Бренд: логотип, заголовок окна, кикеры `ais / NO. 04`, видимые строки CLI/API/MCP/ACP и `serverInfo.name` — «ais» (бинарь `aistudio-rs.exe` не переименован, папка workflows «AI Studio» на диске оставлена по паритету C#). Шапка: проект-кнопка «Общий ▾» (цикл по проектам фасада), `NO. 04 · RUST GPUI`, порядок Команды→инспектор→рейл→тема, PillSwitch по витрине (куб слева в тёмной). Экраны: «Создать» — сетка `.cr-grid` (панель рецептов карточками с пиксель-иконкой по kind и бейджем лицензии, textarea брифа, центрированная постановка); «Очередь» — панель задач, однострочные строки, деталь «{вид} · {тема}»; «Результаты» — группы-папки по теме и чинённая карточка (кнопки поверх имени устранены); «Сравнить» — две колонки список/деталь; «Хочу» — панель-список с пиксель-чекбоксами; «Настройки» — панели групп; «Что работает» — панели ПК/движков с подзаголовком-сводкой. Инспектор: строки рецепта по витрине на всех разделах + секция «СОСТОЯНИЕ» с живыми местными часами. Loader не тронут. Tab в Textarea брифа перевязан экшенами FocusNextField/FocusPrevField (контекст «Input»: IndentInline редактора не должен запирать Tab-порядок формы).
   Scope: studio-ui (+ бренд-строки studio-api/cli/core/proc). Files: `crates/studio-ui/src/{lib,chrome,app}.rs`, `crates/studio-ui/assets/fonts/`, `crates/studio-api/src/{acp,engine,health,mcp,read}.rs`, `crates/studio-api/src/http/{client,error}.rs`, `crates/studio-cli/src/{ask,harness,lab,make,selftest}.rs`, `crates/studio-core/src/build_job.rs`, `crates/studio-proc/src/classify.rs`, `harness/e2e-phase7.ps1`, `DESIGN.md`, `docs/decisions.md`. Refs: дизайн-витрина v6 (`docs/reviews/design-v6`), скилл pixel-style. Commit: — (см. git log).
 - **Нейтральность к именованным проектам: scrub упоминаний и удаление селектора из шапки** (13.12.2026). Seed-проект с именем конкретного внешнего проекта заменён нейтральным brand (id/name/topicMatch; тесты переведены на него, фикстура projects.json синхронна, паритет C# seed осознанно разойдён); роли классификатора переименованы в LegacyQueue/LegacyMenu; project-чип и меню проектов удалены из header окна (внутренний контекст выбранного проекта для создания/инспектора сохранён), поле `project` и `project_name()` удалены как мёртвые; остальные упоминания в коде/доках/тестах заменены нейтральными формулировками. `git grep -i` по репозиторию — 0 совпадений.

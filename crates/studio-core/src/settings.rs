@@ -58,6 +58,19 @@ pub enum SettingsError {
     #[error("путь к settings.json не задан — загрузите настройки через Settings::load(path)")]
     NoFilePath,
 
+    /// Замок записи settings.json занят другим процессом (AIS-10, plans/08 шаг 1): запись
+    /// НЕ выполнена. Явная ошибка (правило `state-owner.md`: тихий no-op запрещён) —
+    /// повтори после освобождения замка.
+    #[error(
+        "замок записи settings.json занят (процесс {holder_pid}, захват {since}) — запись не выполнена; повтори после освобождения"
+    )]
+    Locked {
+        /// PID процесса, держащего замок.
+        holder_pid: u32,
+        /// Время захвата lock-файла (ISO UTC).
+        since: String,
+    },
+
     /// Поле, редактируемое из UI (задача 6.4b), не прошло валидацию: значение
     /// НЕ записано ни в память, ни на диск. Сообщение — «что случилось + что сделать».
     #[error("настройка «{field}» недопустима: {value} — {hint}")]
@@ -69,6 +82,19 @@ pub enum SettingsError {
         /// Что допустимо вместо этого.
         hint: String,
     },
+}
+
+impl From<crate::filelock::LockError> for SettingsError {
+    /// Ошибка замка становится явной ошибкой настроек: Busy → [`SettingsError::Locked`]
+    /// (запись не выполнена), IO → [`SettingsError::Write`].
+    fn from(e: crate::filelock::LockError) -> Self {
+        match e {
+            crate::filelock::LockError::Busy {
+                holder_pid, since, ..
+            } => Self::Locked { holder_pid, since },
+            crate::filelock::LockError::Io { path, reason } => Self::Write { path, reason },
+        }
+    }
 }
 
 /// Допустимый диапазон «Вариантов по умолчанию» для правки из окна (6.4b):
@@ -631,6 +657,9 @@ impl Settings {
 
     /// Записать настройки на диск (C# `Settings.Save()`, Settings.cs:71–82).
     ///
+    /// Под межпроцессным замком записи (AIS-10, plans/08 шаг 1): занятой замок →
+    /// [`SettingsError::Locked`], запись не выполняется (правило `state-owner.md`).
+    ///
     /// Атомарно: `.tmp` ЦЕЛИКОМ (имя уникально на процесс — Settings.cs:73–74: «окно и CLI не
     /// пишут в один .tmp одновременно») → основной → `.bak` → `.tmp` → основной. Отклонение
     /// от C# `File.Replace` (Settings.cs:78): в std его нет — два rename, та же схема, что в save studio-queue:
@@ -648,12 +677,19 @@ impl Settings {
     /// [`SettingsError::NoFilePath`] — путь не задан (его ставит [`Settings::load`]);
     /// [`SettingsError::Serialize`] — настройки не сериализуются (NaN/Infinity в памяти);
     /// [`SettingsError::Write`] — ошибка диска/файла; временный файл при этом удаляется
-    /// (C# Settings.cs:81).
+    /// (C# Settings.cs:81); [`SettingsError::Locked`] — замок записи занят другим процессом
+    /// (AIS-10): запись не выполнена.
     pub fn save(&self) -> Result<(), SettingsError> {
         let Some(file) = self.file_path.as_deref() else {
             return Err(SettingsError::NoFilePath);
         };
         let text = self.to_file_text()?;
+        // AIS-10 (plans/08 шаг 1): межпроцессный замок записи — settings.json пишет один
+        // процесс-владелец; повторный захват занятого замка — явная ошибка
+        // [`SettingsError::Locked`] (правило `state-owner.md`: тихий no-op запрещён).
+        // Замок держится до конца записи; журнал пересозданий протухших замков —
+        // [`Settings::filelock_journal`].
+        let _lock = crate::filelock::FileLock::acquire(file, &self.filelock_journal())?;
         // C# Settings.cs:74: FilePath + "." + Environment.ProcessId + ".tmp".
         let tmp = PathBuf::from(format!(
             "{}.{}.tmp",
@@ -666,6 +702,12 @@ impl Settings {
             let _ = fs::remove_file(&tmp);
         }
         result
+    }
+
+    /// Журнал пересозданий протухших замков — `logs\filelock.log` студии (`data\logs`):
+    /// логовая зона студии, а не корень данных (правило 11 `D:\AI\AGENTS.md`).
+    fn filelock_journal(&self) -> PathBuf {
+        self.log_dir().join("filelock.log")
     }
 
     /// Создать каталоги `logs` и `runs` (C# Settings.cs:120–121 — внутри `Load`).

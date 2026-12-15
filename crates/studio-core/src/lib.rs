@@ -32,6 +32,7 @@
 pub mod budget;
 pub mod build_job;
 pub mod dict;
+pub mod filelock;
 pub mod graph;
 pub mod harness;
 pub mod keep;
