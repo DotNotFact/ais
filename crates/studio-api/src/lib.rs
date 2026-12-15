@@ -61,11 +61,13 @@ pub mod film;
 pub mod guard;
 pub mod health;
 pub mod http;
+pub mod interview;
 pub mod mcp;
 pub mod read;
 pub mod wishlist;
 pub mod worker;
 
+pub use interview::InterviewState;
 pub use wishlist::{WishError, WishItem, Wishlist};
 pub use worker::{EngineSink, SinkOutput, Step, Worker, WorkerError};
 

@@ -555,6 +555,10 @@ pub struct ReadFacade {
     dict_gate: std::sync::Mutex<()>,
     /// Замок уборки Keep (Keep.cs:23 `Gate`): Set ждёт конца автоуборки.
     keep_gate: std::sync::Mutex<()>,
+    /// Замок состояния диалога-интервью (`data\interview.json`): чтение и
+    /// запись под одним замком фасада (образец `keep_gate`; состояние живёт в
+    /// файлах — правило state-owner).
+    interview_gate: std::sync::Mutex<()>,
     /// Кэш плана Keep на 10 с (Keep.cs:160–172): (момент, `ai_root`, план).
     keep_plan_cache: std::sync::Mutex<Option<KeepPlanCacheEntry>>,
     /// Кэш Eta.PerVariant на 1 минуту: (момент, рецепт → медиана секунд на вариант).
@@ -954,6 +958,7 @@ impl ReadFacade {
             review_gate: std::sync::Mutex::new(()),
             dict_gate: std::sync::Mutex::new(()),
             keep_gate: std::sync::Mutex::new(()),
+            interview_gate: std::sync::Mutex::new(()),
             keep_plan_cache: std::sync::Mutex::new(None),
             eta_cache: std::sync::Mutex::new(None),
             live_progress: Arc::new(std::sync::Mutex::new(crate::worker::LiveProgress::default())),
@@ -1938,6 +1943,68 @@ impl ReadFacade {
         if let Ok(mut cache) = self.keep_plan_cache.lock() {
             *cache = None;
         }
+        Ok(())
+    }
+
+    // ── Состояние диалога-интервью (`data\interview.json`, BACKLOG §2) ──
+
+    /// Путь файла состояния диалога-интервью (папка данных студии).
+    fn interview_file_path(&self) -> PathBuf {
+        self.settings_lock().data_dir().join("interview.json")
+    }
+
+    /// Состояние диалога-интервью: прерванный диалог восстанавливается при
+    /// следующем запуске (правило «состояние живёт в файлах», state-owner).
+    ///
+    /// Отсутствующий файл — дефолт (диалог закрыт). Битый/не-объект — копия
+    /// `.bad` и явный отказ (образец keep.json: молчаливый дефолт запрещён,
+    /// если отказ небезопасен).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Dict`] — `data\interview.json` не читается или не объект.
+    pub fn interview_state(&self) -> Result<crate::interview::InterviewState, ApiError> {
+        let _gate = self
+            .interview_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = self.interview_file_path();
+        if !path.exists() {
+            return Ok(crate::interview::InterviewState::default());
+        }
+        let text = read_shared_retry(&path);
+        let state: crate::interview::InterviewState =
+            serde_json::from_str(&text).map_err(|err| {
+                let _ = std::fs::copy(&path, format!("{}.bad", path.display()));
+                ApiError::Dict(format!(
+                    "data\\interview.json не читается ({err}); копия — interview.json.bad, \
+                     диалог не восстановлен"
+                ))
+            })?;
+        Ok(state)
+    }
+
+    /// Сохранить состояние диалога-интервью (атомарно: tmp + rename).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Queue`] — ошибка диска записи `data\interview.json`.
+    pub fn interview_save(&self, state: &crate::interview::InterviewState) -> Result<(), ApiError> {
+        let _gate = self
+            .interview_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = self.interview_file_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| queue_io(parent, e))?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let text = serde_json::to_string_pretty(state).unwrap_or_default();
+        std::fs::write(&tmp, text).map_err(|e| queue_io(&tmp, e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            queue_io(&path, e)
+        })?;
         Ok(())
     }
 
@@ -8613,6 +8680,54 @@ mod tests {
         assert!(voice_sample.exists(), "защищённый образец остался");
         let trash_dir = out.join("_trash-auto");
         assert!(trash_dir.exists(), "_trash-auto создана");
+    }
+
+    /// Состояние диалога-интервью живёт в файле (`data\interview.json`):
+    /// отсутствующий файл — дефолт, запись переживает чтение (восстановление
+    /// прерванного диалога — правило state-owner).
+    #[test]
+    fn interview_state_roundtrips_through_file() {
+        let f = Fixture::new("interview");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        // Файла нет — дефолт (диалог закрыт), без ошибки.
+        let state = facade.interview_state().expect("дефолт без файла");
+        assert!(!state.open);
+        assert_eq!(state.mode, "plan");
+        // Запись → чтение кругом.
+        let mut answers = std::collections::BTreeMap::new();
+        answers.insert("purpose".to_string(), "десктоп".to_string());
+        let saved = crate::interview::InterviewState {
+            open: true,
+            mode: "feature".to_string(),
+            index: 2,
+            answers,
+        };
+        facade.interview_save(&saved).expect("сохраняется");
+        let path = f.settings.data_dir().join("interview.json");
+        assert!(path.exists(), "interview.json на диске");
+        let loaded = facade.interview_state().expect("читается");
+        assert_eq!(loaded, saved, "состояние кругом не меняется");
+    }
+
+    /// Битый `interview.json` — копия `.bad` и явный отказ (молчаливый дефолт
+    /// запрещён, если отказ небезопасен; образец keep.json).
+    #[test]
+    fn interview_corrupt_file_is_bad_copy_and_refusal() {
+        let f = Fixture::new("interview-bad");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let path = f.settings.data_dir().join("interview.json");
+        std::fs::write(&path, b"{ not json").expect("битый файл");
+        let err = facade.interview_state().expect_err("битый файл — отказ");
+        assert!(
+            err.to_string().contains("interview.json"),
+            "отказ упоминает файл: {err}"
+        );
+        assert!(
+            path.with_extension("json.bad").exists(),
+            "копия .bad сделана"
+        );
     }
 
     #[test]

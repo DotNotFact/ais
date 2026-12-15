@@ -320,6 +320,10 @@ pub struct Shell {
     interview_answers: BTreeMap<String, String>,
     interview_input: Entity<InputState>,
     interview_status: SharedString,
+    /// Диалог-интервью в работе (открыт или прерван, не завершён): флаг
+    /// `open` файла состояния — прерванный диалог восстанавливается при
+    /// следующем запуске (правило state-owner).
+    interview_active: bool,
     queue_status: SharedString,
     /// Статус экрана «Результаты» (reveal/open папки файла; ошибка — дословно).
     results_status: SharedString,
@@ -460,7 +464,18 @@ impl Shell {
         let harness_skills = facade.harness_skills().unwrap_or_default();
         // «Документы»: список и первый документ читаются один раз при открытии.
         let (docs_list, docs_first, docs_text) = docs_init(&facade);
-        Self {
+        // Прерванный диалог-интервью восстанавливается при старте (правило
+        // «состояние живёт в файлах», state-owner): режим/индекс/ответы из
+        // `data\interview.json`; битый файл — дефолт (диалог закрыт).
+        let interview_state = facade.interview_state().unwrap_or_default();
+        let interview_active = interview_state.open;
+        let interview_index = interview_state.index;
+        let interview_answers = interview_state.answers;
+        let harness_mode = HARNESS_MODES
+            .iter()
+            .position(|(_, kind)| *kind == interview_state.mode)
+            .unwrap_or(0);
+        let shell = Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
             facade,
@@ -482,18 +497,23 @@ impl Shell {
             harness_files: Vec::new(),
             harness_dir_input: cx.new(|cx| InputState::new(window, cx)),
             harness_status: SharedString::new(""),
-            harness_mode: 0,
+            harness_mode,
             harness_rewritten: SharedString::new(""),
-            interview_index: 0,
-            interview_answers: BTreeMap::new(),
+            interview_index,
+            interview_answers,
             interview_input: cx.new(|cx| InputState::new(window, cx)),
             interview_status: SharedString::new(""),
+            interview_active,
             queue_status: SharedString::new(""),
             results_status: SharedString::new(""),
             selected_row: None,
             queue_group: None,
             show_params: true,
-            overlay_stack: Vec::new(),
+            overlay_stack: if interview_active {
+                vec![Overlay::Interview]
+            } else {
+                Vec::new()
+            },
             nav_collapsed: false,
             inspector_hidden: false,
             palette_input: cx.new(|cx| InputState::new(window, cx)),
@@ -519,7 +539,18 @@ impl Shell {
             inspector_focus,
             dyn_focus: RefCell::new(BTreeMap::new()),
             focused_key: None,
+        };
+        // Восстановленный диалог: поле получает сохранённый ответ текущего
+        // вопроса и фокус (продолжение с места прерванного интервью).
+        if shell.interview_active {
+            let saved = answer_of(&shell.interview_answers, shell.interview_question());
+            shell
+                .interview_input
+                .update(cx, |input, cx| input.set_value(saved, window, cx));
+            let handle = shell.interview_input.read(cx).focus_handle(cx);
+            handle.focus(window, cx);
         }
+        shell
     }
 
     /// Текущий раздел.
@@ -759,9 +790,26 @@ impl Shell {
         question_at(self.interview_questions(), self.interview_index)
     }
 
+    /// Сохранить состояние диалога в файл (`data\interview.json`): прерванный
+    /// диалог восстановится при следующем запуске (правило state-owner).
+    /// Ошибку записи показываем честно в статусе диалога.
+    fn interview_persist(&mut self) {
+        let state = studio_api::InterviewState {
+            open: self.interview_active,
+            mode: HARNESS_MODES[self.harness_mode].1.to_string(),
+            index: self.interview_index,
+            answers: self.interview_answers.clone(),
+        };
+        if let Err(err) = self.facade.interview_save(&state) {
+            self.interview_status = SharedString::from(err.to_string());
+        }
+    }
+
     /// Открыть диалог: стек оверлеев + фокус на поле ответа; поле получает
-    /// сохранённый ответ текущего вопроса (продолжение с места).
+    /// сохранённый ответ текущего вопроса (продолжение с места). Состояние
+    /// пишется в файл (`open=true` — прерванный диалог восстановится).
     fn open_interview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.interview_active = true;
         self.push_overlay(Overlay::Interview);
         let question = self.interview_question();
         let saved = answer_of(&self.interview_answers, question);
@@ -770,16 +818,20 @@ impl Shell {
         let handle = self.interview_input.read(cx).focus_handle(cx);
         handle.focus(window, cx);
         self.interview_status = SharedString::from("Один вопрос за раз; пропуск — в «неизвестно».");
+        self.interview_persist();
         cx.notify();
     }
 
     /// Закрыть диалог (Esc и клик мимо): фокус — на кнопку-источник «Интервью».
+    /// Диалог считается прерванным (`open` остаётся true) — восстановление при
+    /// следующем запуске; состояние сохраняется в файл.
     fn close_interview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay_stack
             .retain(|overlay| *overlay != Overlay::Interview);
         if let Some(handle) = self.dyn_focus.borrow().get("harness-interview") {
             handle.focus(window, cx);
         }
+        self.interview_persist();
         cx.notify();
     }
 
@@ -803,6 +855,7 @@ impl Shell {
     fn interview_advance(&mut self, cx: &mut Context<Self>) {
         let last = self.interview_questions().len().saturating_sub(1);
         self.interview_index = (self.interview_index + 1).min(last);
+        self.interview_persist();
         cx.notify();
     }
 
@@ -814,6 +867,7 @@ impl Shell {
         let saved = answer_of(&self.interview_answers, self.interview_question());
         self.interview_input
             .update(cx, |input, cx| input.set_value(saved, window, cx));
+        self.interview_persist();
         cx.notify();
     }
 
@@ -837,14 +891,19 @@ impl Shell {
         }
     }
 
-    /// «Завершить»: закрыть диалог (сборка брифа и переписывание — следующий
-    /// срез задачи; каркас держит кнопки и состояние).
+    /// «Завершить»: собрать бриф из ответов и подключить существующее
+    /// переписывание (финальный шаг диалога — не дублируем переписывание).
+    /// Бриф виден в панели сразу; если переписчик недоступен — честный статус.
+    /// Диалог завершён (`open=false`), состояние сохранено.
     fn interview_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.interview_record(window, cx);
-        let answered = self.interview_answers.len();
-        self.interview_status =
-            SharedString::from(format!("Интервью завершено: ответов {answered}"));
+        let kind = HARNESS_MODES[self.harness_mode].1;
+        let brief =
+            interview::assemble_brief(kind, self.interview_questions(), &self.interview_answers);
+        self.harness_rewritten = SharedString::from(brief.clone());
+        self.interview_active = false;
         self.close_interview(window, cx);
+        self.rewrite_idea(&brief, kind, cx);
     }
 
     /// Путь файла совпадает с путём в реестре keep: регистр и хвостовые
@@ -2376,7 +2435,14 @@ impl Shell {
             return;
         }
         let kind = HARNESS_MODES[self.harness_mode].1;
-        match self.facade.generate_prompt(&idea, kind) {
+        self.rewrite_idea(&idea, kind, cx);
+    }
+
+    /// Переписывание идеи: генератор промптов режима `kind` → блок результата.
+    /// Общий шаг для «Переписать бриф» и финала диалога-интервью (подключаем
+    /// существующее переписывание, не дублируем его).
+    fn rewrite_idea(&mut self, idea: &str, kind: &str, cx: &mut Context<Self>) {
+        match self.facade.generate_prompt(idea, kind) {
             Ok(prompt) => {
                 self.harness_rewritten = SharedString::from(prompt);
                 self.harness_status = SharedString::from(format!("Переписано: режим {kind}"));

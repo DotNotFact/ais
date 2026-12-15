@@ -223,6 +223,35 @@ pub fn answer_of(answers: &BTreeMap<String, String>, question: &InterviewQuestio
     answers.get(question.id).cloned().unwrap_or_default()
 }
 
+/// Бриф из ответов диалога: вопрос → ответ, без ответа — «неизвестно».
+///
+/// Скилл: неизвестное честно неизвестно, не подменяем догадкой. Выход — текст
+/// идеи для существующего переписывания брифа (фасад `generate_prompt`).
+#[must_use]
+pub fn assemble_brief(
+    mode: &str,
+    questions: &[InterviewQuestion],
+    answers: &BTreeMap<String, String>,
+) -> String {
+    let mut lines = vec![format!("Режим: {mode}")];
+    let mut unknown = 0;
+    for question in questions {
+        match answers.get(question.id) {
+            Some(answer) if !answer.trim().is_empty() => {
+                lines.push(format!("{} {}", question.text, answer.trim()));
+            }
+            _ => {
+                lines.push(format!("{} неизвестно", question.text));
+                unknown += 1;
+            }
+        }
+    }
+    if unknown > 0 {
+        lines.push(format!("Неизвестно: {unknown} пунктов"));
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -331,5 +360,31 @@ mod tests {
         filled.insert("purpose".to_string(), "десктоп".to_string());
         assert_eq!(answer_of(&filled, &CORE_QUESTIONS[0]), "десктоп");
         assert_eq!(answer_of(&filled, &CORE_QUESTIONS[1]), "");
+    }
+
+    /// Бриф: ответ → строка «вопрос ответ»; без ответа — «неизвестно» и сводка
+    /// «Неизвестно: N пунктов» (скилл: неизвестное не подменяем догадкой).
+    #[test]
+    fn assemble_brief_marks_unknowns() {
+        let mut answers = BTreeMap::new();
+        answers.insert("purpose".to_string(), "десктоп".to_string());
+        let brief = assemble_brief("plan", &PLAN_QUESTIONS, &answers);
+        assert!(brief.starts_with("Режим: plan"), "режим первой строкой");
+        assert!(
+            brief.contains("Что ты делаешь? десктоп"),
+            "ответ на месте: {brief}"
+        );
+        assert!(brief.contains("неизвестно"), "без ответа — неизвестно");
+        assert!(
+            brief.contains("Неизвестно:"),
+            "сводка неизвестных есть: {brief}"
+        );
+        // Все ответы — сводки «Неизвестно» нет.
+        let mut full = BTreeMap::new();
+        for question in &PLAN_QUESTIONS {
+            full.insert(question.id.to_string(), "ок".to_string());
+        }
+        let complete = assemble_brief("plan", &PLAN_QUESTIONS, &full);
+        assert!(!complete.contains("Неизвестно:"), "полный бриф без сводки");
     }
 }
