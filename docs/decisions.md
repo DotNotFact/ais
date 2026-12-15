@@ -367,3 +367,14 @@
   crates/studio-core/src/filelock.rs, crates/studio-core/src/settings.rs,
   crates/studio-queue/src/queue.rs, crates/studio-core/tests/filelock.rs,
   crates/studio-queue/tests/filelock.rs
+- 2026-12-15 | AIS-10: локальный MR-поток без remote — `harness\mr-train.ps1`: задача = ветка
+  `task/<Task>` от master → verify (существующие гейты `harness\verify.ps1`) → merge в master
+  (`--no-ff`) + append-only журнал `data\mr-train.jsonl` (задача, ветка, хеши base/head/merge,
+  вердикт гейтов green/red/conflict). Без зелёного verify ветка НЕ мержится; грязное дерево
+  (отслеживаемые правки) — отказ; существующая ветка задачи — отказ (одна задача — один MR);
+  конфликт мержа — мерж отменён, ветка сохранена. Никуда НЕ пушится: у репозитория нет remote,
+  а создание remote = пуш — запрещено правилом владельца «не пушить без моего слова» (13.12).
+  Журнал: `<aiRoot>\data\mr-train.jsonl` (фолбэк — `<Root>\data\`). Селф-тест потока —
+  `harness\mr-train-selftest.ps1` (временный репозиторий, фейковый verify). |
+  агент (инструкция владельца 13.12 `ses_d94990e50ffe`, обратимо, ждёт подтверждения) |
+  harness/mr-train.ps1
