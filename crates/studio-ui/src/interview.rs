@@ -9,9 +9,11 @@
 
 use std::collections::BTreeMap;
 
-/// Один вопрос интервью: ключ ответа (`id`), текст вопроса и варианты
-/// (первый — рекомендация; пустой список — свободный ответ).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Один вопрос интервью: ключ ответа (`id`), текст и варианты.
+///
+/// Первый вариант — рекомендация; пустой список — свободный ответ. `Copy`:
+/// поля только ссылки, наборы режимов собираются индексацией общего блока.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InterviewQuestion {
     /// Ключ ответа в карте ответов (стабильный id, не текст вопроса).
     pub id: &'static str,
@@ -61,6 +63,150 @@ pub const CORE_QUESTIONS: [InterviewQuestion; 5] = [
     },
 ];
 
+/// Режимные вопросы «план» (структура `PROMPT_SYSTEM_PLAN`: цель, контекст,
+/// шаги, критерии, риски и откат). Свободные ответы — без вариантов.
+const PLAN_EXTRA: [InterviewQuestion; 3] = [
+    InterviewQuestion {
+        id: "plan-steps",
+        text: "Из каких шагов состоит план?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "plan-acceptance",
+        text: "Критерии приёмки плана?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "plan-rollback",
+        text: "Риски и откат?",
+        options: &[],
+    },
+];
+
+/// Режимные вопросы «задача» (банк №3 главный результат, №5 границы,
+/// №10 горизонт года).
+const TASK_EXTRA: [InterviewQuestion; 3] = [
+    InterviewQuestion {
+        id: "task-outcome",
+        text: "Главный результат через месяц?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "task-scope",
+        text: "Что точно НЕ входит?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "task-horizon",
+        text: "Что будет через год?",
+        options: &["поддерживать", "заморозить", "выбросить"],
+    },
+];
+
+/// Режимные вопросы «фича» (структура `PROMPT_SYSTEM_FEATURE`: сценарий,
+/// поведение, границы).
+const FEATURE_EXTRA: [InterviewQuestion; 3] = [
+    InterviewQuestion {
+        id: "feature-scenario",
+        text: "Пользователь и сценарий?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "feature-behavior",
+        text: "Поведение: шаги пользователя и ответ системы?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "feature-boundaries",
+        text: "Границы фичи (что вне скоупа)?",
+        options: &[],
+    },
+];
+
+/// Режимные вопросы «очистка» (структура `PROMPT_SYSTEM_CLEAN`: сохранить все
+/// факты, числа, имена; не добавить своего).
+const CLEAN_EXTRA: [InterviewQuestion; 3] = [
+    InterviewQuestion {
+        id: "clean-text",
+        text: "Какой текст чистим?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "clean-keep",
+        text: "Что сохранить невредимым (факты, числа, имена)?",
+        options: &[],
+    },
+    InterviewQuestion {
+        id: "clean-structure",
+        text: "Можно ли менять структуру?",
+        options: &[
+            "сохранить структуру",
+            "разрешить перестановку",
+            "можно переписать",
+        ],
+    },
+];
+
+/// Набор вопросов режима «план»: общий блок + режимные (8 ≤ 12 — правило скилла).
+pub const PLAN_QUESTIONS: [InterviewQuestion; 8] = [
+    CORE_QUESTIONS[0],
+    CORE_QUESTIONS[1],
+    CORE_QUESTIONS[2],
+    CORE_QUESTIONS[3],
+    CORE_QUESTIONS[4],
+    PLAN_EXTRA[0],
+    PLAN_EXTRA[1],
+    PLAN_EXTRA[2],
+];
+
+/// Набор вопросов режима «задача»: общий блок + режимные.
+pub const TASK_QUESTIONS: [InterviewQuestion; 8] = [
+    CORE_QUESTIONS[0],
+    CORE_QUESTIONS[1],
+    CORE_QUESTIONS[2],
+    CORE_QUESTIONS[3],
+    CORE_QUESTIONS[4],
+    TASK_EXTRA[0],
+    TASK_EXTRA[1],
+    TASK_EXTRA[2],
+];
+
+/// Набор вопросов режима «фича»: общий блок + режимные.
+pub const FEATURE_QUESTIONS: [InterviewQuestion; 8] = [
+    CORE_QUESTIONS[0],
+    CORE_QUESTIONS[1],
+    CORE_QUESTIONS[2],
+    CORE_QUESTIONS[3],
+    CORE_QUESTIONS[4],
+    FEATURE_EXTRA[0],
+    FEATURE_EXTRA[1],
+    FEATURE_EXTRA[2],
+];
+
+/// Набор вопросов режима «очистка»: общий блок + режимные.
+pub const CLEAN_QUESTIONS: [InterviewQuestion; 8] = [
+    CORE_QUESTIONS[0],
+    CORE_QUESTIONS[1],
+    CORE_QUESTIONS[2],
+    CORE_QUESTIONS[3],
+    CORE_QUESTIONS[4],
+    CLEAN_EXTRA[0],
+    CLEAN_EXTRA[1],
+    CLEAN_EXTRA[2],
+];
+
+/// Банк вопросов режима: общий блок + режимные (план/задача/фича/очистка).
+/// Неизвестный режим сворачивается в «задача» (как `prompt_system` фасада).
+#[must_use]
+pub fn questions_for(mode: &str) -> &'static [InterviewQuestion] {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "plan" => &PLAN_QUESTIONS,
+        "feature" => &FEATURE_QUESTIONS,
+        "clean" => &CLEAN_QUESTIONS,
+        _ => &TASK_QUESTIONS,
+    }
+}
+
 /// Вопрос по индексу: индекс за границами клампится (последний вопрос —
 /// «Завершить», «Назад» на первом — no-op в оболочке).
 #[must_use]
@@ -100,6 +246,65 @@ mod tests {
                 question.id
             );
         }
+    }
+
+    /// Каждый режим (план/задача/фича/очистка) — свой набор: общий блок +
+    /// режимные, id уникальны, не больше 12 (правило скилла), режимные
+    /// отличаются от общего блока.
+    #[test]
+    fn each_mode_has_own_question_set() {
+        let modes = [
+            ("plan", &PLAN_QUESTIONS),
+            ("task", &TASK_QUESTIONS),
+            ("feature", &FEATURE_QUESTIONS),
+            ("clean", &CLEAN_QUESTIONS),
+        ];
+        for (mode, questions) in modes {
+            assert!(questions.len() <= 12, "режим {mode}: не больше 12 вопросов");
+            let ids: BTreeSet<&str> = questions.iter().map(|q| q.id).collect();
+            assert_eq!(ids.len(), questions.len(), "режим {mode}: id уникальны");
+            // Общий блок (purpose/audience/success/risks/language) входит в каждый режим.
+            for core in &CORE_QUESTIONS {
+                assert!(
+                    questions.iter().any(|q| q.id == core.id),
+                    "режим {mode}: общий вопрос «{}» на месте",
+                    core.id
+                );
+            }
+            // Режимный вопрос (отличный от общего блока) есть у каждого режима.
+            assert!(
+                questions
+                    .iter()
+                    .any(|q| !CORE_QUESTIONS.iter().any(|c| c.id == q.id)),
+                "режим {mode}: есть свой режимный вопрос"
+            );
+        }
+        // Наборы режимов различаются режимной частью.
+        assert_ne!(PLAN_QUESTIONS[5].id, TASK_QUESTIONS[5].id);
+        assert_ne!(TASK_QUESTIONS[5].id, FEATURE_QUESTIONS[5].id);
+        assert_ne!(FEATURE_QUESTIONS[5].id, CLEAN_QUESTIONS[5].id);
+    }
+
+    /// `questions_for` по строке режима: план/фича/очистка — свои наборы,
+    /// неизвестный режим сворачивается в «задача» (как `prompt_system` фасада).
+    #[test]
+    fn questions_for_maps_mode_to_set() {
+        assert_eq!(questions_for("plan").len(), PLAN_QUESTIONS.len());
+        assert_eq!(
+            questions_for("PLAN").len(),
+            PLAN_QUESTIONS.len(),
+            "регистр не важен"
+        );
+        assert_eq!(questions_for("feature").len(), FEATURE_QUESTIONS.len());
+        assert_eq!(questions_for("clean").len(), CLEAN_QUESTIONS.len());
+        assert_eq!(questions_for("task").len(), TASK_QUESTIONS.len());
+        assert_eq!(
+            questions_for("нет-такого").len(),
+            TASK_QUESTIONS.len(),
+            "неизвестный режим — задача"
+        );
+        assert_eq!(questions_for("plan")[5].id, "plan-steps");
+        assert_eq!(questions_for("clean")[5].id, "clean-text");
     }
 
     /// Кламп индекса: за границами — последний вопрос, отрицательных нет.

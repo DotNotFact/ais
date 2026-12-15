@@ -748,9 +748,15 @@ impl Shell {
 
     // ── Пошаговый диалог-интервью (скилл harness-interview, BACKLOG §2) ──
 
+    /// Банк вопросов текущего режима (режим — общий с панелью harness:
+    /// план/задача/фича/очистка, у каждого свой набор — матрица скилла).
+    fn interview_questions(&self) -> &'static [InterviewQuestion] {
+        interview::questions_for(HARNESS_MODES[self.harness_mode].1)
+    }
+
     /// Текущий вопрос диалога (индекс клампится: за границами — последний).
-    const fn interview_question(&self) -> &'static InterviewQuestion {
-        question_at(&interview::CORE_QUESTIONS, self.interview_index)
+    fn interview_question(&self) -> &'static InterviewQuestion {
+        question_at(self.interview_questions(), self.interview_index)
     }
 
     /// Открыть диалог: стек оверлеев + фокус на поле ответа; поле получает
@@ -795,7 +801,7 @@ impl Shell {
 
     /// Следующий вопрос (кламп по последнему): поле очищено `interview_record`.
     fn interview_advance(&mut self, cx: &mut Context<Self>) {
-        let last = interview::CORE_QUESTIONS.len().saturating_sub(1);
+        let last = self.interview_questions().len().saturating_sub(1);
         self.interview_index = (self.interview_index + 1).min(last);
         cx.notify();
     }
@@ -822,7 +828,7 @@ impl Shell {
 
     /// Enter в поле ответа: следующий вопрос; на последнем — «Завершить».
     fn interview_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let last = interview::CORE_QUESTIONS.len().saturating_sub(1);
+        let last = self.interview_questions().len().saturating_sub(1);
         if self.interview_index >= last {
             self.interview_finish(window, cx);
         } else {
@@ -2352,9 +2358,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// Следующий режим «Подробно»: план → задача → фича → очистка.
+    /// Следующий режим «Подробно»: план → задача → фича → очистка. Смена
+    /// режима меняет набор вопросов диалога — индекс сбрасывается на первый.
     fn cycle_harness_mode(&mut self, cx: &mut Context<Self>) {
         self.harness_mode = next_mode(self.harness_mode);
+        self.interview_index = 0;
         cx.notify();
     }
 
@@ -6319,7 +6327,7 @@ impl Shell {
                     .child(format!(
                         "Вопрос {} из {}",
                         self.interview_index + 1,
-                        interview::CORE_QUESTIONS.len()
+                        self.interview_questions().len()
                     )),
             )
     }
