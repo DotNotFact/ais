@@ -1233,6 +1233,26 @@ fn row_progress_text(row: &QueueRow) -> Option<String> {
     Some(format!("{stage} · {:.0}%", percent.round()))
 }
 
+/// Деньги строки расхода: микроединицы → «X ден.»; цен в реестре нет — `empty`
+/// («нет цен в реестре» в карточке, «нет цен» в статус-баре — ширина строки).
+fn spend_money_text(cost_micro: Option<u64>, empty: &str) -> String {
+    cost_micro.map_or_else(
+        || empty.to_owned(),
+        |micro| format!("{} ден.", studio_core::spend::format_micro(micro)),
+    )
+}
+
+/// Сегмент «расход» статус-бара: токены и деньги по ценам реестра `Models`;
+/// прогонов нет — «расход: нет данных» (BACKLOG «Цена модели + учёт денег»,
+/// usage не выдумываем).
+fn spend_status_text(totals: &studio_core::spend::SpendTotals) -> String {
+    if totals.runs == 0 {
+        return "расход: нет данных".to_owned();
+    }
+    let money = spend_money_text(totals.cost_micro, "нет цен");
+    format!("расход: {} ток · {money}", totals.tokens_total())
+}
+
 /// Кнопка оболочки: 1 px граница, наведение светлее, primary — акцентная рамка 2 px.
 /// `big` — `.btn.big` v6 (16rem × 3rem, только постановка в очередь).
 /// `stop` — Tab-остановка этого кадра (`Shell::alloc_focus`): с ней
@@ -3377,6 +3397,25 @@ impl Shell {
                 .text_size(font(1))
                 .text_color(gpui_color(palette.muted))
                 .child(format!("модель LLM: {model_name} · {price}")),
+        );
+        // Расход задачи (факт против резерва выше): токены прогонов-телеметрии,
+        // совпавших по теме и рецепту (id задачи в телеметрии нет — это
+        // единственная доступная связь); прогонов нет — «нет данных», не выдумка.
+        let spend_text = match self.facade.task_spend(&row.topic, &row.recipe_key) {
+            Some(totals) => {
+                let money = spend_money_text(totals.cost_micro, "нет цен в реестре");
+                format!("факт: {} ток · {money}", totals.tokens_total())
+            }
+            None => "факт: нет данных (прогонов нет)".to_owned(),
+        };
+        col = col.child(
+            div()
+                .id("queue-detail-spend")
+                .test_support()
+                .aria_label(spend_text.clone())
+                .text_size(font(1))
+                .text_color(gpui_color(palette.muted))
+                .child(spend_text),
         );
         // Прогресс одиночной идущей задачи (percent/stage из Live снимка фасада).
         if let Some(progress) = row_progress_text(row) {
@@ -6059,13 +6098,17 @@ impl Shell {
                 },
             );
         // Статус-строка v6 (.status): сегменты 12px — «N задач ждут ▶»
-        // акцентом, VRAM и тема приглушённо; справа — раздел и тема
+        // акцентом, VRAM, расход и тема приглушённо; справа — раздел и тема
         // (`status_text`, её читает headless-тест).
         let waiting = format!(
             "{} {} ждут ▶",
             counts.waiting,
             plural_ru(counts.waiting, "задача", "задачи", "задач")
         );
+        // Расход студии (факт из телеметрии прогонов `runs\*.json`): токены и
+        // деньги по ценам реестра `Models`; прогонов нет — «нет данных»
+        // (BACKLOG «Цена модели + учёт денег», не выдумка).
+        let spend_text = spend_status_text(&self.facade.spend_totals());
         let theme_word = match self.theme {
             Theme::Dark => "тёмная",
             Theme::Light => "светлая",
@@ -6100,6 +6143,16 @@ impl Shell {
                             .text_color(gpui_color(palette.muted))
                             .text_ellipsis()
                             .child(vram),
+                    )
+                    .child(
+                        div()
+                            .id("status-spend")
+                            .test_support()
+                            .aria_label(spend_text.clone())
+                            .text_size(font(1))
+                            .text_color(gpui_color(palette.muted))
+                            .text_ellipsis()
+                            .child(spend_text),
                     )
                     .when(bp != layout::Breakpoint::Narrow, |row| {
                         row.child(

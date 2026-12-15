@@ -1822,6 +1822,76 @@ impl ReadFacade {
         out
     }
 
+    /// Записи прогонов из `runs\*.json` (только настоящие запуски `is_run`,
+    /// битые файлы пропускаются) — общий ридер для сводок расходов.
+    fn run_records(&self) -> Vec<Value> {
+        let runs_dir = self.settings_lock().runs_dir();
+        let Ok(entries) = std::fs::read_dir(&runs_dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            })
+            .collect();
+        files.sort();
+        let mut out = Vec::new();
+        for path in files {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(doc) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if studio_core::telemetry::is_run(&doc) {
+                out.push(doc);
+            }
+        }
+        out
+    }
+
+    /// Расход студии по истории прогонов (BACKLOG «Цена модели + учёт денег»):
+    /// токены телеметрии (`tokensIn`/`tokensOut`), деньги — по цене модели роли
+    /// `rewrite` из реестра `Models` (та же цена, что у воркера `run_cost_micro`).
+    /// Прогонов нет — нулевая сводка (`runs == 0`); цены нет — `cost_micro`
+    /// `None` (не выдумываем).
+    #[must_use]
+    pub fn spend_totals(&self) -> studio_core::spend::SpendTotals {
+        let settings = self.settings();
+        let price = settings.model_for_role("rewrite");
+        let records = self.run_records();
+        studio_core::spend::sum_runs(records.iter(), price)
+    }
+
+    /// Расход задачи: прогоны, совпавшие по теме и рецепту (связь прогонов
+    /// с задачами — единственная доступная: в телеметрии нет id задачи).
+    /// `None` — таких прогонов нет («нет данных», не ноль).
+    #[must_use]
+    pub fn task_spend(
+        &self,
+        topic: &str,
+        recipe_key: &str,
+    ) -> Option<studio_core::spend::SpendTotals> {
+        let settings = self.settings();
+        let price = settings.model_for_role("rewrite");
+        let records = self.run_records();
+        let matching: Vec<&Value> = records
+            .iter()
+            .filter(|rec| {
+                rec.get("topic").and_then(Value::as_str) == Some(topic)
+                    && rec.get("recipe").and_then(Value::as_str) == Some(recipe_key)
+            })
+            .filter(|rec| studio_core::spend::run_usage(rec).is_some())
+            .collect();
+        if matching.is_empty() {
+            return None;
+        }
+        Some(studio_core::spend::sum_runs(matching.into_iter(), price))
+    }
+
     /// Карта метаданных галереи из runs/*.json: путь файла → (промпт, рецепт)
     /// (Dashboard.cs:635–643; промпт фолбэчится в строки голоса).
     fn library_meta(settings: &Settings) -> std::collections::HashMap<String, (String, String)> {
@@ -7897,6 +7967,84 @@ mod tests {
         assert_eq!(history.len(), 1, "prep не запуск: {history:?}");
         assert_eq!(history[0]["files"].as_array().expect("files").len(), 1);
         assert_eq!(history[0]["filesNote"], serde_json::json!(""));
+    }
+
+    /// Расходы из истории прогонов (BACKLOG «Цена модели + учёт денег», срез 2):
+    /// токены телеметрии, деньги по цене роли `rewrite`; записи без токенов —
+    /// не usage; связи с задачами — тема+рецепт.
+    #[test]
+    fn spend_totals_and_task_spend_from_runs() {
+        let mut f = Fixture::new("spend");
+        let queue = f.queue_arc();
+        // Реестр с ценой роли `rewrite`: 1 ден./1k вход, 2 ден./1k выход.
+        f.settings.models = vec![studio_core::settings::ModelEntry {
+            id: "fast".to_owned(),
+            provider: "ollama".to_owned(),
+            roles: vec!["rewrite".to_owned()],
+            price_in_micro_per_1k: Some(1_000_000),
+            price_out_micro_per_1k: Some(2_000_000),
+            ..Default::default()
+        }];
+        let facade = f.facade(&queue);
+        let runs = f.settings.runs_dir();
+        fs::create_dir_all(&runs).expect("runs");
+        // Прогон с usage.
+        fs::write(
+            runs.join("20261201-000000_a.json"),
+            serde_json::json!({
+                "time": "2026-12-01T10:00:00", "recipe": "photo", "topic": "Коты",
+                "tokensIn": 100, "tokensOut": 200, "ok": true
+            })
+            .to_string(),
+        )
+        .expect("run");
+        // Прогон без токенов (Claude usage не отдаёт) — не usage.
+        fs::write(
+            runs.join("20261202-000000_b.json"),
+            serde_json::json!({
+                "time": "2026-12-02T10:00:00", "recipe": "photo", "topic": "Коты",
+                "ok": true
+            })
+            .to_string(),
+        )
+        .expect("run без токенов");
+
+        let totals = facade.spend_totals();
+        assert_eq!(totals.runs, 1, "запись без токенов - не usage");
+        assert_eq!(totals.tokens_total(), 300);
+        assert_eq!(
+            totals.cost_micro,
+            Some(100 * 1_000_000 / 1000 + 200 * 2_000_000 / 1000),
+            "деньги по цене роли rewrite"
+        );
+
+        // Связь с задачей — тема+рецепт: совпало — сводка есть, не совпало — нет.
+        let task = facade.task_spend("Коты", "photo");
+        assert!(task.is_some(), "прогон темы «Коты» найден");
+        assert_eq!(task.expect("сводка").tokens_total(), 300);
+        assert!(facade.task_spend("Коты", "video").is_none());
+        assert!(facade.task_spend("Собаки", "photo").is_none());
+
+        // Без цен в реестре токены есть, деньги — честное None.
+        f.settings.models = Vec::new();
+        let facade_noprice = f.facade(&queue);
+        let totals = facade_noprice.spend_totals();
+        assert_eq!(totals.tokens_total(), 300);
+        assert_eq!(totals.cost_micro, None, "нет цены - не выдумываем");
+    }
+
+    #[test]
+    fn spend_without_runs_is_empty_not_fabricated() {
+        let f = Fixture::new("spend-empty");
+        let queue = f.queue_arc();
+        let facade = f.facade(&queue);
+        let totals = facade.spend_totals();
+        assert_eq!(
+            totals,
+            studio_core::spend::SpendTotals::default(),
+            "прогонов нет - нулевая сводка"
+        );
+        assert!(facade.task_spend("Коты", "photo").is_none());
     }
 
     #[test]

@@ -114,6 +114,8 @@ pub struct SpendTotals {
     pub tokens_out: u64,
     /// Деньги в микроединицах (`None` — цены неполные).
     pub cost_micro: Option<u64>,
+    /// Прогонов с usage (записи телеметрии без токенов не считаются: usage не выдумываем).
+    pub runs: usize,
     /// Был ли прогон без цены (после него сумма денег уже не полная).
     unpriced_run: bool,
 }
@@ -121,6 +123,7 @@ pub struct SpendTotals {
 impl SpendTotals {
     /// Добавить прогон: токены всегда, деньги — только если цена известна.
     pub fn add_run(&mut self, usage: &RunUsage, price: Option<&ModelEntry>) {
+        self.runs += 1;
         self.tokens_in = self.tokens_in.saturating_add(usage.tokens_in);
         self.tokens_out = self.tokens_out.saturating_add(usage.tokens_out);
         match price.and_then(|entry| entry.cost_micro_usd(usage.tokens_in, usage.tokens_out)) {
@@ -140,6 +143,21 @@ impl SpendTotals {
     pub const fn tokens_total(&self) -> u64 {
         self.tokens_in.saturating_add(self.tokens_out)
     }
+}
+
+/// Сводка по записям прогонов: записи без usage пропускаются (не выдумываем).
+#[must_use]
+pub fn sum_runs<'a>(
+    records: impl Iterator<Item = &'a Value>,
+    price: Option<&ModelEntry>,
+) -> SpendTotals {
+    let mut totals = SpendTotals::default();
+    for rec in records {
+        if let Some(usage) = run_usage(rec) {
+            totals.add_run(&usage, price);
+        }
+    }
+    totals
 }
 
 #[cfg(test)]
@@ -237,5 +255,26 @@ mod tests {
         unpriced.add_run(&usage, None);
         assert_eq!(unpriced.tokens_total(), 300);
         assert_eq!(unpriced.cost_micro, None);
+    }
+
+    #[test]
+    fn sum_runs_counts_usage_records_only() {
+        let with_usage = serde_json::json!({
+            "time": "2026-12-01T10:00:00", "topic": "a", "recipe": "photo",
+            "tokensIn": 10, "tokensOut": 20,
+        });
+        let without_usage = serde_json::json!({
+            "time": "2026-12-02T10:00:00", "topic": "a", "recipe": "photo",
+        });
+        let records = [with_usage, without_usage];
+        let totals = sum_runs(records.iter(), None);
+        assert_eq!(totals.runs, 1, "запись без токенов - не usage");
+        assert_eq!(totals.tokens_total(), 30);
+        let priced = entry(Some(1_000_000), Some(2_000_000));
+        let totals = sum_runs(records.iter(), Some(&priced));
+        assert_eq!(
+            totals.cost_micro,
+            Some(10 * 1_000_000 / 1000 + 20 * 2_000_000 / 1000)
+        );
     }
 }

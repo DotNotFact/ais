@@ -450,6 +450,67 @@ fn queue_detail_shows_model_price(cx: &mut TestAppContext) {
     });
 }
 
+/// Учёт денег (BACKLOG «Цена модели + учёт денег в UI», срез 2): статус-бар и
+/// карточка задачи показывают факт расхода из телеметрии прогонов; прогонов нет —
+/// «нет данных» (не выдумка). Деньги — по цене роли `rewrite` из реестра.
+#[gpui_kit::test]
+fn status_bar_and_card_show_spend_or_no_data(cx: &mut TestAppContext) {
+    // Прогонов нет: честное «нет данных» в статус-баре.
+    let handle = open_shell(cx, "spend-empty");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let element = window.find("status-spend");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(label, "расход: нет данных");
+    });
+
+    // Реестр с ценой (1 ден./1k вход, 2 ден./1k выход) + прогон с usage.
+    let extra = serde_json::json!({ "Models": [
+        { "Id": "fast", "Provider": "ollama", "Roles": ["rewrite"],
+          "PriceInMicroPer1k": 1_000_000, "PriceOutMicroPer1k": 2_000_000 }
+    ]});
+    let root = fixture_root_ext("spend-known", extra);
+    let runs = root.join("data").join("runs");
+    std::fs::create_dir_all(&runs).expect("runs");
+    std::fs::write(
+        runs.join("20261201-000000_a.json"),
+        serde_json::json!({
+            "time": "2026-12-01T10:00:00", "recipe": "photo", "topic": "Коты",
+            "tokensIn": 100, "tokensOut": 200, "ok": true
+        })
+        .to_string(),
+    )
+    .expect("run");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    enqueue_job(&facade, "Коты");
+    enqueue_job(&facade, "Собаки");
+    let handle = open_shell_with(cx, facade);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Статус-бар: токены и деньги (100×1/1000 + 200×2/1000 = 0.5 ден.).
+        let element = window.find("status-spend");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(label, "расход: 300 ток · 0.5 ден.");
+        // Карточка задачи с прогоном: факт против резерва.
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        window.click("queue-row-0", cx);
+        window.render_frame(cx);
+        let element = window.find("queue-detail-spend");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(
+            label, "факт: 300 ток · 0.5 ден.",
+            "прогон найден по теме и рецепту"
+        );
+        // Карточка задачи без прогонов: «нет данных», не ноль.
+        window.click("queue-row-1", cx);
+        window.render_frame(cx);
+        let element = window.find("queue-detail-spend");
+        let label = element.label().unwrap_or_default().to_string();
+        assert_eq!(label, "факт: нет данных (прогонов нет)");
+    });
+}
+
 /// Переключения темы и вкладки меняют палитру и строку статуса (перенесено из юнит-тестов 6.0).
 #[gpui_kit::test]
 fn select_and_toggle_change_state(cx: &mut TestAppContext) {
