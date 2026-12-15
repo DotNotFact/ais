@@ -24,3 +24,6 @@ harness/service.pid
 harness/repo_snapshot.md
 # .claude/skills — junction на .agents/skills (одна физическая копия скиллов; ссылки не версионируются)
 /.claude/skills/
+
+# .agents/skills/rust-testing — junction на personal-wiki (домашний канон); ссылки не версионируются
+/.agents/skills/rust-testing/
