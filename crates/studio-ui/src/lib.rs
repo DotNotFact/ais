@@ -1241,12 +1241,12 @@ fn row_progress_text(row: &QueueRow) -> Option<String> {
     Some(format!("{stage} · {:.0}%", percent.round()))
 }
 
-/// Деньги строки расхода: микроединицы → «X ден.»; цен в реестре нет — `empty`
+/// Деньги строки расхода: микрорубли → «X ₽»; цен в реестре нет — `empty`
 /// («нет цен в реестре» в карточке, «нет цен» в статус-баре — ширина строки).
 fn spend_money_text(cost_micro: Option<u64>, empty: &str) -> String {
     cost_micro.map_or_else(
         || empty.to_owned(),
-        |micro| format!("{} ден.", studio_core::spend::format_micro(micro)),
+        |micro| format!("{} ₽", studio_core::spend::format_micro(micro)),
     )
 }
 
@@ -3386,7 +3386,7 @@ impl Shell {
                     .text_size(font(1))
                     .text_color(gpui_color(palette.muted))
                     .child(format!(
-                        "бюджет: {} ток · {} с · {} ден. (микро)",
+                        "бюджет: {} ток · {} с · {} ₽",
                         budget.max_tokens, budget.max_seconds, budget.max_micro_usd
                     )),
             );

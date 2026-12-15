@@ -5,9 +5,10 @@
 //!   микроединицах валюты; нет цены — стоимость не считается, честный `None`);
 //! * usage — история прогонов `data\runs\*.json` (токены телеметрии `tokensIn`/`tokensOut`).
 //!
-//! Деньги — ЦЕЛЫЕ микроединицы (не `f64`: см. [`crate::budget`]). Денежная единица
-//! в реестре не зафиксирована (имена полей — `*MicroUsd*`); UI печатает «ден. ед.»,
-//! пересчёт в рубли — решение владельца, не догадка кода.
+//! Деньги — ЦЕЛЫЕ микроединицы (не `f64`: см. [`crate::budget`]). Валюта по
+//! решению владельца 15.12 — РУБЛИ: UI печатает «₽», реестр цен заполняется в
+//! рублях. Имена полей `*MicroUsd*` — легаси-нейминг схемы (значения = микрорубли);
+//! переименование полей сломало бы payload-схемы и оставлено на следующий срез.
 
 use serde_json::Value;
 
@@ -52,7 +53,7 @@ pub fn format_micro(micro: u64) -> String {
 pub fn price_text(entry: Option<&ModelEntry>) -> String {
     match entry.and_then(price_per_1m_micro) {
         Some((input, output)) => format!(
-            "{} ден. ед./1M вход · {} ден. ед./1M выход",
+            "{} ₽/1M вход · {} ₽/1M выход",
             format_micro(input),
             format_micro(output)
         ),
@@ -241,10 +242,7 @@ mod tests {
     #[test]
     fn price_text_is_honest_without_prices() {
         let e = entry(Some(1_500_000), Some(3_000_000));
-        assert_eq!(
-            price_text(Some(&e)),
-            "1500 ден. ед./1M вход · 3000 ден. ед./1M выход"
-        );
+        assert_eq!(price_text(Some(&e)), "1500 ₽/1M вход · 3000 ₽/1M выход");
         assert_eq!(price_text(None), "цена неизвестна");
         assert_eq!(
             price_text(Some(&entry(None, None))),
@@ -282,8 +280,8 @@ mod tests {
             topic: "a".to_owned(),
             recipe: "photo".to_owned(),
         };
-        // С ценой - деньги считаются: 100 токенов входа по цене 1 ден./1k =
-        // 100_000 микро; 200 выхода по 2 ден./1k = 400_000 микро.
+        // С ценой - деньги считаются: 100 токенов входа по цене 1 ₽/1k =
+        // 100_000 микро; 200 выхода по 2 ₽/1k = 400_000 микро.
         let priced = entry(Some(1_000_000), Some(2_000_000));
         totals.add_run(&usage, Some(&priced));
         assert_eq!(totals.cost_micro, Some(500_000));

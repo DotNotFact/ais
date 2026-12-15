@@ -415,13 +415,10 @@ fn harness_panel_shows_model_price_or_unknown(cx: &mut TestAppContext) {
         let label = element.label().unwrap_or_default().to_string();
         assert!(label.contains("fast"), "модель из реестра: {label}");
         assert!(
-            label.contains("1500 ден. ед./1M вход"),
-            "цена за 1M (1.5 ден./1k × 1000): {label}"
+            label.contains("1500 ₽/1M вход"),
+            "цена за 1M (1.5 ₽/1k × 1000): {label}"
         );
-        assert!(
-            label.contains("3000 ден. ед./1M выход"),
-            "цена выхода: {label}"
-        );
+        assert!(label.contains("3000 ₽/1M выход"), "цена выхода: {label}");
     });
 }
 
@@ -444,7 +441,7 @@ fn queue_detail_shows_model_price(cx: &mut TestAppContext) {
         let element = window.find("queue-detail-model-price");
         let label = element.label().unwrap_or_default().to_string();
         assert!(
-            label.contains("1500 ден. ед./1M вход"),
+            label.contains("1500 ₽/1M вход"),
             "карточка задачи показывает цену из реестра: {label}"
         );
     });
@@ -464,7 +461,7 @@ fn status_bar_and_card_show_spend_or_no_data(cx: &mut TestAppContext) {
         assert_eq!(label, "расход: нет данных");
     });
 
-    // Реестр с ценой (1 ден./1k вход, 2 ден./1k выход) + прогон с usage.
+    // Реестр с ценой (1 ₽/1k вход, 2 ₽/1k выход) + прогон с usage.
     let extra = serde_json::json!({ "Models": [
         { "Id": "fast", "Provider": "ollama", "Roles": ["rewrite"],
           "PriceInMicroPer1k": 1_000_000, "PriceOutMicroPer1k": 2_000_000 }
@@ -487,10 +484,10 @@ fn status_bar_and_card_show_spend_or_no_data(cx: &mut TestAppContext) {
     let handle = open_shell_with(cx, facade);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Статус-бар: токены и деньги (100×1/1000 + 200×2/1000 = 0.5 ден.).
+        // Статус-бар: токены и деньги (100×1/1000 + 200×2/1000 = 0.5 ₽).
         let element = window.find("status-spend");
         let label = element.label().unwrap_or_default().to_string();
-        assert_eq!(label, "расход: 300 ток · 0.5 ден.");
+        assert_eq!(label, "расход: 300 ток · 0.5 ₽");
         // Карточка задачи с прогоном: факт против резерва.
         window.click("tab-queue", cx);
         window.render_frame(cx);
@@ -499,7 +496,7 @@ fn status_bar_and_card_show_spend_or_no_data(cx: &mut TestAppContext) {
         let element = window.find("queue-detail-spend");
         let label = element.label().unwrap_or_default().to_string();
         assert_eq!(
-            label, "факт: 300 ток · 0.5 ден.",
+            label, "факт: 300 ток · 0.5 ₽",
             "прогон найден по теме и рецепту"
         );
         // Карточка задачи без прогонов: «нет данных», не ноль.
@@ -558,18 +555,18 @@ fn spend_tab_shows_empty_state_and_aggregates(cx: &mut TestAppContext) {
             window.find_all("spend-empty").is_empty(),
             "пустоты нет при наличии прогонов"
         );
-        // Сводка: 1 прогон, 300 токенов, 0.5 ден. (100×1/1000 + 200×2/1000).
+        // Сводка: 1 прогон, 300 токенов, 0.5 ₽ (100×1/1000 + 200×2/1000).
         let element = window.find("spend-summary");
         let label = element.label().unwrap_or_default().to_string();
-        assert_eq!(label, "1 прогон · 300 ток · 0.5 ден.");
+        assert_eq!(label, "1 прогон · 300 ток · 0.5 ₽");
         // Панель по задачам: тема из телеметрии прогонов.
         let element = window.find("spend-by-topic-Коты");
         let label = element.label().unwrap_or_default().to_string();
-        assert_eq!(label, "Коты: 300 ток · 0.5 ден.");
+        assert_eq!(label, "Коты: 300 ток · 0.5 ₽");
         // Панель по месяцам: месяц прогона.
         let element = window.find("spend-by-month-2026-12");
         let label = element.label().unwrap_or_default().to_string();
-        assert_eq!(label, "2026-12: 300 ток · 0.5 ден.");
+        assert_eq!(label, "2026-12: 300 ток · 0.5 ₽");
     });
 }
 
@@ -966,7 +963,7 @@ fn queue_roaming_moves_selection(cx: &mut TestAppContext) {
 
 /// Двойной клик по строке очереди: выбор строки + лист инспектора с её
 /// деталями. Проверяется на узком окне (375px): там лист появляется только
-/// по `inspector_open`, а инспектор в каркасе не виден.
+/// по `inspector_open`, а инспектор в каркасе не ви₽
 #[gpui_kit::test]
 fn queue_double_click_opens_inspector_sheet(cx: &mut TestAppContext) {
     let facade = fixture_facade("queue-dblclick");
