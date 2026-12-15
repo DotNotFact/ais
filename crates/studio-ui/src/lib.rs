@@ -23,6 +23,7 @@ pub mod chrome;
 pub mod command;
 pub mod create;
 pub mod health;
+pub mod interview;
 pub mod layout;
 pub mod loader;
 pub mod queue;
@@ -53,6 +54,7 @@ use studio_theme::{Palette, Status, Theme, tokens};
 
 use chrome::Icon;
 use command::Action;
+use interview::{InterviewQuestion, answer_of, question_at};
 
 // Tab/Shift+Tab внутри полей gpui-kit: контекст «Input» привязывает Tab
 // к IndentInline (редакторная семантика Textarea) — для полей формы Tab
@@ -275,6 +277,9 @@ enum Overlay {
     InspectorSheet,
     /// Просмотрщик результата: путь файла (P0 UI-аудита, пункт 5).
     Viewer(SharedString),
+    /// Пошаговый диалог-интервью (скилл `harness-interview`): вопрос →
+    /// ответ владельца → следующий вопрос (BACKLOG §2).
+    Interview,
 }
 
 /// Оболочка окна: шапка, навигация, рабочая область, инспектор, статус-строка.
@@ -309,6 +314,12 @@ pub struct Shell {
     /// Режим «Подробно» (индекс в [`HARNESS_MODES`]) и последний переписанный промпт.
     harness_mode: usize,
     harness_rewritten: SharedString,
+    /// Пошаговый диалог-интервью: индекс текущего вопроса и ответы владельца
+    /// (ключ — id вопроса; режим — общий [`Shell::harness_mode`]).
+    interview_index: usize,
+    interview_answers: BTreeMap<String, String>,
+    interview_input: Entity<InputState>,
+    interview_status: SharedString,
     queue_status: SharedString,
     /// Статус экрана «Результаты» (reveal/open папки файла; ошибка — дословно).
     results_status: SharedString,
@@ -473,6 +484,10 @@ impl Shell {
             harness_status: SharedString::new(""),
             harness_mode: 0,
             harness_rewritten: SharedString::new(""),
+            interview_index: 0,
+            interview_answers: BTreeMap::new(),
+            interview_input: cx.new(|cx| InputState::new(window, cx)),
+            interview_status: SharedString::new(""),
             queue_status: SharedString::new(""),
             results_status: SharedString::new(""),
             selected_row: None,
@@ -686,6 +701,12 @@ impl Shell {
                     handle.focus(window, cx);
                 }
             }
+            // Диалог интервью возвращает фокус на кнопку-источник «Интервью».
+            Some(Overlay::Interview) => {
+                if let Some(handle) = self.dyn_focus.borrow().get("harness-interview") {
+                    handle.focus(window, cx);
+                }
+            }
             None => {}
         }
         cx.notify();
@@ -723,6 +744,101 @@ impl Shell {
         let index = self.tab_index();
         self.tab_focus[index].focus(window, cx);
         cx.notify();
+    }
+
+    // ── Пошаговый диалог-интервью (скилл harness-interview, BACKLOG §2) ──
+
+    /// Текущий вопрос диалога (индекс клампится: за границами — последний).
+    const fn interview_question(&self) -> &'static InterviewQuestion {
+        question_at(&interview::CORE_QUESTIONS, self.interview_index)
+    }
+
+    /// Открыть диалог: стек оверлеев + фокус на поле ответа; поле получает
+    /// сохранённый ответ текущего вопроса (продолжение с места).
+    fn open_interview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.push_overlay(Overlay::Interview);
+        let question = self.interview_question();
+        let saved = answer_of(&self.interview_answers, question);
+        self.interview_input
+            .update(cx, |input, cx| input.set_value(saved, window, cx));
+        let handle = self.interview_input.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        self.interview_status = SharedString::from("Один вопрос за раз; пропуск — в «неизвестно».");
+        cx.notify();
+    }
+
+    /// Закрыть диалог (Esc и клик мимо): фокус — на кнопку-источник «Интервью».
+    fn close_interview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay_stack
+            .retain(|overlay| *overlay != Overlay::Interview);
+        if let Some(handle) = self.dyn_focus.borrow().get("harness-interview") {
+            handle.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Записать ответ текущего вопроса (пустой ответ не записывается —
+    /// правило скилла: нет ответа → «неизвестно», а не догадка) и очистить поле.
+    fn interview_record(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = self.interview_input.read(cx).value().to_string();
+        let question_id = self.interview_question().id;
+        if answer.trim().is_empty() {
+            self.interview_answers.remove(question_id);
+        } else {
+            self.interview_answers
+                .insert(question_id.to_owned(), answer.trim().to_owned());
+        }
+        self.interview_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+    }
+
+    /// Следующий вопрос (кламп по последнему): поле очищено `interview_record`.
+    fn interview_advance(&mut self, cx: &mut Context<Self>) {
+        let last = interview::CORE_QUESTIONS.len().saturating_sub(1);
+        self.interview_index = (self.interview_index + 1).min(last);
+        cx.notify();
+    }
+
+    /// «Назад»: предыдущий вопрос, поле получает сохранённый ответ (на первом
+    /// вопрос — no-op, как у клампа `question_at`).
+    fn interview_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.interview_record(window, cx);
+        self.interview_index = self.interview_index.saturating_sub(1);
+        let saved = answer_of(&self.interview_answers, self.interview_question());
+        self.interview_input
+            .update(cx, |input, cx| input.set_value(saved, window, cx));
+        cx.notify();
+    }
+
+    /// «Пропустить»: ответ не записывается (уйдёт в «неизвестно» брифа),
+    /// следующий вопрос.
+    fn interview_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.interview_answers.remove(self.interview_question().id);
+        self.interview_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        self.interview_advance(cx);
+    }
+
+    /// Enter в поле ответа: следующий вопрос; на последнем — «Завершить».
+    fn interview_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = interview::CORE_QUESTIONS.len().saturating_sub(1);
+        if self.interview_index >= last {
+            self.interview_finish(window, cx);
+        } else {
+            self.interview_record(window, cx);
+            self.interview_advance(cx);
+        }
+    }
+
+    /// «Завершить»: закрыть диалог (сборка брифа и переписывание — следующий
+    /// срез задачи; каркас держит кнопки и состояние).
+    fn interview_finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.interview_record(window, cx);
+        let answered = self.interview_answers.len();
+        self.interview_status =
+            SharedString::from(format!("Интервью завершено: ответов {answered}"));
+        self.close_interview(window, cx);
     }
 
     /// Путь файла совпадает с путём в реестре keep: регистр и хвостовые
@@ -854,6 +970,12 @@ impl Shell {
                     self.palette_selected = 0;
                 }
             }
+        }
+        // Пошаговый диалог-интервью: Enter — записать ответ и следующий
+        // вопрос (на последнем — завершить). Esc — общий блок ниже (верх стека).
+        if self.overlay_open(&Overlay::Interview) && key == "enter" {
+            self.interview_enter(window, cx);
+            return;
         }
         // Роуминг по очереди (UIX §6, v6): ↑/↓/Home/End двигают выбор.
         // Фокус на пилюле темы — стрелки её (toggle), не очереди.
@@ -2143,6 +2265,18 @@ impl Shell {
                         &self.alloc_focus(cx, "harness-rewrite"),
                         cx,
                         |this, _, cx| this.rewrite_brief(cx),
+                    ))
+                    // Пошаговый диалог-интервью (BACKLOG §2): вопросы скилла
+                    // harness-interview, финальный шаг — существующее переписывание.
+                    .child(button(
+                        "harness-interview",
+                        "Интервью",
+                        palette,
+                        false,
+                        false,
+                        &self.alloc_focus(cx, "harness-interview"),
+                        cx,
+                        Self::open_interview,
                     )),
             )
             .child(
@@ -6054,6 +6188,180 @@ impl Shell {
                     .child(command.hint),
             )
     }
+
+    // ── Пошаговый диалог-интервью ──
+
+    /// Диалог интервью: режим и прогресс, вопрос с вариантами, поле ответа,
+    /// кнопки «Назад»/«Пропустить»/«Завершить» (BACKLOG §2, скилл
+    /// `harness-interview`). Подложка и роль диалога — как у палитры (00a044d).
+    fn interview_panel(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("interview-overlay")
+            .test_support()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .flex()
+            .justify_center()
+            .pt(px(96.))
+            .px(step(3))
+            .child(Self::interview_backdrop(palette, cx))
+            .child(self.interview_card(palette, cx))
+    }
+
+    /// Подложка диалога: затемняет фон, клик мимо панели закрывает диалог
+    /// (паттерн подложки палитры, 00a044d).
+    fn interview_backdrop(palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .id("interview-backdrop")
+            .test_support()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .bg(gpui_color(palette.bg).opacity(tokens::SCRIM_OPACITY))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.close_interview(window, cx);
+            }))
+    }
+
+    /// Панель диалога: заголовок, вопрос, поле ответа, кнопки, статус, подсказка.
+    fn interview_card(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let question = self.interview_question();
+        let options = if question.options.is_empty() {
+            SharedString::from("Свободный ответ.")
+        } else {
+            SharedString::from(format!(
+                "{} (первая — рекомендация)",
+                question.options.join(" / ")
+            ))
+        };
+        div()
+            .id("interview-panel")
+            .role(gpui_kit::Role::Dialog)
+            .test_support()
+            .aria_label("Интервью")
+            .w_full()
+            .max_w(px(560.))
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .p(step(3))
+            .bg(gpui_color(palette.surface))
+            .border_2()
+            .border_color(gpui_color(palette.accent))
+            .shadow_lg()
+            // Панель гасит клик — подложка слышит только клики мимо неё.
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+            }))
+            .child(self.interview_header(palette))
+            .child(
+                div()
+                    .id("interview-question")
+                    .test_support()
+                    .text_size(font(2))
+                    .child(question.text),
+            )
+            .child(
+                div()
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(options),
+            )
+            .child(field(
+                &self.interview_input,
+                "interview-answer",
+                "Ответ владельца",
+                palette,
+            ))
+            .child(self.interview_buttons(palette, cx))
+            .child(
+                div()
+                    .id("interview-status")
+                    .role(gpui_kit::Role::Status)
+                    .test_support()
+                    .aria_label(self.interview_status.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.muted))
+                    .child(self.interview_status.clone()),
+            )
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child("Enter — следующий вопрос · Esc — закрыть (диалог восстановится при следующем запуске)"),
+            )
+    }
+
+    /// Заголовок диалога: режим (общий с панелью harness) и прогресс вопросов.
+    fn interview_header(&self, palette: Palette) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(step(2))
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(format!(
+                        "ИНТЕРВЬЮ · режим {}",
+                        HARNESS_MODES[self.harness_mode].0
+                    )),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(font(0))
+                    .text_color(gpui_color(palette.muted))
+                    .child(format!(
+                        "Вопрос {} из {}",
+                        self.interview_index + 1,
+                        interview::CORE_QUESTIONS.len()
+                    )),
+            )
+    }
+
+    /// Ряд кнопок диалога: «Назад»/«Пропустить» слева, «Завершить» справа.
+    fn interview_buttons(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(step(2))
+            .child(button(
+                "interview-back",
+                "Назад",
+                palette,
+                false,
+                false,
+                &self.alloc_focus(cx, "interview-back"),
+                cx,
+                Self::interview_back,
+            ))
+            .child(button(
+                "interview-skip",
+                "Пропустить",
+                palette,
+                false,
+                false,
+                &self.alloc_focus(cx, "interview-skip"),
+                cx,
+                Self::interview_skip,
+            ))
+            .child(div().flex_1())
+            .child(button(
+                "interview-finish",
+                "Завершить",
+                palette,
+                true,
+                false,
+                &self.alloc_focus(cx, "interview-finish"),
+                cx,
+                Self::interview_finish,
+            ))
+    }
 }
 
 impl Render for Shell {
@@ -6114,6 +6422,10 @@ impl Render for Shell {
             _ => None,
         }) {
             root = root.child(self.result_viewer(&file, palette, cx));
+        }
+        // Диалог интервью ниже палитры (Ctrl+K поверх — Esc закрывает палитру).
+        if self.overlay_open(&Overlay::Interview) {
+            root = root.child(self.interview_panel(palette, cx));
         }
         if self.overlay_open(&Overlay::Palette) {
             root = root.child(self.command_palette(palette, cx));
