@@ -450,6 +450,12 @@ pub const DISABLED_NO_ACCENT: bool = true;
 /// `disabled.hover: false`).
 pub const DISABLED_NO_HOVER: bool = true;
 
+/// Подложка модальных слоёв (палитра, просмотрщик): `palette.bg` с этой
+/// непрозрачностью (v6 `.cmdk-back`/`.dlg-back`, P0 UI-аудита).
+///
+/// Значение точно представимо в f32/f64 (5/8) — сверка с `pixel.json` при EPS 1e-9.
+pub const SCRIM_OPACITY: f32 = 0.625;
+
 // ---------------------------------------------------------------------------
 // Дизер
 // ---------------------------------------------------------------------------
@@ -829,6 +835,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // сверка всех числовых токенов с pixel.json одним тестом.
     fn pixel_json_numeric_tokens_match() {
         let json = pixel_json();
         // spacing (:577)
@@ -928,6 +935,17 @@ mod tests {
             json.path(&["disabled", "hover"])
                 .and_then(super::super::minijson::Value::as_bool),
             Some(!DISABLED_NO_HOVER)
+        );
+        // scrim (подложка модальных слоёв)
+        assert!(near(
+            json.path(&["scrim", "opacity"])
+                .and_then(super::super::minijson::Value::as_f64)
+                .expect("scrim opacity"),
+            f64::from(SCRIM_OPACITY)
+        ));
+        assert_eq!(
+            json.path(&["scrim", "color"]).and_then(|v| v.as_str()),
+            Some("bg")
         );
     }
 

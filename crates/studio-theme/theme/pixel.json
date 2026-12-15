@@ -58,6 +58,7 @@
   "cursor": { "default": "default", "pointer": "pointer", "text": "text", "grab": "grab" },
   "scrollbar": { "track_px": 8, "thumb": "square", "outline_px": 1, "stock_gpui_kit": false },
   "disabled": { "opacity": 0.5, "accent": false, "hover": false },
+  "scrim": { "opacity": 0.625, "color": "bg" },
   "contrast": {
     "text_min": 4.5,
     "border_and_focus_min": 3.0,

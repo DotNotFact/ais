@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AppContext, Bounds, TestAppContext, WindowBounds, WindowOptions, px, size};
 use serde_json::Value;
 use studio_api::ReadFacade;
@@ -2214,6 +2214,45 @@ fn palette_arrows_and_enter_choose_command(cx: &mut TestAppContext) {
         assert!(
             window.find_all("command-panel").is_empty(),
             "палитра закрылась после выполнения команды"
+        );
+    });
+}
+
+/// Палитра команд (P0 UI-аудита, пункт 3): панель объявлена диалогом
+/// (role=dialog + имя), подложка затемняет фон, клик мимо панели закрывает.
+#[gpui_kit::test]
+fn palette_dialog_role_and_backdrop_closes(cx: &mut TestAppContext) {
+    let handle = open_shell(cx, "palette-dialog");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("command-open", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("command-panel").is_empty(),
+            "палитра открыта"
+        );
+        // Панель — диалог: экранный диктор понимает модальный слой.
+        let dialogs = window.find_all_by_role(gpui_kit::Role::Dialog);
+        assert!(
+            dialogs.iter().any(|d| d.label() == Some("Палитра команд")),
+            "панель с role=dialog и именем: {:?}",
+            dialogs.iter().map(|d| d.label()).collect::<Vec<_>>()
+        );
+        // Подложка есть и накрывает оверлей.
+        assert!(
+            !window.find_all("command-backdrop").is_empty(),
+            "подложка под панелью"
+        );
+        // Клик мимо панели (в угол, не в панель) закрывает палитру.
+        window.click_at(
+            "command-backdrop",
+            gpui_kit::Point::new(gpui_kit::px(10.), gpui_kit::px(10.)),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(
+            window.find_all("command-panel").is_empty(),
+            "клик по подложке закрыл палитру"
         );
     });
 }

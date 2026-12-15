@@ -5532,10 +5532,29 @@ impl Shell {
             .justify_center()
             .pt(px(96.))
             .px(step(3))
+            // Подложка (v6 `.cmdk-back`, P0 UI-аудита): затемняет фон под
+            // оверлеем; клик мимо панели закрывает палитру. Соседний слой под
+            // панелью — клик по панели в подложку не попадает.
+            .child(
+                div()
+                    .id("command-backdrop")
+                    .test_support()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .bg(gpui_color(palette.bg).opacity(tokens::SCRIM_OPACITY))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_palette(window, cx);
+                    })),
+            )
             .child(
                 div()
                     .id("command-panel")
+                    .role(gpui_kit::Role::Dialog)
                     .test_support()
+                    .aria_label("Палитра команд")
                     .w_full()
                     .max_w(px(560.))
                     .flex()
@@ -5546,6 +5565,13 @@ impl Shell {
                     .border_2()
                     .border_color(gpui_color(palette.accent))
                     .shadow_lg()
+                    // GPUI шлёт клик всем hitbox-ам под курсором (не только
+                    // переднему): без остановки всплытия клик по панели доходит
+                    // до подложки и закрывает палитру. Панель гасит клик —
+                    // подложка слышит только клики мимо неё.
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                    }))
                     .child(field(
                         &self.palette_input,
                         "command-input",
@@ -5557,7 +5583,7 @@ impl Shell {
                         div()
                             .text_size(font(0))
                             .text_color(gpui_color(palette.muted))
-                            .child("Esc — закрыть · Ctrl+K — открыть"),
+                            .child("Esc — закрыть · Ctrl+K — переключить · ↑↓ — выбор · Enter — перейти"),
                     ),
             )
     }
