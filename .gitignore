@@ -27,3 +27,49 @@ harness/repo_snapshot.md
 
 # .agents/skills/rust-testing — junction на personal-wiki (домашний канон); ссылки не версионируются
 /.agents/skills/rust-testing/
+
+# зависимости Node.js
+node_modules/
+
+# локальные результаты генерации и рендеры
+/output/
+/examples/motion-ru/checks/
+/examples/motion-ru/*.mp4
+
+# кэши Python и Node.js
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# локальные сборки и покрытие тестов
+/build/
+/dist/
+/out/
+/coverage/
+
+# логи пакетных менеджеров
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# локальные секреты (пример конфигурации остаётся в репозитории)
+/.env
+/.env.*
+!/.env.example
+
+# временные и резервные файлы
+*.tmp
+*.bak
+*.swp
+
+# служебные файлы ОС и IDE
+.DS_Store
+Thumbs.db
+.vs/
+.idea/
