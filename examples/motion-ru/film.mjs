@@ -131,6 +131,9 @@ export function mux(dir,temp,props){
   writeFileSync(join(dir,"actions.json"),inspection.stdout||"{}");
   if(inspection.status!==0)throw Error("Проверка действий не пройдена. См. actions.json");
  }
+ const mix=report.stdout.match(/Mix ([-.\d]+) LUFS ([-.\d]+) dBTP/);
+ if(!mix)throw Error("Нет измерений финального микса");
+ writeFileSync(join(dir,"eval.json"),JSON.stringify({schema:1,kind:"motion",status:"TECHNICAL_PASS",review:"pending",frames:props.board.frames,lufs:Number(mix[1]),truePeak:Number(mix[2])},null,2));
  renameSync(target,join(dir,"preview.mp4"));
 }
 export async function prepare(config){
