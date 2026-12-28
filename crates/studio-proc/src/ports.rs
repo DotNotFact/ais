@@ -167,7 +167,7 @@ mod tests {
     fn parse_listening_empty_when_nothing_listens() {
         // Нет совпадений → PowerShell печатает пусто → пустой список.
         let result = parse_listening("", &[8188]).expect("пустой вывод");
-        assert!(result.is_empty());
+        assert!(result.is_empty(), "нет совпадений: список пуст");
     }
 
     #[test]

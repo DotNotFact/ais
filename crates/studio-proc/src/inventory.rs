@@ -152,21 +152,28 @@ pub fn free_ram_gb(cfg: &ProcConfig) -> Option<f64> {
     Some(kb / 1024.0 / 1024.0)
 }
 
+fn output_drive(root: &std::path::Path) -> Option<char> {
+    use std::path::{Component, Prefix};
+    let Component::Prefix(prefix) = root.components().next()? else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) if drive.is_ascii_alphabetic() => {
+            Some(char::from(drive))
+        }
+        _ => None,
+    }
+}
+
 /// Свободное место на диске корня `root`, ГБ (Health.cs:64–66: `DriveInfo`
 /// корня `OutputRoot`, `/1e9`). `None` — PowerShell не отдал число.
 #[must_use]
 pub fn disk_free_gb(cfg: &ProcConfig, root: &std::path::Path) -> Option<f64> {
-    let drive = root
-        .components()
-        .next()
-        .map(|c| {
-            c.as_os_str()
-                .to_string_lossy()
-                .trim_end_matches(['\\', '/', ':'])
-                .to_owned()
-        })
-        .filter(|d| !d.is_empty())?;
-    let script = format!("$ErrorActionPreference='Stop'; (Get-PSDrive '{drive}').Free");
+    // Windows PowerShell can return an empty PSDrive.Free in restricted sessions.
+    let drive = output_drive(root)?;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; [System.IO.DriveInfo]::new('{drive}:').AvailableFreeSpace"
+    );
     let out = tools::run_tool(
         &cfg.powershell_exe,
         &tools::ps_args(&script)
@@ -180,7 +187,7 @@ pub fn disk_free_gb(cfg: &ProcConfig, root: &std::path::Path) -> Option<f64> {
         return None;
     }
     let bytes: f64 = out.stdout.trim().parse().ok()?;
-    Some(bytes / 1e9)
+    (bytes.is_finite() && bytes >= 0.0).then_some(bytes / 1e9)
 }
 
 /// Найти `ComfyUI` (Procs.cs:40–51): запрос только по `python.exe` (меню рисуется
@@ -294,6 +301,19 @@ mod tests {
         let text = "\"Foo\",\"Bar\"\n\"1\",\"2\"\n";
         let err = parse_proc_infos(text).expect_err("нет ProcessId");
         assert!(matches!(err, ProcError::Parse { .. }), "получено: {err:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn disk_query_only_interpolates_the_drive_letter() {
+        use std::path::Path;
+        assert_eq!(
+            super::output_drive(Path::new(r"D:\work's files")),
+            Some('D')
+        );
+        assert_eq!(super::output_drive(Path::new(r"\\?\E:\data")), Some('E'));
+        assert_eq!(super::output_drive(Path::new(r"\\host\share")), None);
+        assert_eq!(super::output_drive(Path::new("relative")), None);
     }
 
     #[test]

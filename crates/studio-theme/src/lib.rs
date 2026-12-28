@@ -1,4 +1,4 @@
-//! studio-theme — СТИЛЕВОЙ ФАЙЛ studio-rs: токены из `theme/pixel.json`
+//! studio-theme — СТИЛЕВОЙ ФАЙЛ AIS: токены из `theme/pixel.json`
 //! (единственный источник правды), палитры light/dark, 17 шаблонов блоков,
 //! пиксель-примитивы. Фаза 5 (ДО любого UI; C.7 `DoD` — `RUST-STUDIO-ПРОМПТ.md:610`).
 //!

@@ -1,7 +1,7 @@
 //! Классификация процесса → роль студии (паритет Procs.cs:53–71; роли — parity-map:143).
 //!
 //! 11 ролей: `ComfyUI` / Озвучка / Тест голоса / Python / Ollama / Очередь (legacy) /
-//! Меню (legacy) / Blender / Node-Remotion / ffmpeg / AI Studio. Порядок проверок —
+//! Меню (legacy) / Blender / Node-Remotion / ffmpeg / AIS. Порядок проверок —
 //! семантика (первое совпадение побеждает): правило «Python из `AiRoot`» стоит ПОСЛЕ
 //! точных правил `ComfyUI`/TTS, иначе python.exe из `D:\AI` с `ComfyUI\main.py` в
 //! командной строке стал бы «Python» вместо «`ComfyUI`».
@@ -168,7 +168,7 @@ pub fn classify(info: &ProcInfo, ai_root: &str) -> Option<(Role, &'static str)> 
     if name == "ffmpeg.exe" {
         return Some((Role::Ffmpeg, "склейка/кодирование видео"));
     }
-    // Procs.cs:69 — второй экземпляр AI Studio.
+    // Procs.cs:69 — второй экземпляр AIS.
     if name == "ais.exe" {
         return Some((
             Role::Ais,

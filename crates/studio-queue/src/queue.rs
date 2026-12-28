@@ -104,6 +104,12 @@ struct Inner {
 }
 
 impl JobQueue {
+    /// Экран выбора папки не владеет файлом очереди. Запись и загрузка запрещены.
+    #[must_use]
+    pub fn detached() -> Self {
+        Self::default_with_file(PathBuf::new())
+    }
+
     /// Очередь с путём queue.json (конструктор для тестов и вызывающего кода).
     #[must_use]
     pub fn default_with_file(file: PathBuf) -> Self {
@@ -221,6 +227,12 @@ impl JobQueue {
     /// [`QueueError::Io`] — ошибка записи при финальном `save()`; битые/отсутствующие файлы
     /// → Ok(()) с пустой очередью (C# молча стартует пустым, Queue.cs:80–84).
     pub fn load(&self, restore: RestoreFn<'_>) -> Result<(), QueueError> {
+        if self.file.as_os_str().is_empty() {
+            return Err(QueueError::Io {
+                path: "queue.json".into(),
+                source: std::io::Error::other("Сначала подключите хранилище AIS"),
+            });
+        }
         // Queue.cs:78: Directory.CreateDirectory(Path.GetDirectoryName(path)!).
         if let Some(parent) = self.file.parent() {
             let _ = fs::create_dir_all(parent);
@@ -249,6 +261,67 @@ impl JobQueue {
             return Ok(());
         };
 
+        self.restore_items(&root, restore, true)
+    }
+
+    /// Чтение при выборе папки, без нормализации, записи и создания каталогов.
+    ///
+    /// # Errors
+    /// Недоступная или повреждённая очередь блокирует подключение.
+    pub fn load_snapshot(&self, restore: RestoreFn<'_>) -> Result<(), QueueError> {
+        if self.file.as_os_str().is_empty() {
+            return Err(QueueError::Io {
+                path: "queue.json".into(),
+                source: std::io::Error::other("Сначала подключите хранилище AIS"),
+            });
+        }
+        let backup = bak_path(&self.file);
+        let mut corruption = None;
+        for src in [&self.file, &backup] {
+            let text = match fs::read_to_string(src) {
+                Ok(text) => text,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => {
+                    return Err(QueueError::Io {
+                        path: src.display().to_string(),
+                        source,
+                    });
+                }
+            };
+            let parsed: Value = match serde_json::from_str(&text) {
+                Ok(doc) => doc,
+                Err(err) => {
+                    corruption = Some(QueueError::Corrupt {
+                        reason: err.to_string(),
+                    });
+                    continue;
+                }
+            };
+            let valid = parsed
+                .get("items")
+                .and_then(Value::as_array)
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| item.get("payload").is_some_and(Value::is_object))
+                });
+            if !valid {
+                corruption = Some(QueueError::Corrupt {
+                    reason: "неверный список заданий".into(),
+                });
+                continue;
+            }
+            return self.restore_items(&parsed, restore, false);
+        }
+        corruption.map_or(Ok(()), Err)
+    }
+
+    fn restore_items(
+        &self,
+        root: &Value,
+        restore: RestoreFn<'_>,
+        persist: bool,
+    ) -> Result<(), QueueError> {
         let items_arr = root
             .get("items")
             .and_then(Value::as_array)
@@ -317,6 +390,9 @@ impl JobQueue {
         inner.running.flag = false;
         inner.running_groups.clear();
 
+        if !persist {
+            return Ok(());
+        }
         // Queue.cs:112: Save() после Load — под тем же замком (save_locked), без окна гонки.
         if let Err(e) = self.save_locked(&inner) {
             inner.items = before_items;
@@ -360,6 +436,12 @@ impl JobQueue {
     /// [`studio_core::filelock`]) — занятой замок → [`QueueError::Locked`], запись не
     /// выполняется.
     fn save_locked(&self, inner: &Inner) -> Result<(), QueueError> {
+        if self.file.as_os_str().is_empty() {
+            return Err(QueueError::Io {
+                path: "queue.json".into(),
+                source: std::io::Error::other("Сначала подключите хранилище AIS"),
+            });
+        }
         let items: Vec<Value> = inner.items.iter().map(QueueItem::to_json).collect();
         let doc = serde_json::json!({ "running": false, "runningGroups": [], "items": items });
         let text = serde_json::to_string_pretty(&doc).map_err(|e| QueueError::Corrupt {
@@ -1461,11 +1543,17 @@ mod tests {
         fs::write(q.file(), "{битый").expect("основной");
         fs::write(bak_path(q.file()), "{тоже битый").expect(".bak");
         q.load(&restore_ok).expect("пустая очередь — не ошибка");
-        assert!(q.snapshot().is_empty());
+        assert!(
+            q.snapshot().is_empty(),
+            "битый основной и .bak: очередь пуста"
+        );
         // NIT-7: основной файл теперь валидный (save().normalise пустого состояния).
         let text = fs::read_to_string(q.file()).expect("читаем основной");
         let v: Value = serde_json::from_str(&text).expect("валидный JSON после save");
-        assert!(v.get("items").and_then(Value::as_array).unwrap().is_empty());
+        assert!(
+            v.get("items").and_then(Value::as_array).unwrap().is_empty(),
+            "после save: items пусто"
+        );
     }
 
     #[test]

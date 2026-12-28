@@ -260,8 +260,8 @@ mod tests {
         let item = QueueItem::from_json(&v, || "00000000".to_string());
         assert_eq!(item.mode, "local");
         assert_eq!(item.status, STATUS_WAITING);
-        assert!(item.files.is_empty());
-        assert!(item.steps.is_empty());
+        assert!(item.files.is_empty(), "нет файлов: files пусто");
+        assert!(item.steps.is_empty(), "нет шагов: steps пусто");
         assert!(!item.auto);
     }
 
