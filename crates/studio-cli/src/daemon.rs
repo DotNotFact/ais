@@ -78,13 +78,25 @@ fn seed_projects_file(settings: &Settings) {
 ///
 /// # Errors
 ///
-/// `ensure_dirs` (logs/runs) и `queue.load` (запись нормализованного `queue.json`) —
-/// старт без каталогов/очереди не имеет смысла.
+/// Непривязанный профиль (settings.json отсутствует, ROOT 26.12.2026) — отказ ДО любых
+/// записей в хранилище. `ensure_dirs` (logs/runs) и `queue.load` (запись нормализованного
+/// `queue.json`) — старт без каталогов/очереди не имеет смысла.
 pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
     let settings = Settings::load(settings_path);
     if let Some(warning) = settings.load_warning() {
         // C# Program.cs:21: владелец должен знать о проблеме settings.json.
         eprintln!("Настройки: {warning}");
+    }
+    // ROOT (26.12.2026, docs/decisions.md): чистый старт — settings.json отсутствует, демон
+    // отказывает ДО записей в хранилище: ни каталогов logs/runs, ни seed'а projects.json,
+    // ни queue.json. Владелец указывает существующий профиль или выбирает папку в окне.
+    if !settings.is_bound() {
+        anyhow::bail!(
+            "демон: хранилище не привязано — settings.json ({}) отсутствует; \
+             укажи существующий профиль или открой окно (ais ui / ais-ui.exe): \
+             до выбора папки записи в хранилище нет",
+            settings_path.to_string_lossy()
+        );
     }
     settings
         .ensure_dirs()
@@ -119,7 +131,7 @@ pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
             killed
         }));
     }
-    // Автоуборка при старте (Keep.AutoClean при запуске AI Studio) — в фоне,
+    // Автоуборка при старте (Keep.AutoClean при запуске AIS) — в фоне,
     // итог виден в «Что работает» (keep/info lastClean) и логе autoclean.log.
     {
         let facade_bg = Arc::clone(&facade);
@@ -195,9 +207,9 @@ pub fn run(settings_path: &Path, pid_path: &Path) -> anyhow::Result<()> {
     crate::health::spawn_refresher(Arc::clone(&ctx.facade), ctx.settings.clone());
     // Цикл воркера (C# QueueWorker): демон исполняет задачи запущенной очереди;
     // ▶ владельца ставит флаг start (окно/HTTP), без него шаг только для auto.
-    let _worker_loop = studio_api::worker::spawn_loop(Arc::clone(&ctx.facade));
     let mut server = bind(&ctx)?;
     let _lock = PidLock::acquire(pid_path)?;
+    let _worker_loop = studio_api::worker::spawn_loop(Arc::clone(&ctx.facade))?;
     println!(
         "ais демон: слушаю http://{} (PID {}), PID-лок {}",
         server.local_addr(),
@@ -394,5 +406,49 @@ mod tests {
         assert_eq!(reg.projects.len(), 3, "general/project/ponial");
         assert_eq!(reg.projects[0].id, "general");
         Ok(())
+    }
+
+    #[test]
+    fn missing_root_blocks_bootstrap_without_creating_data() {
+        let root = temp_root("lost-drive");
+        let profile = root.join("settings.json");
+        let missing = root.join("disconnected");
+        std::fs::write(&profile, serde_json::json!({"AiRoot":missing}).to_string())
+            .expect("profile");
+        assert!(prepare(&profile).is_err());
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn prepare_refuses_when_unbound_and_writes_nothing() {
+        // ROOT (26.12.2026, docs/decisions.md): чистый старт — settings.json отсутствует,
+        // демон отказывает ДО записей в хранилище: ни каталогов logs/runs, ни seed'а
+        // projects.json, ни queue.json. Отрицательный тест: вернётся авто-создание при
+        // загрузке — тест упадёт на непустом каталоге.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("studio-cli-74-{nanos}-unbound"));
+        std::fs::create_dir_all(&dir).expect("временный каталог");
+        let settings_path = dir.join("settings.json");
+        // expect_err не зовём: Daemon не Debug. let-else (clippy::manual_let_else).
+        let Err(err) = prepare(&settings_path) else {
+            panic!("чистый старт — демон должен отказаться до записей");
+        };
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("хранилище не привязано"),
+            "«что случилось + что сделать»: {msg}"
+        );
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "до выбора папки не записано ничего: {entries:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

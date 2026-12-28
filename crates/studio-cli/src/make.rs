@@ -15,7 +15,7 @@
 //! его (`--no-window`) и ждёт `/api/health` (Mcp.cs:321–328).
 //!
 //! `--wait`: follow-цикл опроса `/api/queue` с сообщениями партнёра C#
-//! (parity-map:60: «WAITING …», «PAUSED …», «FILE путь», «ERROR окно AI Studio
+//! (parity-map:60: «WAITING …», «PAUSED …», «FILE путь», «ERROR окно ais
 //! закрылось», «ERROR задачу убрали из очереди»). Полноценный STAGE/PROGRESS
 //! (Program.cs:1409) требует воркера очереди — открытый вопрос G8 (план фазы 7).
 //! `ps` (`ShowProcs`, Program.cs:1166) — отдельная задача (studio-proc, parity-map:115).
@@ -139,7 +139,7 @@ fn usage_outcome(recipes: &[Recipe]) -> MakeOutcome {
 #[must_use]
 pub fn load_recipes_from_disk(s: &Settings) -> (Vec<Recipe>, Vec<BrokenEntry>) {
     let path = s.data_dir().join("recipes.json");
-    match std::fs::read_to_string(&path) {
+    let (mut recipes, mut broken) = match std::fs::read_to_string(&path) {
         Ok(text) => {
             // C# File.ReadAllText (Recipes.cs:82) снимает BOM через StreamReader;
             // std::fs::read_to_string — нет, снимаем вручную для паритета.
@@ -153,7 +153,9 @@ pub fn load_recipes_from_disk(s: &Settings) -> (Vec<Recipe>, Vec<BrokenEntry>) {
                 why: format!("не читается: {err}"),
             }],
         ),
-    }
+    };
+    studio_api::custom_photo::append_active(s, &mut recipes, &mut broken);
+    (recipes, broken)
 }
 
 /// Тело `Cli` после проверки справки: payload → `POST /api/run` → «QUEUED {id}»
@@ -385,7 +387,7 @@ fn enqueue(
 }
 
 /// Текст ошибки клиента в терминах C# (parity-map:60): недоступный демон —
-/// «окно AI Studio закрылось» (Program.cs:1435), остальное — как есть.
+/// «окно ais закрылось» (Program.cs:1435), остальное — как есть.
 fn api_message(err: &ClientError) -> String {
     match err {
         ClientError::NotRunning => "окно ais закрылось".to_string(),
@@ -703,7 +705,7 @@ mod tests {
         assert_eq!(out.exit, 2, "--флаг первым — справка");
         let out = run(&argv(&["нет-такого", "--topic", "Коты"]), &env.settings);
         assert_eq!(out.exit, 2, "неизвестный рецепт — справка");
-        assert!(out.stderr.is_empty());
+        assert_eq!(out.stderr.len(), 0, "{:?}", out.stderr);
     }
 
     #[test]
@@ -762,7 +764,7 @@ mod tests {
             &env.settings,
         );
         assert_eq!(out.exit, 0, "stderr: {:?}", out.stderr);
-        assert!(out.stderr.is_empty());
+        assert_eq!(out.stderr.len(), 0, "{:?}", out.stderr);
         assert_eq!(out.stdout.len(), 1);
         let id = queued_id(&out.stdout[0]);
         assert_eq!(id.len(), 8, "id — 8 hex (Queue.cs:30): {id}");

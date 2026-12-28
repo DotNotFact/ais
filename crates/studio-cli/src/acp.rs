@@ -24,10 +24,10 @@ pub fn run(settings_path: &Path) -> anyhow::Result<()> {
     if let Some(warning) = settings.load_warning() {
         eprintln!("Настройки: {warning}");
     }
-    // Демон поднимает свои каталоги; здесь предупреждение, а не отказ: ACP не пишет на диск.
-    if let Err(err) = settings.ensure_dirs() {
-        eprintln!("каталоги студии: {err}");
-    }
+    // Мост пишет журнал действий. До подключения хранилища он недоступен.
+    settings
+        .ensure_dirs()
+        .context("подключите хранилище в AIS")?;
     let server = Arc::new(AcpServer::new(&settings));
     // Stdout (не StdoutLock): поток хода пишет из своего потока — замок берёт сам адаптер.
     server

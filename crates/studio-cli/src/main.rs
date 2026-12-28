@@ -1,4 +1,4 @@
-//! ais — CLI-хаб AI Studio (порт C#-версии `D:\AI\app`).
+//! ais — CLI для AIS (порт версии на C#).
 //!
 //! Фаза 2, задача 2.1 + фаза 7, задача 7.4: daemon-режим `--no-window` — HTTP-сервер
 //! studio-api на `127.0.0.1:<Settings::daemon_port>` (7.2-ядро + эндпоинты 7.3) поверх
@@ -27,6 +27,9 @@ mod lab;
 mod make;
 mod mcp;
 mod models;
+mod motion_check;
+mod motion_plan;
+mod photo;
 mod plugins_cmd;
 mod ps;
 mod selftest;
@@ -45,7 +48,10 @@ ais <команда>
   lab         песочница промптов: list|ab|promote|rollback (C# `Lab`)
   ask         запросы разрешения (политика ask): list|resolve|wait
   harness     генератор набора: skills|manifest|apply
+  photo       своя модель и граф фото. Команды check, apply, status, rollback
   models      реестр моделей и корней студии (GET /api/models)
+  motion-check   файлы и связи графа Drama 3 без запуска модели
+  motion-plan <продукт> <задача> <результат> <действие> [секунды]   раскадровка SaaS в JSON
   mcp         MCP-мост через stdio (фаза 7)
   acp         ACP-адаптер через stdio (фаза 7)
   ui          запуск окна интерфейса (фаза 6)
@@ -67,7 +73,7 @@ enum Invocation {
     },
     /// `mcp`: MCP-сервер на stdio (задача 7.5) — инструменты `generate`/`queue_status`/`cancel`.
     Mcp,
-    /// `acp`: ACP-адаптер на stdio (задача 7.6) — протокол ACP v1, studio-rs = агент.
+    /// `acp`: ACP-адаптер на stdio (задача 7.6) — протокол ACP v1, AIS = агент.
     Acp,
     /// `make <рецепт> …`: постановка задачи в очередь (задача 3.7); аргументы после `make`.
     Make(Vec<String>),
@@ -87,6 +93,9 @@ enum Invocation {
     Harness(Vec<String>),
     /// `models`: реестр моделей и корней студии.
     Models,
+    Photo(Vec<String>),
+    MotionCheck,
+    MotionPlan(Vec<String>),
     Unknown(String),
     Usage,
 }
@@ -94,6 +103,11 @@ enum Invocation {
 /// `--no-window` — аргумент, а не субкоманда, поэтому проверяется ДО диспетча
 /// по `args.first()` (в любой позиции аргументов).
 fn parse_invocation(args: &[String]) -> Invocation {
+    if let Some((command, fields)) = args.split_first()
+        && command == "motion-plan"
+    {
+        return Invocation::MotionPlan(fields.to_vec());
+    }
     if args.iter().any(|arg| arg == "--no-window") {
         return Invocation::Daemon;
     }
@@ -119,17 +133,58 @@ fn parse_invocation(args: &[String]) -> Invocation {
         Some("lab") => Invocation::Lab(args.iter().skip(1).cloned().collect()),
         Some("ask") => Invocation::Ask(args.iter().skip(1).cloned().collect()),
         Some("harness") => Invocation::Harness(args.iter().skip(1).cloned().collect()),
+        Some("motion-check") if args.len() == 1 => Invocation::MotionCheck,
         Some("models") => Invocation::Models,
+        Some("photo") => Invocation::Photo(args.iter().skip(1).cloned().collect()),
         Some(other) => Invocation::Unknown(other.to_owned()),
     }
 }
 
 /// Путь settings.json (C# Settings.cs:89–91: `AppContext.BaseDirectory\..\settings.json` —
-/// `bin\ais.exe` → `app\settings.json`). Портативный exe: каталог exe → родитель.
+/// `bin\ais.exe` → `app\settings.json`). При `portable.txt` профиль рядом с exe.
 /// `current_exe` не удался (практически невозможно) — `settings.json` от текущего каталога.
 // Путь settings.json по умолчанию — общий источник studio_api::read::default_settings_path
 // (задача 6.1b: дубли сняты; правило «REST + CLI-команды не дублируют логику»).
 use studio_api::read::default_settings_path;
+
+fn run_ui() -> ExitCode {
+    // Окно живёт в этом процессе: `studio_ui::run_with_facade` блокирует
+    // поток до закрытия. Фасад — демонский (`prepare`: очередь с диска +
+    // restore), refresher health наполняет «Что работает» (cli→proc).
+    // Бинарь — место, где типизированная ошибка становится сообщением (P0-B.2).
+    // ROOT (26.12.2026, docs/decisions.md): чистый старт — окно открывается
+    // и без привязки: `prepare` (очередь с диска + seed) — только привязанному
+    // профилю; непривязанному фасад из `open_app` (без старт-записей, очередь
+    // пуста), воркер-цикл гейтнут внутри run_with_facade.
+    let settings_path = default_settings_path();
+    let (facade, settings) = if studio_core::Settings::load(&settings_path)
+        .ensure_dirs()
+        .is_ok()
+    {
+        match daemon::prepare(&settings_path) {
+            Ok(ctx) => (ctx.facade, ctx.settings),
+            Err(err) => {
+                eprintln!("окно: подготовка не удалась: {err:#}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let facade = studio_api::read::open_app(&settings_path);
+        let settings = facade.settings();
+        (facade, settings)
+    };
+    if matches!(
+        facade.storage_status(),
+        studio_core::settings::StorageStatus::Available
+    ) {
+        health::spawn_refresher(std::sync::Arc::clone(&facade), settings);
+    }
+    if let Err(err) = studio_ui::run_with_facade(facade) {
+        eprintln!("{err}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -169,26 +224,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Invocation::Ui => {
-            // Окно живёт в этом процессе: `studio_ui::run_with_facade` блокирует
-            // поток до закрытия. Фасад — демонский (`prepare`: очередь с диска +
-            // restore), refresher health наполняет «Что работает» (cli→proc).
-            // Бинарь — место, где типизированная ошибка становится сообщением (P0-B.2).
-            let settings_path = default_settings_path();
-            let ctx = match daemon::prepare(&settings_path) {
-                Ok(ctx) => ctx,
-                Err(err) => {
-                    eprintln!("окно: подготовка не удалась: {err:#}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            health::spawn_refresher(std::sync::Arc::clone(&ctx.facade), ctx.settings.clone());
-            if let Err(err) = studio_ui::run_with_facade(ctx.facade) {
-                eprintln!("{err}");
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
-        }
+        Invocation::Ui => run_ui(),
         Invocation::Ps => match ps::run_ps(&default_settings_path()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -212,6 +248,9 @@ fn main() -> ExitCode {
         Invocation::Ask(args) => ExitCode::from(ask::run(&args, &default_settings_path())),
         Invocation::Harness(args) => ExitCode::from(harness::run(&args, &default_settings_path())),
         Invocation::Models => ExitCode::from(models::run(&default_settings_path())),
+        Invocation::Photo(args) => photo::run(&args, &default_settings_path()),
+        Invocation::MotionCheck => motion_check::run(&default_settings_path()),
+        Invocation::MotionPlan(fields) => motion_plan::run(&fields),
         Invocation::Make(args) => {
             // Задача 3.7/7.4: `make` → POST /api/run → «QUEUED {id}» (parity-map:59–63).
             let out = make::run(&args, &default_settings_path());

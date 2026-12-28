@@ -24,15 +24,20 @@ pub fn run(settings_path: &Path) -> anyhow::Result<()> {
         // C# Program.cs:21: владелец должен знать о проблеме settings.json — в stderr.
         eprintln!("Настройки: {warning}");
     }
-    // Демон поднимает свои каталоги; здесь предупреждение, а не отказ: MCP не пишет на диск.
-    if let Err(err) = settings.ensure_dirs() {
-        eprintln!("каталоги студии: {err}");
-    }
+    // Мост пишет журнал действий. До подключения хранилища он недоступен.
+    settings
+        .ensure_dirs()
+        .context("подключите хранилище в AIS")?;
     let server = McpServer::new(&settings);
     let stdout = io::stdout();
     // BufReader<Stdin> вместо StdinLock: elicitation читает stdin из reader-потока,
     // а MutexGuard<StdinRaw> — не Send.
+    #[allow(
+        clippy::bufreader_stdin,
+        reason = "McpServer::serve requires Send + static. StdinLock cannot cross threads."
+    )]
+    let input = io::BufReader::new(io::stdin());
     server
-        .serve(io::BufReader::new(io::stdin()), stdout.lock())
+        .serve(input, stdout.lock())
         .context("MCP: stdio-цикл оборвался")
 }

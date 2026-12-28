@@ -133,7 +133,7 @@ fn skills(api: &Client, args: &[String]) -> Result<u8> {
         .cloned()
         .unwrap_or_default();
     if skills.is_empty() {
-        println!("Канон скиллов пуст — проверь папку studio-rs/.agents/skills.");
+        println!("Канон скиллов пуст — проверь .agents/skills в каталоге AIS.");
         return Ok(0);
     }
     for skill in skills {
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(all(&args, "--skill"), vec!["a", "b"]);
         assert_eq!(opt(&args, "--kind"), "rust");
         assert_eq!(opt(&args, "--нет"), "");
-        assert!(all(&args, "--нет").is_empty());
+        assert_eq!(all(&args, "--нет").len(), 0);
     }
 
     #[test]
