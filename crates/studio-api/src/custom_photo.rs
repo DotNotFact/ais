@@ -40,17 +40,11 @@ fn cache_lock() -> std::sync::MutexGuard<'static, HashMap<VerifyKey, String>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Отказ жёсткой ссылки: файловая система без ссылок (exFAT/FAT32) получает
-/// совет, остальные ошибки диска — общий текст (находка ревью CUSTOM #2).
-fn hard_link_error(e: io::Error) -> Error {
-    if e.kind() == io::ErrorKind::Unsupported || e.raw_os_error() == Some(50) {
-        Error::Bad(
-            "Хранилище не поддерживает жёсткие ссылки. Нужен диск NTFS — переместите хранилище.",
-        )
-    } else {
-        Error::Io(e)
-    }
+/// Публикуем без перезаписи чужого файла и без второй копии весов.
+fn publish_new(temp: tempfile::TempPath, dest: &Path) -> Result<()> {
+    temp.persist_noclobber(dest).map_err(|e| Error::Io(e.error))
 }
+
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -97,6 +91,9 @@ pub struct Selection {
 const SDXL_SHA: &str = "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b";
 const SDXL_FILE: &str = "sd_xl_base_1.0.safetensors";
 const SDXL_LICENSE: &str = "OpenRAIL++-M";
+
+/// Labels offered by the editor. The server checks the digest independently.
+pub const MODEL_LICENSES: [&str; 5] = ["MIT", "Apache-2.0", "CC0", "свой", SDXL_LICENSE];
 
 fn pair_license_ok(label: &str, digest: &str) -> bool {
     if digest == SDXL_SHA {
@@ -455,26 +452,20 @@ fn publish(s: &Settings, pair: &Pair, source: &Path, text: &str) -> Result<()> {
         check_path(s, &partial)?;
         fs::create_dir_all(s.data_dir().join("partial"))?;
         write_new(&partial, File::open(source)?)?;
-        let result = (|| -> Result<()> {
-            if checkpoint::inspect(&mut File::open(&partial)?)? != pair.model {
-                return Err(Error::Bad(
-                    "Модель менялась при копировании. Повторите импорт.",
-                ));
-            }
-            fs::hard_link(&partial, &dest).map_err(hard_link_error)?;
-            Ok(())
-        })();
-        let _ = fs::remove_file(partial);
-        result?;
+        let partial = tempfile::TempPath::try_from_path(partial)?;
+        if checkpoint::inspect(&mut File::open(&partial)?)? != pair.model {
+            return Err(Error::Bad(
+                "Модель менялась при копировании. Повторите импорт.",
+            ));
+        }
+        publish_new(partial, &dest)?;
     }
     let wf = base(s).join(format!("{}.json", pair.graph));
     check_path(s, &wf)?;
     if !wf.try_exists()? {
         let tmp = base(s).join(format!("{}.part", nonce()));
         write_new(&tmp, text.as_bytes())?;
-        let installed = fs::hard_link(&tmp, &wf).map_err(hard_link_error);
-        let _ = fs::remove_file(tmp);
-        installed?;
+        publish_new(tempfile::TempPath::try_from_path(tmp)?, &wf)?;
     }
     graph(s, pair)?;
     Ok(())

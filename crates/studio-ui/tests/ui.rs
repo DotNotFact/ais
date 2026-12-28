@@ -349,6 +349,8 @@ fn harness_panel_builds_and_applies(cx: &mut TestAppContext) {
     let handle = open_shell_sized(cx, "harness-panel", 1280., 2200.);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("create-tools", cx);
+        window.render_frame(cx);
         assert!(
             !window.find_all("harness-build").is_empty(),
             "панель harness видна на «Создать»"
@@ -389,6 +391,8 @@ fn harness_panel_shows_model_price_or_unknown(cx: &mut TestAppContext) {
     let handle = open_shell_sized(cx, "price-empty", 1280., 2200.);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("create-tools", cx);
+        window.render_frame(cx);
         let element = window.find("harness-model-price");
         let label = element.label().unwrap_or_default().to_string();
         assert!(
@@ -410,6 +414,8 @@ fn harness_panel_shows_model_price_or_unknown(cx: &mut TestAppContext) {
     let facade = studio_api::read::open_app(&root.join("settings.json"));
     let handle = open_shell_with(cx, facade);
     let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-tools", cx);
         window.render_frame(cx);
         let element = window.find("harness-model-price");
         let label = element.label().unwrap_or_default().to_string();
@@ -3402,6 +3408,8 @@ fn harness_block_build_reports_facade_status(cx: &mut TestAppContext) {
     let handle = open_shell_sized(cx, "harness-panel", 1280., 2200.);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("create-tools", cx);
+        window.render_frame(cx);
         assert!(
             !window.find_all("harness-build").is_empty(),
             "кнопка «Собрать» оставленного harness_block на месте"
@@ -3543,6 +3551,8 @@ fn interview_opens_and_answers_question(cx: &mut TestAppContext) {
             "до клика диалога нет"
         );
         // Кнопка «Интервью» в панели harness открывает диалог.
+        window.click("create-tools", cx);
+        window.render_frame(cx);
         window.click("harness-interview", cx);
         window.render_frame(cx);
         assert!(
@@ -3594,6 +3604,8 @@ fn interview_back_and_skip(cx: &mut TestAppContext) {
     let handle = open_interview_shell(cx, &root);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("create-tools", cx);
+        window.render_frame(cx);
         window.click("harness-interview", cx);
         window.render_frame(cx);
         // Ответ на первый вопрос + Enter → второй.
@@ -3641,6 +3653,8 @@ fn interview_finish_produces_brief(cx: &mut TestAppContext) {
     let handle = open_interview_shell(cx, &root);
     let _ = cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.click("create-tools", cx);
+        window.render_frame(cx);
         window.click("harness-interview", cx);
         window.render_frame(cx);
         // Ответ на первый вопрос, затем «Завершить».
@@ -3683,6 +3697,8 @@ fn interview_esc_closes_and_marks_interrupted(cx: &mut TestAppContext) {
     let root = fixture_root("interview-esc");
     let handle = open_interview_shell(cx, &root);
     let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-tools", cx);
         window.render_frame(cx);
         window.click("harness-interview", cx);
         window.render_frame(cx);
@@ -4619,24 +4635,94 @@ fn storage_gate_reconnect_focuses_frame_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn new_from_queue_reopens_editor_after_models(cx: &mut TestAppContext) {
+    let handle = open_shell_sized(cx, "new-from-models", 1280., 1050.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("create-models", cx);
+        window.render_frame(cx);
+        assert!(window.find_all("create-topic").is_empty());
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        window.click("queue-new", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("create-topic").is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn create_sections_hide_unrelated_controls_and_keep_draft(cx: &mut TestAppContext) {
-    let handle = open_shell_sized(cx, "sections", 1280., 1050.);
+    let root = fixture_root("sections");
+    let facade = studio_api::read::open_app(&root.join("settings.json"));
+    let handle = open_shell_with(cx, facade.clone());
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find_all("harness-build").is_empty());
         window.click("create-topic", cx);
         window.input("Морской берег", cx);
+        window.click("create-brief", cx);
+        window.input("Чайки над водой на рассвете", cx);
         window.click("create-models", cx);
         window.render_frame(cx);
         assert!(!window.find_all("custom-photo-toggle").is_empty());
         assert!(window.find_all("create-submit").is_empty());
+        window.press("ctrl-enter", cx);
+        window.render_frame(cx);
+        assert_eq!(facade.queue_snapshot().rows.len(), 0);
         window.click("create-tools", cx);
         window.render_frame(cx);
         assert!(window.find_all("custom-photo-toggle").is_empty());
         assert!(!window.find_all("harness-build").is_empty());
+        assert!(window.find_all("create-submit").is_empty());
+        window.press("ctrl-enter", cx);
+        window.render_frame(cx);
+        assert_eq!(facade.queue_snapshot().rows.len(), 0);
         window.click("create-editor", cx);
         window.render_frame(cx);
         assert!(!window.find_all("create-topic").is_empty());
+        window.click("create-submit", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    // Проверяем содержимое сохранённой задачи. Видимость поля не подтверждает сохранность текста.
+    let items = queue_items(&root);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["status"], "waiting");
+    assert_eq!(items[0]["payload"]["topic"], "Морской берег");
+    assert_eq!(items[0]["payload"]["text"], "Чайки над водой на рассвете");
+}
+
+#[gpui_kit::test]
+fn create_sections_keyboard_switches_and_keeps_focus(cx: &mut TestAppContext) {
+    let handle = open_shell_sized(cx, "sections-keyboard", 1280., 1050.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-create", cx);
+        window.render_frame(cx);
+        for _ in 0..24 {
+            if window.find("create-editor").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("create-editor").focused(), Some(true));
+        for (movement, section, key, content) in [
+            ("tab", "create-models", "enter", "custom-photo-toggle"),
+            ("tab", "create-tools", "space", "harness-build"),
+            ("shift-tab", "create-models", "space", "custom-photo-toggle"),
+            ("shift-tab", "create-editor", "enter", "create-topic"),
+        ] {
+            window.press(movement, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(section).focused(), Some(true), "{section}");
+            window.press(key, cx);
+            window.render_frame(cx);
+            assert!(!window.find_all(content).is_empty(), "{section} via {key}");
+            assert_eq!(window.find(section).focused(), Some(true), "{section}");
+        }
     })
     .unwrap();
 }

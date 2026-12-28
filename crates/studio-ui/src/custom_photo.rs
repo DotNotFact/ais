@@ -81,6 +81,7 @@ impl Form {
 impl Shell {
     /// Раскрывает настройки своей модели в разделе создания.
     pub const fn show_custom_photo(&mut self) {
+        self.create_section = super::CreateSection::Models;
         self.custom_photo.expanded = true;
     }
 
@@ -310,7 +311,7 @@ impl Shell {
             .child(self.file_row(false, p, cx))
             .child(note("Лицензия модели · только при замене весов"));
         let mut licenses = div().flex().flex_wrap().gap(step(1));
-        for (n, license) in ["MIT", "Apache-2.0", "CC0", "свой"].into_iter().enumerate() {
+        for (n, license) in custom_photo::MODEL_LICENSES.into_iter().enumerate() {
             let id = format!("photo-license-{n}");
             let aria = format!("Лицензия: {license}");
             licenses = licenses.child(group_chip(

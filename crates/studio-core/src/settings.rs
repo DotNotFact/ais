@@ -871,6 +871,16 @@ impl Settings {
     /// (4) сбой сериализации (NaN в памяти) пропускает дописывание вместо падения C#.
     #[must_use]
     pub fn load(path: &Path) -> Self {
+        Self::load_profile(path, true)
+    }
+
+    /// Отложить запись дефолтов непривязанного профиля до подтверждения хранилища.
+    #[must_use]
+    pub fn load_for_binding(path: &Path) -> Self {
+        Self::load_profile(path, false)
+    }
+
+    fn load_profile(path: &Path, backfill_unbound: bool) -> Self {
         let mut s = Self::default();
         // C# Settings.cs:95: File.Exists(file) — каталог файлом НЕ является (File.Exists → false).
         let file_present = is_file(path);
@@ -935,7 +945,7 @@ impl Settings {
         // даже при следующем запуске. Занятый файл не перезаписываем.
         s.storage_pending |= file_present && !explicit_root;
         s.bound = explicit_root && !s.storage_pending;
-        if readable {
+        if readable && (backfill_unbound || s.bound) {
             // C# Settings.cs:114–119: дописываем новые поля только когда файл реально устарел.
             // Ошибку сериализации (NaN/Infinity в памяти) и ошибки записи игнорируем — C#-овский
             // Save не роняет CLI; settings остаются валидными в памяти.

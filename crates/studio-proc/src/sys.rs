@@ -80,7 +80,10 @@ fn query_state(handle: HANDLE) -> ProcState {
     let mut code = 0u32;
     // SAFETY: handle валиден (открыт выше), buf — на стеке.
     let ok = unsafe { GetExitCodeProcess(handle, std::ptr::from_mut(&mut code)) };
-    if ok == 0 || code != STILL_ACTIVE_CODE {
+    if ok == 0 {
+        return ProcState::NoAccess;
+    }
+    if code != STILL_ACTIVE_CODE {
         return ProcState::Dead;
     }
     ProcState::Alive {
@@ -293,5 +296,24 @@ impl Kill {
                  проверьте сироту вручную (Get-Process/Get-CimInstance)"
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OpenProcess, ProcState, query_state};
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+
+    #[test]
+    fn denied_exit_code_is_not_evidence_of_death() {
+        // Реальный живой процесс, но дескриптор даёт право только на ожидание.
+        // SAFETY: открываем свой PID, результат проверяем до использования.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, std::process::id()) };
+        assert!(!handle.is_null());
+        let state = query_state(handle);
+        // SAFETY: этот тест владеет дескриптором и закрывает его ровно один раз.
+        unsafe { CloseHandle(handle) };
+        assert!(matches!(state, ProcState::NoAccess), "{state:?}");
     }
 }

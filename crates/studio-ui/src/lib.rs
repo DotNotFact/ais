@@ -54,7 +54,7 @@ use gpui_kit::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, Render, SharedString, Window, div, px,
     rgb,
 };
-use studio_api::{KnownQueueStatus, QueueRow, QueueStatus, ReadFacade};
+use studio_api::{KnownQueueStatus, QueueRow, QueueSnapshot, QueueStatus, ReadFacade};
 use studio_installer::install::{InstallRequest, install_kit};
 use studio_installer::place::InstallDirs;
 use studio_installer::plan::{CatalogData, InstallPlan};
@@ -299,6 +299,13 @@ enum Overlay {
     Interview,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreateSection {
+    Editor,
+    Models,
+    Tools,
+}
+
 /// Оболочка окна: шапка, навигация, рабочая область, инспектор, статус-строка.
 ///
 /// Флаги — состояния слоёв окна (форма, лист, палитра, меню); модальные слои
@@ -306,6 +313,7 @@ enum Overlay {
 /// ложной связью.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Shell {
+    create_section: CreateSection,
     tab: Tab,
     theme: Theme,
     /// Модель всех экранов: данные — только через фасад.
@@ -504,6 +512,7 @@ impl Shell {
         .detach();
         let mut shell = Self {
             tab: Tab::ALL[0],
+            create_section: CreateSection::Editor,
             theme: tokens::THEME_DEFAULT,
             facade,
             topic_input: cx.new(|cx| InputState::new(window, cx)),
@@ -1053,7 +1062,7 @@ impl Shell {
             // Ctrl+Enter: поставить задачу из «Создать» (v6; та же кнопка,
             // что «Поставить в очередь» — ▶ движкам это не запускает).
             if key == "enter" {
-                if self.tab == Tab::Create {
+                if self.tab == Tab::Create && self.create_section == CreateSection::Editor {
                     self.submit(cx);
                 }
                 return;
@@ -1858,6 +1867,7 @@ impl Shell {
         palette: Palette,
         bp: layout::Breakpoint,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
         let mut col = div()
             .id("sidebar")
@@ -1873,7 +1883,7 @@ impl Shell {
             .border_r_1()
             .border_color(gpui_color(palette.line));
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
-            col = col.child(self.nav_item(tab, i, palette, bp, cx));
+            col = col.child(self.nav_item(tab, i, palette, bp, cx, snapshot));
         }
         col.child(div().flex_1())
             .child(chrome::dither_rule(palette, bp.dither_cells()))
@@ -1887,6 +1897,7 @@ impl Shell {
         palette: Palette,
         bp: layout::Breakpoint,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
         let selected = tab == self.tab;
         let bg = if selected {
@@ -1950,7 +1961,7 @@ impl Shell {
             item = item.child(div().text_size(font(2)).child(tab.label()));
             let count = match tab {
                 Tab::Queue => {
-                    let c = self.facade.queue_snapshot().counts;
+                    let c = snapshot.counts;
                     c.waiting + c.running + c.paused + c.done + c.error + c.cancelled + c.other
                 }
                 Tab::Wishlist => self.facade.wishlist_items().len(),
@@ -2031,6 +2042,7 @@ impl Shell {
         bp: layout::Breakpoint,
         width: f32,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
         let mut area = div()
             .id("work")
@@ -2070,7 +2082,7 @@ impl Shell {
         // Pending-ask баннер (A2-UI): список guard читается в рендере — тот же
         // ритм, что у снимков фасада (секундный цикл окна), без своего поллинга.
         area = area.child(self.pending_banner(palette, cx));
-        area.child(self.screen(palette, bp, width, cx))
+        area.child(self.screen(palette, bp, width, cx, snapshot))
     }
 
     /// Баннер висящих запросов разрешения: актор, действие, превью и срок
@@ -2175,13 +2187,18 @@ impl Shell {
         bp: layout::Breakpoint,
         width: f32,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
         match self.tab {
             Tab::Create => self
-                .create_screen(palette, bp, width, cx)
+                .create_screen(palette, bp, width, cx, snapshot)
                 .into_any_element(),
-            Tab::Queue => self.queue_screen(palette, bp, width, cx).into_any_element(),
-            Tab::Results => self.results_screen(palette, bp, cx).into_any_element(),
+            Tab::Queue => self
+                .queue_screen(palette, bp, width, cx, snapshot)
+                .into_any_element(),
+            Tab::Results => self
+                .results_screen(palette, bp, cx, snapshot)
+                .into_any_element(),
             Tab::Compare => self.compare_screen(palette, bp, cx).into_any_element(),
             Tab::Wishlist => self.wish_screen(palette, cx).into_any_element(),
             Tab::Health => self.health_screen(palette).into_any_element(),
@@ -2481,6 +2498,7 @@ impl Shell {
                 self.load_storage_views(window, cx);
                 self.storage_message = SharedString::new("");
                 self.storage_step = if was_unbound {
+                    self.create_section = CreateSection::Models;
                     storage_gate::Step::Layout
                 } else {
                     storage_gate::Step::Choose
@@ -2909,6 +2927,46 @@ impl Shell {
 
     // ── «Создать» ──
 
+    fn running_progress(
+        &self,
+        row: &QueueRow,
+        palette: Palette,
+        id: &'static str,
+        show_stage_percent: bool,
+    ) -> impl IntoElement + use<> {
+        let stage = row
+            .stage
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Выполняется");
+        let progress = loader::Progress::from_snapshot(row.total, row.expected_sec, row.left_sec);
+        let title = format!("#{} · {}", row.position, row.topic);
+        let stage = match row
+            .percent
+            .filter(|p| show_stage_percent && p.is_finite() && (0.0..=100.0).contains(p))
+        {
+            Some(value) => format!("{stage} {value:.0}%"),
+            None => stage.to_owned(),
+        };
+        div()
+            .id(id)
+            .test_support()
+            .role(gpui_kit::Role::Status)
+            .aria_label(if show_stage_percent {
+                format!("{title} · {stage} · всего {}", progress.readout().1)
+            } else {
+                format!("{title} · {stage} · {}", progress.readout().1)
+            })
+            .child(loader::conveyor(
+                palette,
+                &title,
+                &stage,
+                progress,
+                !self.facade.animations_enabled(),
+            ))
+    }
+
     /// Экран «Создать» (v6 `.cr-grid`): слева панель рецептов карточками,
     /// справа — тема, текст задачи, параметры рецепта и большая кнопка.
     /// На узком окне сетка складывается в одну колонку (как прежняя вёрстка).
@@ -2919,14 +2977,63 @@ impl Shell {
         bp: layout::Breakpoint,
         width: f32,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
         let recipe = self.selected_recipe_info();
         let sub = match &recipe {
             Some(recipe) if recipe.key == "ad" => "Remotion · 16:9 · 32,27 с · 30 к/с".to_string(),
+            Some(recipe) if recipe.eta.trim().is_empty() => clean_title(&recipe.title),
             Some(recipe) => format!("{} · {}", clean_title(&recipe.title), recipe.eta),
             None => "Выбери рецепт — он определит модель и время".to_string(),
         };
         let title = Self::screen_title(palette, "ais / NO. 04 · RUST GPUI", "Новая задача", sub);
+        let mut tabs = div().flex().flex_wrap().gap(step(1));
+        for (section, id, label) in [
+            (CreateSection::Editor, "create-editor", "Задача"),
+            (CreateSection::Models, "create-models", "Модели"),
+            (CreateSection::Tools, "create-tools", "Навыки"),
+        ] {
+            tabs = tabs.child(group_chip(
+                id,
+                (label.into(), label.into()),
+                self.create_section == section,
+                palette,
+                &self.alloc_focus(cx, id),
+                cx,
+                move |s, _, cx| {
+                    s.create_section = section;
+                    cx.notify();
+                },
+            ));
+        }
+        let mut header = div()
+            .flex()
+            .flex_col()
+            .gap(step(2))
+            .child(title)
+            .child(tabs);
+        if let Some(row) = snapshot
+            .rows
+            .iter()
+            .find(|r| r.status == QueueStatus::Known(KnownQueueStatus::Running))
+        {
+            header = header.child(self.running_progress(row, palette, "workspace-progress", true));
+        }
+        match self.create_section {
+            CreateSection::Models => {
+                return header
+                    .child(self.custom_panel(palette, cx))
+                    .child(self.photo_install_block(palette, cx))
+                    .into_any_element();
+            }
+            CreateSection::Tools => {
+                return header
+                    .child(self.harness_block(palette, cx))
+                    .into_any_element();
+            }
+            CreateSection::Editor => {}
+        }
+        let title = header;
         let ad = *self.selected_recipe == *"ad";
         let topic = Self::text_field(
             if ad {
@@ -3052,11 +3159,6 @@ impl Shell {
                 .child(params)
                 .child(submit)
                 .child(status)
-                .child(self.harness_block(palette, cx))
-                // Своя модель и граф — ниже панели харнеса: прежние кнопки
-                // «Собрать»/«Записать» не сдвигаются за границу вьюпорта.
-                .child(self.custom_panel(palette, cx))
-                .child(self.photo_install_block(palette, cx))
                 .into_any_element();
         }
         // Две колонки `.cr-grid`: minmax(15rem,.9fr) / minmax(20rem,1.6fr) —
@@ -3098,18 +3200,6 @@ impl Shell {
             .gap(step(4))
             .child(title)
             .child(grid)
-            // Панель манифеста харнеса — после формы, во всю ширину.
-            .child(self.harness_block(palette, cx))
-            // Своя модель и граф — ниже панели харнеса: её кнопки остаются
-            // в прежней границе вьюпорта (прежние тесты не сдвигаются).
-            .child(self.custom_panel(palette, cx))
-            // Панель установки фото-комплекта (PHOTO.2) — под формой и панелью
-            // харнеса, во всю ширину (UIX §4.1: панель «Нужно скачать» на
-            // вкладке «Создать»). Выше нет места: форма, submit и кнопки
-            // харнеса «Собрать»/«Записать» стоят на границе вьюпорта
-            // (прежние тесты целы — вьюпорт secondary-панелей не сдвигаем);
-            // решение PHOTO.2 в decisions.md.
-            .child(self.photo_install_block(palette, cx))
             .into_any_element()
     }
     /// Генерация промпта по текущему брифу через фасад; результат — в бриф
@@ -3878,9 +3968,9 @@ impl Shell {
         bp: layout::Breakpoint,
         width: f32,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
         let stacked = bp.queue_stacks(width, self.nav_collapsed, self.inspector_hidden);
-        let snapshot = self.facade.queue_snapshot();
         let counts = snapshot.counts;
         let counts_aria = format!(
             "Ожидает: {} · Выполняется: {} · Пауза: {} · Готово: {} · Ошибка: {} · Отменено: {}",
@@ -3992,6 +4082,7 @@ impl Shell {
                             cx,
                             |this, _, cx| {
                                 this.tab = Tab::Create;
+                                this.create_section = CreateSection::Editor;
                                 cx.notify();
                             },
                         )),
@@ -4023,6 +4114,7 @@ impl Shell {
                         cx,
                         |this, _, cx| {
                             this.tab = Tab::Create;
+                            this.create_section = CreateSection::Editor;
                             cx.notify();
                         },
                     )),
@@ -4042,29 +4134,7 @@ impl Shell {
             .iter()
             .find(|row| row.status == QueueStatus::Known(KnownQueueStatus::Running))
         {
-            let stage = row
-                .stage
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Выполняется");
-            let progress =
-                loader::Progress::from_snapshot(row.total, row.expected_sec, row.left_sec);
-            let title = format!("#{} · {}", row.position, row.topic);
-            col = col.child(
-                div()
-                    .id("queue-conveyor")
-                    .test_support()
-                    .role(gpui_kit::Role::Status)
-                    .aria_label(format!("{title} · {stage} · {}", progress.readout().1))
-                    .child(loader::conveyor(
-                        palette,
-                        &title,
-                        stage,
-                        progress,
-                        !self.facade.animations_enabled(),
-                    )),
-            );
+            col = col.child(self.running_progress(row, palette, "queue-conveyor", false));
         }
         let selected_id = self
             .selected_row
@@ -5238,8 +5308,8 @@ impl Shell {
         palette: Palette,
         bp: layout::Breakpoint,
         cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
     ) -> impl IntoElement {
-        let snapshot = self.facade.queue_snapshot();
         let mut col = div().flex().flex_col().gap(step(3));
         let mut index = 0usize;
         let mut any = false;
@@ -5423,6 +5493,7 @@ impl Shell {
                         cx,
                         |this, _, cx| {
                             this.tab = Tab::Create;
+                            this.create_section = CreateSection::Editor;
                             cx.notify();
                         },
                     )),
@@ -6951,7 +7022,7 @@ impl Shell {
 
     /// Инспектор: «что будет использовано» — модель, лицензия, VRAM, время.
     #[allow(clippy::too_many_lines)]
-    fn inspector(&self, palette: Palette) -> impl IntoElement {
+    fn inspector(&self, palette: Palette, snapshot: &QueueSnapshot) -> impl IntoElement {
         let mut col = div()
             .id("inspector")
             .test_support()
@@ -6992,7 +7063,9 @@ impl Shell {
                     ))
                     .child(Self::kv_row(palette, "VRAM", first.vram.clone(), false));
             }
-            col = col.child(Self::kv_row(palette, "время", recipe.eta.clone(), false));
+            if !recipe.eta.trim().is_empty() {
+                col = col.child(Self::kv_row(palette, "время", recipe.eta.clone(), false));
+            }
             // Компонент — три строки: роль, модель, «лицензия · VRAM» (первый
             // компонент уже развёрнут строками выше — цепочка со второго).
             for use_ in recipe.uses.iter().skip(1) {
@@ -7038,7 +7111,6 @@ impl Shell {
                 }
             }
             Tab::Queue => {
-                let snapshot = self.facade.queue_snapshot();
                 let row = self
                     .selected_row
                     .as_deref()
@@ -7145,14 +7217,13 @@ impl Shell {
                 );
             }
         }
-        col.child(self.inspector_state(palette))
+        col.child(Self::inspector_state(palette, snapshot))
     }
 
     /// Секция «СОСТОЯНИЕ» инспектора (витрина v6): ридаут местных часов,
     /// очередь и идущая задача. Часы живые — оболочка перерендеривается
     /// секундным циклом (`Shell::new`), который держит ридаут свежим.
-    fn inspector_state(&self, palette: Palette) -> impl IntoElement {
-        let snapshot = self.facade.queue_snapshot();
+    fn inspector_state(palette: Palette, snapshot: &QueueSnapshot) -> impl IntoElement {
         let counts = snapshot.counts;
         let running = snapshot.rows.iter().find(|row| {
             row.status == studio_api::QueueStatus::Known(studio_api::KnownQueueStatus::Running)
@@ -7191,19 +7262,17 @@ impl Shell {
                 false,
             ));
         if let Some(row) = running {
-            let pct = match (row.expected_sec, row.left_sec) {
-                (Some(expected), Some(left)) if expected > 0 => {
-                    let done = expected.saturating_sub(left);
-                    format!(" · {} %", done * 100 / expected)
-                }
-                _ => String::new(),
-            };
-            col = col.child(Self::kv_row(
-                palette,
-                "идёт",
-                format!("{}{}", clean_title(&row.topic), pct),
-                true,
-            ));
+            let progress =
+                loader::Progress::from_snapshot(row.total, row.expected_sec, row.left_sec);
+            let label = format!("{} · {}", clean_title(&row.topic), progress.readout().1);
+            col = col.child(
+                div()
+                    .id("inspector-progress")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(label.clone())
+                    .child(Self::kv_row(palette, "идёт", label, true)),
+            );
         }
         col
     }
@@ -7272,7 +7341,12 @@ impl Shell {
 
     /// Инспектор листом поверх контента (компактное и узкое окно).
     /// Модальный слой: `role=dialog` + Esc-стек (P0 UI-аудита, пункт 2).
-    fn inspector_sheet(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+    fn inspector_sheet(
+        &self,
+        palette: Palette,
+        cx: &Context<Self>,
+        snapshot: &QueueSnapshot,
+    ) -> impl IntoElement {
         div()
             .id("inspector-sheet")
             .role(gpui_kit::Role::Dialog)
@@ -7315,20 +7389,25 @@ impl Shell {
                         },
                     )),
             )
-            .child(self.inspector_body(palette))
+            .child(self.inspector_body(palette, snapshot))
     }
 
     /// Тело инспектора без рамки (для листа).
-    fn inspector_body(&self, palette: Palette) -> impl IntoElement {
-        let full = self.inspector(palette);
+    fn inspector_body(&self, palette: Palette, snapshot: &QueueSnapshot) -> impl IntoElement {
+        let full = self.inspector(palette, snapshot);
         div().flex().flex_col().gap(step(2)).child(full)
     }
 
     // ── Статус-строка ──
 
     /// Статус-строка 28 px: очередь слева, раздел и тема справа.
-    fn status_bar(&self, palette: Palette, bp: layout::Breakpoint) -> impl IntoElement {
-        let counts = self.facade.queue_snapshot().counts;
+    fn status_bar(
+        &self,
+        palette: Palette,
+        bp: layout::Breakpoint,
+        snapshot: &QueueSnapshot,
+    ) -> impl IntoElement {
+        let counts = snapshot.counts;
         let vram = self
             .facade
             .health_snapshot()
@@ -7432,7 +7511,7 @@ impl Shell {
                     .aria_label(status.clone())
                     .text_size(font(1))
                     .text_color(gpui_color(palette.muted))
-                    .child(status),
+                    .when(bp != layout::Breakpoint::Narrow, |el| el.child(status)),
             )
     }
 
@@ -7805,6 +7884,8 @@ impl Render for Shell {
         if let Some(gate) = self.storage_gate_screen(palette, bp, cx) {
             return root.child(gate);
         }
+        // Один снимок на кадр для всех панелей. Обработчики действий читают свежую очередь.
+        let snapshot = &self.facade.queue_snapshot();
         root = root.child(self.header(palette, bp, cx));
         let mut body = div().flex().flex_1().min_h(px(0.));
         if bp.shows_sidebar() {
@@ -7814,21 +7895,21 @@ impl Render for Shell {
             } else {
                 bp
             };
-            body = body.child(self.sidebar(palette, side_bp, cx));
+            body = body.child(self.sidebar(palette, side_bp, cx, snapshot));
         }
-        body = body.child(self.work_area(palette, bp, width, cx));
+        body = body.child(self.work_area(palette, bp, width, cx, snapshot));
         if bp.shows_inspector() && !self.inspector_hidden {
-            body = body.child(self.inspector(palette));
+            body = body.child(self.inspector(palette, snapshot));
         }
         root = root.child(body);
         if bp == layout::Breakpoint::Narrow {
             root = root.child(self.bottom_nav(palette, cx));
         }
-        root = root.child(self.status_bar(palette, bp));
+        root = root.child(self.status_bar(palette, bp, snapshot));
         // Оверлеи: лист ниже просмотрщика, просмотрщик ниже палитры (каждый
         // следующий накрывает предыдущий; порядок кадра = порядок стека).
         if self.overlay_open(&Overlay::InspectorSheet) && !bp.shows_inspector() {
-            root = root.child(self.inspector_sheet(palette, cx));
+            root = root.child(self.inspector_sheet(palette, cx, snapshot));
         }
         if let Some(file) = self.overlay_stack.iter().find_map(|overlay| match overlay {
             Overlay::Viewer(file) => Some(file.clone()),

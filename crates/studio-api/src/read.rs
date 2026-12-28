@@ -5523,7 +5523,7 @@ fn settings_path_for_exe(exe: &Path) -> PathBuf {
 /// остаётся на экране выбора с отключёнными очередью и списком идей.
 #[must_use]
 pub fn open_app(settings_path: &Path) -> Arc<ReadFacade> {
-    let settings = Settings::load(settings_path);
+    let settings = Settings::load_for_binding(settings_path);
     let issue = match settings.ensure_dirs() {
         Ok(()) => {
             let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));

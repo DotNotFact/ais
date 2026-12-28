@@ -39,5 +39,9 @@ tokio-util = "0.7"
 # Ctrl+C в --wait (exit 130): обработчик консоли Windows (SetConsoleCtrlHandler).
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
+[dev-dependencies]
+gpui-kit.workspace = true
+tempfile = "3.27"
+
 [lints]
 workspace = true

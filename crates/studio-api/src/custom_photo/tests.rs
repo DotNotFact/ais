@@ -256,3 +256,15 @@ fn sdxl_rejects_an_impostor_and_skips_stale_cache() {
     assert_eq!(fs::read_dir(checkpoints(&e.s)).unwrap().count(), 1);
     assert!(!base(&e.s).join("index.json").exists());
 }
+
+#[test]
+fn publish_never_overwrites_a_concurrent_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("model");
+    let staged = dir.path().join("candidate");
+    fs::write(&staged, b"new").unwrap();
+    fs::write(&dest, b"other").unwrap();
+    assert!(publish_new(tempfile::TempPath::try_from_path(&staged).unwrap(), &dest).is_err());
+    assert_eq!(fs::read(dest).unwrap(), b"other");
+    assert!(!staged.exists());
+}

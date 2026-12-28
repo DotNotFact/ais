@@ -6768,6 +6768,7 @@ dependencies = [
  "studio-core",
  "studio-media",
  "studio-queue",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -6787,6 +6788,7 @@ name = "studio-cli"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "gpui-kit",
  "serde_json",
  "studio-api",
  "studio-core",
@@ -6794,6 +6796,7 @@ dependencies = [
  "studio-proc",
  "studio-queue",
  "studio-ui",
+ "tempfile",
  "tokio",
  "tokio-util",
  "windows-sys 0.61.2",

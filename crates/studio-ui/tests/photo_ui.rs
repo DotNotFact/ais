@@ -194,14 +194,14 @@ fn photo_facade(root: &Path) -> Arc<ReadFacade> {
 /// Окно с фасадом и заданной геометрией + захват сущности Shell (прецедент
 /// `open_storage_window`: тема через сущность).
 fn open_photo_window(
-    cx: &TestAppContext,
+    cx: &mut TestAppContext,
     facade: Arc<ReadFacade>,
     width: f32,
     height: f32,
     shell_out: &mut Option<gpui_kit::Entity<Shell>>,
 ) -> gpui_kit::AnyWindowHandle {
     cx.update(gpui_kit::init);
-    cx.update(|cx| {
+    let handle = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -219,7 +219,16 @@ fn open_photo_window(
         )
         .expect("окно оболочки")
         .0
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        if !window.find_all("create-models").is_empty() {
+            window.click("create-models", cx);
+            window.render_frame(cx);
+        }
     })
+    .unwrap();
+    handle
 }
 
 /// Геометрия и темы: панель на 375 / 768 / 1280 px и в обеих темах — контролы
@@ -741,6 +750,7 @@ fn own_photo_inputs_and_confirmation_are_separate(cx: &mut TestAppContext) {
                     "choose-workflow",
                     "photo-license-0",
                     "photo-license-3",
+                    "photo-license-4",
                     "custom-photo-check",
                     "custom-photo-rollback",
                 ] {
@@ -1162,6 +1172,7 @@ fn custom_photo_tab_chain(cx: &mut TestAppContext) {
             "photo-license-1",
             "photo-license-2",
             "photo-license-3",
+            "photo-license-4",
             "custom-photo-check",
             "custom-photo-rollback",
         ] {
