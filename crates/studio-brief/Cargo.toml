@@ -1,0 +1,13 @@
+[package]
+name = "studio-brief"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "AIS 2.0: переписчик промптов — профили, провайдеры, схема брифа, гейт лени"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[lints]
+workspace = true
