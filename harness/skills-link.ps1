@@ -14,9 +14,7 @@ $links = Join-Path $root '.claude\skills'
 
 function Test-IsLink($item) { [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) }
 function Get-LinkTarget($item) { @($item.Target) | Where-Object { $_ } | Select-Object -First 1 }
-function Test-SamePath($a, $b) {
-    try { return ((Resolve-Path -LiteralPath $a).Path -eq (Resolve-Path -LiteralPath $b).Path) } catch { return $false }
-}
+. (Join-Path $PSScriptRoot 'skill-target.ps1')
 function Test-SameTree($a, $b) {
     $sig = { param($p) Get-ChildItem -LiteralPath $p -Recurse -File | ForEach-Object {
         $_.FullName.Substring($p.Length).TrimStart('\') + '|' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } }
@@ -40,7 +38,7 @@ foreach ($d in Get-ChildItem -LiteralPath $canon -Directory | Sort-Object Name) 
         $item = Get-Item -LiteralPath $link -Force
         if (Test-IsLink $item) {
             $cur = Get-LinkTarget $item
-            if ($cur -and (Test-SamePath $cur $d.FullName)) { Write-Host "OK   $name -> $cur"; continue }
+            if ($cur -and (Test-AisSkillTarget $item $d)) { Write-Host "OK   $name -> $cur"; continue }
             Write-Host "FIX  $name — ссылка ведёт в другое место: $cur"
             $item.Delete()
         }

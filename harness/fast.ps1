@@ -47,7 +47,7 @@ function Usage-Hint([string]$why) {
 # --- Граф зависимостей из Cargo.toml крейтов ---------------------------------------------
 $crateDirs = @(Get-ChildItem crates -Directory -ErrorAction SilentlyContinue |
     Where-Object { Test-Path (Join-Path $_.FullName 'Cargo.toml') } | Sort-Object Name)
-if (-not $crateDirs.Count) { Write-Host 'fast.ps1: FAIL — крейты crates\*\Cargo.toml не найдены (запуск не из studio-rs?)'; exit 2 }
+if (-not $crateDirs.Count) { Write-Host 'fast.ps1: FAIL — крейты crates\*\Cargo.toml не найдены (запуск не из корня AIS?)'; exit 2 }
 # Порядок workspace — из members корневого Cargo.toml (детерминированный вывод affected).
 $memberOrder = @()
 $rootToml = Get-Content Cargo.toml -Raw -ErrorAction SilentlyContinue
