@@ -1,0 +1,163 @@
+[
+  {
+    "start": 0.2778,
+    "end": 0.5556,
+    "midi": 57,
+    "syllable": "Ло",
+    "accent": false
+  },
+  {
+    "start": 0.5556,
+    "end": 1.1111,
+    "midi": 61,
+    "syllable": "ви",
+    "accent": true
+  },
+  {
+    "start": 1.3889,
+    "end": 1.6667,
+    "midi": 59,
+    "syllable": "ло",
+    "accent": false
+  },
+  {
+    "start": 1.6667,
+    "end": 2.2222,
+    "midi": 64,
+    "syllable": "ви",
+    "accent": true
+  },
+  {
+    "start": 2.5,
+    "end": 2.7778,
+    "midi": 61,
+    "syllable": "по",
+    "accent": false
+  },
+  {
+    "start": 2.7778,
+    "end": 3.3333,
+    "midi": 64,
+    "syllable": "ка",
+    "accent": true
+  },
+  {
+    "start": 3.6111,
+    "end": 3.8889,
+    "midi": 59,
+    "syllable": "го",
+    "accent": false
+  },
+  {
+    "start": 3.8889,
+    "end": 4.3056,
+    "midi": 61,
+    "syllable": "рит",
+    "accent": true
+  },
+  {
+    "start": 22.5,
+    "end": 22.7778,
+    "midi": 57,
+    "syllable": "Ло",
+    "accent": false
+  },
+  {
+    "start": 22.7778,
+    "end": 23.3333,
+    "midi": 61,
+    "syllable": "ви",
+    "accent": true
+  },
+  {
+    "start": 23.6111,
+    "end": 23.8889,
+    "midi": 59,
+    "syllable": "ло",
+    "accent": false
+  },
+  {
+    "start": 23.8889,
+    "end": 24.4444,
+    "midi": 64,
+    "syllable": "ви",
+    "accent": true
+  },
+  {
+    "start": 24.7222,
+    "end": 25.0,
+    "midi": 61,
+    "syllable": "по",
+    "accent": false
+  },
+  {
+    "start": 25.0,
+    "end": 25.5556,
+    "midi": 64,
+    "syllable": "ка",
+    "accent": true
+  },
+  {
+    "start": 25.8333,
+    "end": 26.1111,
+    "midi": 59,
+    "syllable": "го",
+    "accent": false
+  },
+  {
+    "start": 26.1111,
+    "end": 26.5278,
+    "midi": 61,
+    "syllable": "рит",
+    "accent": true
+  },
+  {
+    "start": 26.6667,
+    "end": 26.9444,
+    "midi": 57,
+    "syllable": "Тот",
+    "accent": false
+  },
+  {
+    "start": 27.2222,
+    "end": 27.7778,
+    "midi": 61,
+    "syllable": "са",
+    "accent": true
+  },
+  {
+    "start": 27.7778,
+    "end": 28.0556,
+    "midi": 59,
+    "syllable": "мый",
+    "accent": false
+  },
+  {
+    "start": 28.3333,
+    "end": 28.8889,
+    "midi": 66,
+    "syllable": "кадр",
+    "accent": true
+  },
+  {
+    "start": 29.1667,
+    "end": 29.4444,
+    "midi": 64,
+    "syllable": "что",
+    "accent": false
+  },
+  {
+    "start": 29.7222,
+    "end": 30.0,
+    "midi": 59,
+    "syllable": "вну",
+    "accent": false
+  },
+  {
+    "start": 30.0,
+    "end": 30.8333,
+    "midi": 64,
+    "syllable": "три",
+    "accent": true
+  }
+]

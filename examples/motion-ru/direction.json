@@ -1,0 +1,934 @@
+{
+  "version": 1,
+  "project": {
+    "name": "AIS",
+    "message": "Как разрозненные материалы собираются в связный ролик",
+    "audience": "Авторы презентаций и продуктовых видео",
+    "goal": "Показать переход от идеи через раскадровку к готовой сцене",
+    "source": "Текст и раскадровка демонстрации AIS",
+    "approval": "Владелец продукта",
+    "rounds": {
+      "script": 2,
+      "art": 1,
+      "animatic": 2,
+      "final": 1
+    },
+    "reject": [
+      "Рабочий стол и чужие логотипы",
+      "Нечитаемые подписи",
+      "Резкие высокие щелчки",
+      "Недоказанные заявления"
+    ],
+    "styleFrames": [
+      210,
+      465,
+      810
+    ],
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "frames": 968,
+    "ratio": "16:9",
+    "safe": 54,
+    "seed": 505,
+    "production": "preview",
+    "ratePerSecond": null,
+    "currency": "USD"
+  },
+  "audio": {
+    "bpm": 120,
+    "offset": 0,
+    "track": "original-score",
+    "voice": "off",
+    "rights": "Собственная партитура и процедурный синтез. Нет заимствованных семплов.",
+    "targetLUFS": -16,
+    "peakLimit": -1.5
+  },
+  "tokens": {
+    "stepMs": 50,
+    "easing": {
+      "enter": [
+        0.05,
+        0.7,
+        0.1,
+        1
+      ],
+      "exit": [
+        0.3,
+        0,
+        0.8,
+        0.15
+      ],
+      "move": [
+        0.2,
+        0,
+        0,
+        1
+      ],
+      "overshoot": [
+        0.34,
+        1.56,
+        0.64,
+        1
+      ]
+    },
+    "spring": {
+      "stiffness": 280,
+      "damping": 24,
+      "mass": 1.2
+    },
+    "radius": {
+      "outer": 67,
+      "padding": 21,
+      "inner": 46
+    },
+    "grain": 0.038,
+    "grade": "тёплая бумага, ультрамарин и холодное небо"
+  },
+  "scenes": [
+    {
+      "id": "idea",
+      "lightHits": [2, 51],
+      "start": 0,
+      "end": 75,
+      "intent": "Собрать взгляд в центре сетки",
+      "focus": "Слишком много идей?",
+      "transition": {
+        "kind": "underline",
+        "purpose": "Рамка распадается на знаки, меняется последнее слово",
+        "frames": 9
+      },
+      "cue": {
+        "frame": 15,
+        "type": "tap"
+      },
+      "layers": [
+        {
+          "id": "idea-base",
+          "role": "background",
+          "asset": "Чернильная сетка",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Направляющие проводят рамку из центра"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Сетка гаснет от краёв"
+          }
+        },
+        {
+          "id": "idea-focus",
+          "role": "hero",
+          "asset": "Слишком много идей?",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Две засечки расходятся по направляющим. Текст открывается по ширине рамки"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Рамка распадается на знаки, меняется последнее слово"
+          }
+        },
+        {
+          "id": "idea-detail",
+          "role": "accent",
+          "asset": "Стрелки и курсор",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Курсор следует за краем маски, скобки сходятся с двух сторон"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Скобки уходят раньше текста"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Центр маркера на пересечении направляющих",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 62,
+        "criterion": "Линии не проходят через глифы при увеличении"
+      }
+    },
+    {
+      "id": "question",
+      "lightHits": [77, 97],
+      "start": 75,
+      "end": 135,
+      "intent": "Свести хаос к одному вопросу",
+      "focus": "Смена сигналов, вкладок и мыслей",
+      "transition": {
+        "kind": "point",
+        "purpose": "Фраза уходит влево, её импульс запускает волну",
+        "frames": 12
+      },
+      "cue": {
+        "frame": 90,
+        "type": "accent"
+      },
+      "layers": [
+        {
+          "id": "question-base",
+          "role": "background",
+          "asset": "Тёмная плоскость под орбитой",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Увеличение фона продолжается за поворотом акцента"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Свет уменьшается к точке"
+          }
+        },
+        {
+          "id": "question-focus",
+          "role": "hero",
+          "asset": "Смена сигналов, вкладок и мыслей",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Поочерёдные замены слова с локальной подсветкой и ускорением к центру"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Фраза уходит влево, её импульс запускает волну"
+          }
+        },
+        {
+          "id": "question-detail",
+          "role": "accent",
+          "asset": "Орбита тематических слов",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Слова выходят по очереди из сокращённой орбиты"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Орбита теряет контраст до схлопывания центра"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Наклонный прямоугольник в центре кадра",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 102,
+        "criterion": "Края орбиты не проходят через вопрос"
+      }
+    },
+    {
+      "id": "network",
+      "start": 135,
+      "end": 270,
+      "intent": "Показать разрозненные входы",
+      "focus": "Шесть источников",
+      "transition": {
+        "kind": "orbit",
+        "purpose": "Входы собираются на единой орбите",
+        "frames": 15
+      },
+      "cue": {
+        "frame": 210,
+        "type": "chime"
+      },
+      "layers": [
+        {
+          "id": "network-base",
+          "role": "background",
+          "asset": "Левый источник сигнала",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Светящаяся точка следует за волной к левому краю"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Свечение у источника сходит на нет"
+          }
+        },
+        {
+          "id": "network-focus",
+          "role": "hero",
+          "asset": "Шесть источников",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Ветви расходятся по дугам, подписи садятся над узлами"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Входы собираются на единой орбите"
+          }
+        },
+        {
+          "id": "network-detail",
+          "role": "accent",
+          "asset": "Импульсы по линиям",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Свет проходит по каждой кривой до своей пиктограммы"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Подписи пропадают до сближения точек"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Шесть якорей по разные стороны горизонтальной оси",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 228,
+        "criterion": "У всех подписей непрозрачная защита от проводов"
+      }
+    },
+    {
+      "id": "iris",
+      "motion": {
+        "lens":{"from":270,"to":324},
+        "rim":{"from":275,"to":309,"parent":"lens"},
+        "inner":{"from":303,"to":321,"parent":"lens"}
+      },
+      "tracks": {
+        "pupil": [[270,385],[280,404],[300,410],[304,341],[307,280],[310,340],[314,490],[317,642],[318,677],[320,809],[322,966],[326,1300]],
+        "outer": [[270,421],[299,521],[302,589],[305,765],[307,955],[310,1280]],
+        "middle": [[270,421],[301,466],[304,560],[307,697],[310,841],[314,1070],[318,1360]]
+      },
+      "start": 270,
+      "end": 360,
+      "intent": "Собрать потоки в одно действие",
+      "focus": "Всё связано.",
+      "transition": {
+        "kind": "iris",
+        "purpose": "Круг открывает горизонт моря",
+        "frames": 12
+      },
+      "cue": {
+        "frame": 300,
+        "type": "swell"
+      },
+      "layers": [
+        {
+          "id": "iris-base",
+          "role": "background",
+          "asset": "Бумажный диск",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Свет расходится по радиусу от центра"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Море открывается от центра"
+          }
+        },
+        {
+          "id": "iris-focus",
+          "role": "hero",
+          "asset": "Всё связано.",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Дуги сходятся, кольцо переходит в поле ввода"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Круг открывает горизонт моря"
+          }
+        },
+        {
+          "id": "iris-detail",
+          "role": "accent",
+          "asset": "Бирюзовый блик",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Блик пробегает по окружности вместе с поворотом дуг"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Дуги растворяются до расширения маски"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Общий центр кольца и следующего окна",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 288,
+        "criterion": "Текст целиком внутри кольца перед световым переходом"
+      }
+    },
+    {
+      "id": "prompt",
+      "motion": {
+        "viewport":{"from":389,"to":430},
+        "fan":{"from":438,"to":487},
+        "submit":{"from":438,"to":479},
+        "card0":{"from":438,"to":481,"parent":"fan"},
+        "card1":{"from":439,"to":481,"parent":"fan"},
+        "card2":{"from":440,"to":481,"parent":"fan"},
+        "card3":{"from":442,"to":481,"parent":"fan"},
+        "card4":{"from":442,"to":481,"parent":"fan"},
+        "card5":{"from":443,"to":481,"parent":"fan"},
+        "card6":{"from":445,"to":481,"parent":"fan"},
+        "card7":{"from":445,"to":481,"parent":"fan"},
+        "card8":{"from":446,"to":481,"parent":"fan"},
+        "card9":{"from":448,"to":481,"parent":"fan"},
+        "card10":{"from":448,"to":481,"parent":"fan"},
+        "card11":{"from":449,"to":481,"parent":"fan"}
+      },
+      "tracks": {
+        "zoom": [[360,0],[402,0],[408,0.035],[412,0.072],[417,0.72],[424,0.99],[430,1]],
+        "spin": [[430,0],[436,1.53],[440,2.1],[444,2.55],[449,3.01],[455,3.55],[464,4.27],[469,4.65],[471,4.71],[475,4.35],[479,3.91],[490,3.28]],
+        "spread": [[430,1],[453,1.1],[468,1.13],[472,1.18],[476,1.35],[481,1.53],[490,1.68],[501,1.85]]
+      },
+      "start": 360,
+      "end": 510,
+      "intent": "Показать путь от текста до выбора стиля",
+      "focus": "Что создадим сегодня?",
+      "transition": {
+        "kind": "lens",
+        "purpose": "Заголовок разлетается на блоки и собирается у первой строки редактора",
+        "frames": 15
+      },
+      "cue": {
+        "frame": 435,
+        "type": "hit"
+      },
+      "layers": [
+        {
+          "id": "prompt-base",
+          "role": "background",
+          "asset": "Морской горизонт",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Пейзаж открывается через расширяющийся круг"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Изображение моря поглощает круг редактора"
+          }
+        },
+        {
+          "id": "prompt-focus",
+          "role": "hero",
+          "asset": "Что создадим сегодня?",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Заголовок поднимается, форма раскрывается, курсор вводит текст"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Заголовок разлетается на блоки и собирается у первой строки редактора"
+          }
+        },
+        {
+          "id": "prompt-detail",
+          "role": "accent",
+          "asset": "Веер карточек вокруг кнопки",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Постеры выходят из центра и расходятся по дугам"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Края веера скрываются под увеличенным объективом"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Поле в центре, заголовок выше, карточки по окружности",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 400,
+        "criterion": "Карточки не мешают чтению набираемого текста"
+      }
+    },
+    {
+      "id": "build",
+      "start": 510,
+      "end": 555,
+      "intent": "Заменить абстрактный выбор процессом",
+      "focus": "Сборка сцены",
+      "transition": {
+        "kind": "push",
+        "purpose": "Камера следует за строкой ошибки",
+        "frames": 12
+      },
+      "cue": {
+        "frame": 525,
+        "type": "pulse"
+      },
+      "layers": [
+        {
+          "id": "build-base",
+          "role": "background",
+          "asset": "Панель редактора в лесу",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Из круглой области проявляются глубина и тёмное окно"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Фон остаётся при движении камеры"
+          }
+        },
+        {
+          "id": "build-focus",
+          "role": "hero",
+          "asset": "Сборка сцены",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Слой появляется из центра объектива, строки запаздывают"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Камера следует за строкой ошибки"
+          }
+        },
+        {
+          "id": "build-detail",
+          "role": "accent",
+          "asset": "Номера строк и индикатор",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Маркер строки сдвигается вслед за набором"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Индикатор останавливается у проблемной строки"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Левый край кода и нижняя строка внутри окна",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 540,
+        "criterion": "При приближении камеры последняя строка остаётся видимой"
+      }
+    },
+    {
+      "id": "check",
+      "motion": {
+        "forest":{"from":555,"to":675},
+        "sheet":{"from":555,"to":675},
+        "cube":{"from":633,"to":668,"parent":"sheet"}
+      },
+      "tracks": {
+        "sheetY": [[555,540],[566,594],[581,544],[607,537],[622,516],[634,589],[649,540],[674,540]],
+        "magnification": [[555,1.02],[565,0.94],[580,1.17],[607,1.19],[622,1.13],[634,0.95],[649,1.04],[674,1.04]]
+      },
+      "start": 555,
+      "end": 675,
+      "intent": "Показать исправление и рост результата",
+      "focus": "Коррекция света",
+      "transition": {
+        "kind": "seed",
+        "purpose": "Свет от куба превращается в бумагу и узлы",
+        "frames": 15
+      },
+      "cue": {
+        "frame": 630,
+        "type": "resolve"
+      },
+      "layers": [
+        {
+          "id": "check-base",
+          "role": "background",
+          "asset": "Редактор крупным планом",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Камера подводит взгляд к проблемному шагу"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Окно уступает место светлой бумаге"
+          }
+        },
+        {
+          "id": "check-focus",
+          "role": "hero",
+          "asset": "Коррекция света",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Фокус на ошибке и отъезд к собирающемуся кубу"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Свет от куба превращается в бумагу и узлы"
+          }
+        },
+        {
+          "id": "check-detail",
+          "role": "accent",
+          "asset": "Галочки и трёхмерная сетка",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Галочка появляется после исправления, куб поворачивается"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Сетка теряет контраст при засветке"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Проверки слева, объёмный объект справа",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 582,
+        "criterion": "Нижний край кода не выходит за безопасное поле"
+      }
+    },
+    {
+      "id": "tree",
+      "start": 675,
+      "end": 840,
+      "intent": "Организовать материалы в единую композицию",
+      "focus": "Дерево проекта",
+      "transition": {
+        "kind": "canopy",
+        "purpose": "Крона остаётся на фоне возникающего неба и растворяется в цветах",
+        "frames": 18
+      },
+      "cue": {
+        "frame": 750,
+        "type": "riser"
+      },
+      "layers": [
+        {
+          "id": "tree-base",
+          "role": "background",
+          "asset": "Матовая бумага",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Тёплый свет ложится вокруг корня дерева"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Потепление сменяется голубым градиентом"
+          }
+        },
+        {
+          "id": "tree-focus",
+          "role": "hero",
+          "asset": "Дерево проекта",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Ветви прорастают между изолированными подписями"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Крона остаётся на фоне возникающего неба и растворяется в цветах"
+          }
+        },
+        {
+          "id": "tree-detail",
+          "role": "accent",
+          "asset": "Листья следуют за кончиками",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Листья разворачиваются у кончиков с разным углом"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Листья уступают место двум планам сада"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Ствол слева, пять ярусов, шесть подписей на ярус",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 795,
+        "criterion": "Ветви проходят за плашками, текст не перекрыт"
+      }
+    },
+    {
+      "id": "final",
+      "start": 840,
+      "end": 968,
+      "intent": "Закрепить обещание без лишних деталей",
+      "focus": "От идеи до кадра.",
+      "transition": {
+        "kind": "hold",
+        "purpose": "Сохранить смысловой финал при уходе музыки",
+        "frames": 0
+      },
+      "cue": {
+        "frame": 900,
+        "type": "chord"
+      },
+      "layers": [
+        {
+          "id": "final-base",
+          "role": "background",
+          "asset": "Небо с дымкой",
+          "z": 0,
+          "enter": {
+            "offset": 0,
+            "ms": 300,
+            "curve": "enter",
+            "action": "Дымка входит вместе с растворением кроны"
+          },
+          "hold": {
+            "motion": "depth",
+            "px": 3
+          },
+          "exit": {
+            "ms": 150,
+            "curve": "exit",
+            "action": "Небо удерживается до конца затухания"
+          }
+        },
+        {
+          "id": "final-focus",
+          "role": "hero",
+          "asset": "От идеи до кадра.",
+          "z": 1,
+          "enter": {
+            "offset": 3,
+            "ms": 500,
+            "curve": "enter",
+            "action": "Маски раскрывают слова на доли, последняя посадка мягкая"
+          },
+          "hold": {
+            "motion": "drift",
+            "px": 2
+          },
+          "exit": {
+            "ms": 250,
+            "curve": "exit",
+            "action": "Сохранить смысловой финал при уходе музыки"
+          }
+        },
+        {
+          "id": "final-detail",
+          "role": "accent",
+          "asset": "Два плана цветущих ветвей",
+          "z": 2,
+          "enter": {
+            "offset": 6,
+            "ms": 400,
+            "curve": "enter",
+            "action": "Дальний план поднимается раньше переднего"
+          },
+          "hold": {
+            "motion": "breath",
+            "px": 4
+          },
+          "exit": {
+            "ms": 200,
+            "curve": "exit",
+            "action": "Цветы продолжают едва заметное движение"
+          }
+        }
+      ],
+      "geometry": {
+        "anchor": "Строка над цветами с оптическим центром по ширине",
+        "clearance": 6
+      },
+      "evidence": {
+        "frame": 946,
+        "criterion": "Знак и название остаются читаемы до конца"
+      }
+    }
+  ]
+}
