@@ -6764,6 +6764,7 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "studio-core",
  "studio-media",
  "studio-queue",
@@ -6772,6 +6773,14 @@ dependencies = [
  "tokio-util",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "studio-brief"
+version = "0.0.1"
+
+[[package]]
+name = "studio-calc"
+version = "0.0.1"
 
 [[package]]
 name = "studio-cli"
@@ -6804,11 +6813,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-crypto"
+version = "0.0.1"
+
+[[package]]
+name = "studio-installer"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "studio-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "studio-market"
+version = "0.0.1"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "studio-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "studio-media"
 version = "0.0.1"
 dependencies = [
  "serde_json",
  "studio-core",
+ "studio-proc",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -6837,6 +6873,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "studio-store"
+version = "0.0.1"
+
+[[package]]
 name = "studio-theme"
 version = "0.0.1"
 
@@ -6848,8 +6888,10 @@ dependencies = [
  "serde_json",
  "studio-api",
  "studio-core",
+ "studio-installer",
  "studio-theme",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

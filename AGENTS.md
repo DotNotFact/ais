@@ -1,6 +1,10 @@
-# AGENTS.md — studio-rs (читать первым)
+# AGENTS.md — AIS (читать первым)
+
+Для моушн-задач до изменений прочитай `.agents/skills/motion-production/SKILL.md` и `examples/motion-ru/BRIEF.md`. Повторную жалобу сначала воспроизведи на старом материале. Зафиксируй причину пропуска и контрольный тест до правки сцены. Превью не означает приёмку.
 
 ## Стек
+
+При подготовке секций и повторных замечаниях применяй роль `.claude/agents/motion-director.md`. Передай исполнителю одну секцию и два стыка. Независимую оценку проводит другой рецензент. Порядок выпуска через очередь описан в `examples/motion-ru/BRIEF.md`.
 Rust stable ≥ 1.85 (edition 2024) · GPUI + gpui-kit · tokio · Windows x86_64, портативный exe.
 Пиксель-стиль по брифу «Котик»; шрифт Fira Code (asset, OFL-1.1); светлая и тёмная палитры.
 
@@ -24,7 +28,7 @@ Snap   pwsh harness\hydrate.ps1  (repo_snapshot.md — подкладывать 
 - Движки (ComfyUI, TTS, Blender, Ollama) — только через очередь; напрямую не запускать.
 - VRAM-мутекс: две модели в VRAM разом запрещены; порог 14.4 ГБ — из конфига, не хардкод.
 - Генерация — только очередью; ▶ запускает только владелец.
-- Результат — только в `D:\AI\output\<Kind>\<тема>\`; путь из настроек, не хардкод.
+- Результат — только в `<AiRoot>\output\<Kind>\<тема>\`; путь из настроек, не хардкод.
 - Тест не ослаблять, чтобы прошло; сломанный тест чинится с комментарием, не удаляется.
 - Мок-тесты, проходящие на сломанном коде, — находка ревьюера; не писать.
 - Числа (порт, таймауты, пороги) — только в конфиге.
@@ -41,11 +45,14 @@ Snap   pwsh harness\hydrate.ps1  (repo_snapshot.md — подкладывать 
   тимлиду (смена подхода или `docs\deferred.md`), а не кружение на красном.
 
 ## Куда смотреть
-- Скиллы: `.agents/skills/<name>/SKILL.md` (pixel-style, pixel-motion, rust-testing,
-  windows-proc, engine-adapters, parity-map, gpui-kit, gpui-kit-design-guides, studio-access — контракт клиента); детали — в
-  `references/`. `.claude/skills/` — junction на это же
-  место (одна физическая копия), править только `.agents/skills/`. На чистом клоне ссылок нет —
-  `pwsh harness\skills-link.ps1`; skills-gate в verify краснеет, если скилл не виден через `.claude\skills`.
+
+- Ролик по заявке или сайту — `examples/motion-ru/README.md`. Подтверди факты и права, подготовь раскадровку, бриф и музыкальную сетку. Из каталога примера запусти `node jobs.mjs direction.json` для заданий по сценам и `node --test tests.mjs` для самопроверки. Сверь вход, выдержку, уход и оба стыка по реальным кадрам. Пример создаёт только черновик.
+- Скиллы: `.agents/skills/<name>/SKILL.md` — единственный канон скиллов AIS (27 скиллов,
+  все хранятся в репозитории; внешние папки и сервисы не используются): pixel-style, pixel-motion,
+  rust-testing, rust-best-practices, windows-proc, engine-adapters, parity-map, gpui-kit,
+  gpui-kit-design-guides, studio-access — контракт клиента и др.; детали — в `references/`.
+  `.claude/skills/<name>` — только junction-адаптеры на них. Перед правкой проверьте
+  физическую цель и область задачи. Порядок обновления и проверки ссылок — `docs/README.md`.
 - Агенты: `.claude/agents/<name>.md` (тимлид, integrator, ревьюеры, quality-critic).
 - Доки: `docs/README.md` — индекс; читать по-узкому (Grep), монолиты не читать подряд.
 - Паритет с C#: `docs/parity-map.md` — единственная правда.

@@ -1,11 +1,11 @@
 # DESIGN.md — пиксельное окно ais (GPUI)
 
-Дизайн-система порта `studio-rs`: семантические токены, каркас, компоненты,
+Дизайн-система порта AIS: семантические токены, каркас, компоненты,
 состояния. Источник правды по цветам — `crates/studio-theme/theme/pixel.json`
 (hex разрешён только там) → зеркало `crates/studio-theme/src/tokens.rs`;
 UI берёт цвета только из токенов (verify hex-gate красит `studio-ui`).
 
-Визуальный эталон — HTML-витрина `D:\AI\studio-rs\docs\reviews\design-v6\design` (v4.3,
+Визуальный эталон — HTML-витрина `docs\reviews\design-v6\design` (v4.3,
 «окно-приложение»: tessl-black + rust, rem-шкалы, дизер Байера, живой
 конвейер). GPUI переносит токены, каркас и поведение; rem-масштаб окна и
 canvas-эффекты витрины не переносятся (см. «Отложено»).
@@ -114,7 +114,7 @@ recipe_card, navigation, queue_readout.
 - Живой health — РЕАЛИЗОВАН инъекцией снимка через cli-refresher
   (фасад держит `HealthSnapshot`, наполняет cli из studio-proc по
   `health_cache_sec`; граница api→proc сохранена; экран бинарника
-  `aistudio-rs-ui` без cli продюсера не имеет — там честный NoData).
+  `ais-ui` без cli продюсера не имеет — там честный NoData).
 - Вердикт «Сравнить» A/B — РЕАЛИЗОВАН по семантике C# `Reviews.cs`
   (ядро `studio-core::reviews` + фасад + HTTP + экран с вердиктами).
 - Скелетоны загрузки: шаблон есть, но асинхронного источника данных в UI

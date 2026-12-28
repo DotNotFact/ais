@@ -3,6 +3,7 @@
 # Маршрутизация инструментов (дальше — только маршрутизация)
 
 - Факты о репозитории → `harness/repo_snapshot.md` (после `pwsh harness/hydrate.ps1`).
+- Скиллы AIS (`.agents/skills`, 27) → `docs/README.md`, раздел «Связанные артефакты харнеса».
 - Задача и бюджет → `IMPLEMENTATION_PLAN.md`, факт-часы → `WORKLOG.md`.
 - История итераций → `ralph_history.txt`; дословные запросы → `PROMPTS.md`.
 - Стиль и токены → скилл `pixel-style`; схема токенов — `crates/studio-theme/theme/pixel.json` (фаза 5).

@@ -9,6 +9,12 @@ members = [
     "crates/studio-theme",
     "crates/studio-ui",
     "crates/studio-cli",
+    "crates/studio-store",
+    "crates/studio-market",
+    "crates/studio-brief",
+    "crates/studio-calc",
+    "crates/studio-installer",
+    "crates/studio-crypto",
 ]
 
 # Фаза 6 (UI): единственная новая внешняя зависимость — gpui-kit (GPUI + components).
