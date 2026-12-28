@@ -102,6 +102,8 @@ class MotionTest(unittest.TestCase):
         self.assertEqual(now["status"], "REWORK")
         self.assertEqual(now["scenes"][0]["localRegression"],
                          dict(start=21, end=30, drift=.2, previous=.04))
+        guard_versions(now, now)
+        self.assertNotIn("localRegression", now["scenes"][0])
 
     def test_local_guard_respects_limit_and_margin(self):
         for old, new in [(.04, .055), (.06, .065), (.09, .08)]:

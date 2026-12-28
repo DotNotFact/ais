@@ -147,6 +147,7 @@ def guard_versions(current, previous):
                                   ("missing", "пропуск", 2), ("drift", "направление", DRIFT_MARGIN)):
             if abs(now[key]) > abs(old[key]) + margin or (name in now["flags"] and name not in old["flags"]):
                 regressions.append(name)
+        now.pop("localRegression", None)
         local = local_regression(current, previous, now["start"], now["end"])
         if local:
             now["localRegression"] = local

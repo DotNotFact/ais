@@ -94,8 +94,11 @@ globalThis.AISStage=(()=>{
  function camera(id,t,spread,spin){
   const p=resolve(id);
   return {angle:p.angle*spin,scale:1+(spread-1)*p.zoom,
-   lift:ramp(t,473,481),shutter:p.layout==="orbit"
-    ?14*(1-ramp(t,441,451))+7*(1-ramp(t,465,470))+13*ramp(t,472,480)
+   turn:p.layout==="orbit" ? .68*ramp(t,433,447)+.32*ramp(t,440,467) : ramp(t,430,469),
+   lift:p.layout==="orbit" ? .8*ramp(t,474,483)+.2*ramp(t,481,491) : ramp(t,473,481),
+   submitAlpha:p.layout==="orbit"?1-ramp(t,485,490):1-ramp(t,476,483),
+   shutter:p.layout==="orbit"
+    ?9*(1-ramp(t,441,451))+7*(1-ramp(t,465,470))+13*ramp(t,472,480)
     :12*(1-ramp(t,441,451))+3*(1-ramp(t,465,470))+8*ramp(t,472,480)}
  }
  const scenes=Object.freeze(["idea","question","network","iris","prompt","build","check","tree","final"]);

@@ -398,6 +398,11 @@ function aperture(f){
  block(0,0,1920,1080,ink);
  const base=stops(c.createRadialGradient(960,540,0,960,540,1250),["#fff6ee","#ecdcd4","#cbbab6"]);
  place(0,0,1,0,()=>block(0,0,1920,1080,base),u);
+ // Let the moving glass tint the space between rims as the aperture opens.
+ const glass=E(t,300,305)*(1-E(t,306,310));
+ if(glass)place(0,0,1,0,()=>dot(960,540,outer,
+  stops(c.createRadialGradient(960,540,pupil*.7,960,540,outer),
+   ["#17246e","#699ee9","#98deff","#3851bd"])),.4*glass);
  orbitTrails(t);
  inspection?.layer(c,"lens",960,540,pupil);
  const rim=(radius,width,fade,turn,id)=>{
@@ -561,22 +566,22 @@ function gallery(f){
  },q);
  if(f<430)return;
  const x=960,y=540;
+ const stage=cue.prompt.style,orbit=stage==="story";
  const open=E(displayFrame,432,455);
  const mist=E(displayFrame,429,438)*(1-E(displayFrame,448,458));
  glow(1270-540*mist,590,1150,"16,85,191",.54*mist);
  glow(1500,540,750,"19,157,255",E(displayFrame,433,441)*(1-open));
  dot(x,y,1150*open,sky("#105da9","#eaddce","#1499df"));
  glow(x,y,778,"255,247,237",open);
- const stage=cue.prompt.style;
  const camera=AISStage.camera(stage,displayFrame,track("prompt","spread"),track("prompt","spin"));
  // Unfold from the right and separate the poster tips on the way out.
- const orbit=stage==="story";
- const unfurl=orbit?E(displayFrame,438,449):1;
+ const unfurl=orbit?E(displayFrame,438,447):1;
  movingLayer(camera.shutter,()=>place(x,y,camera.scale,camera.angle,()=>{
   inspection?.layer(c,"fan");
   for(let j=0;j<12;j++){
    const pose=AISStage.card(stage,displayFrame,j,board.clock.cards.contact);
-   const offset=orbit?(1-unfurl)*j*Math.PI/90:0;
+   if(orbit&&pose.alpha===0)continue; // Do not cast shadows before entry or after exit.
+   const offset=orbit?(1-unfurl)*j*Math.PI/48:0;
    const reach=orbit?1+.1*E(displayFrame,474,489):1;
    const dx=reach*(pose.x*cos(offset)-pose.y*sin(offset));
    const dy=reach*(pose.x*sin(offset)+pose.y*cos(offset));
@@ -584,7 +589,8 @@ function gallery(f){
     if(pose.mask){
      c.save();clipRect("unveil-"+j,pose.mask.x,0,pose.mask.width,445,true)
     }
-    c.shadowBlur=51;c.shadowColor="#0008";block(-144,0,288,445,"#15152c");c.shadowBlur=0;poster(j);
+    c.shadowBlur=51;c.shadowColor=orbit?"rgba(0,0,0,"+(.53*pose.alpha)+")":"#0008";
+    block(-144,0,288,445,"#15152c");c.shadowBlur=0;poster(j);
     const sheen=c.createLinearGradient(-144,0,144,445);
     block(-144,0,288,445,stops(sheen,["#00072d44","#0e052049","#020a31aa"]));
     glow(12,240,290,"18,110,255",.78*(1-E(displayFrame,440+j*.65,447+j*.65)));
@@ -595,9 +601,9 @@ function gallery(f){
  }));
  const lift=camera.lift;
  glow(x,y,530,"255,232,198",.38*E(f,438,452)*(1-E(f,465,479)));
- place(x,y+24*E(displayFrame,467,473)*(1-lift)-650*lift,(2.46-.64*E(f,429,441))*(1-.38*lift),TAU*E(f,430,469),()=>{
+ place(x,y+24*E(displayFrame,467,473)*(1-lift)-650*lift,(2.46-.64*E(f,429,441))*(1-.38*lift),TAU*(orbit?camera.turn:E(f,430,469)),()=>{
   inspection?.layer(c,"submit");submit(0,0)
- },1-E(displayFrame,476,483));
+ },camera.submitAlpha);
  if(f>477){
   const k=out(f,477,491);
   const exit=E(f,490,506);
@@ -658,15 +664,16 @@ function transferTitle(f){
  glow(960,548,402,"255,255,255",.88*k*(1-E(t,493,505)));
  let x=-width/2,index=0;
  const letters=AISStage.letters(title).length;
+ const emphasis=studio?1+.24*(1-E(t,488,496)):1;
  for(const [i,part] of parts.entries()){
   const w=sizes[i],state=AISStage.transfer(t,i);
   const side=i-(parts.length-1)/2;
-  const fromX=960+(x+w/2)*fit*(1+.16*state.split)+side*(38*state.split);
+  const fromX=960+(x+w/2)*fit*emphasis*(1+.16*state.split)+side*(38*state.split);
   const fromY=548+65*(1-k)-26*state.split;
   const destX=960-524*target.z,destY=target.center-264*target.z;
   const px=fromX+(destX-fromX)*state.move;
   const py=fromY+(destY-fromY)*state.move-(110+side*35)*state.lift;
-  place(px,py,state.scale,-.1*state.lift,()=>{
+  place(px,py,state.scale*emphasis,-.1*state.lift,()=>{
    const pad=14*state.fill*(gap?1:state.split);
    block(-w*fit/2-pad,-46,w*fit+2*pad,92,"rgba(255,108,159,"+state.fill+")",8);
    c.scale(fit,fit);
@@ -678,7 +685,7 @@ function transferTitle(f){
     return;
    }
    for(const ch of AISStage.letters(part)){
-    const at=477+8*index/Math.max(1,letters-1),u=E(t,at,at+5);
+    const at=477+6*index/Math.max(1,letters-1),u=E(t,at,at+4);
     place(gx,38*(1-u),1,0,()=>text(ch,0,0,74,ink,600,"left"),u);
     gx+=c.measureText(ch).width;index++
    }
@@ -761,7 +768,8 @@ function editor(f){
   place(332,0,1,0,()=>{
    if(repair?.failed){
     glow(0,0,195,"255,42,69",.42);
-    stroke("M0 -88L82 -46V46L0 88L-82 46V-46Z M-82 -46L0 -4L82 -46 M0 -4V88","#ff6986",5);
+    // The failed source line is the focus; the wireframe is a secondary cue.
+    stroke("M0 -88L82 -46V46L0 88L-82 46V-46Z M-82 -46L0 -4L82 -46 M0 -4V88","#d64865",5);
     text("ERROR",0,121,30,"#ffced3",700,"center");
     return;
    }
@@ -834,7 +842,9 @@ function tree(f){
     const depth=(1+sin(a))*.5;
     const alpha=E(f,675+j*.7,687+j*.7)*(1-E(f,706,721));
     place(960+r*cos(a),540+r*.55*sin(a),.76+.4*depth,0,()=>{
-     c.filter="blur("+(1-depth)*3+"px)";
+     // Near focus, a subpixel radius can serialize in exponent notation and crash Skia.
+     const blur=(1-depth)*3;
+     c.filter=blur<.001?"none":"blur("+blur+"px)";
      text(genealogy[j],0,0,29,"#654036",500,"center")
     },alpha*(.35+.55*depth))
    }

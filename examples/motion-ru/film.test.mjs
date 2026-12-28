@@ -206,6 +206,30 @@ test("orbit staggers both waves and leaves room around the button",()=>{
  assert.ok(peak[0]>=469&&peak[0]<=472);
  assert.ok(tracks.spread.at(-1)[1]<3);
 });
+test("story fan brakes after opening and accelerates away from the button",()=>{
+ const {tracks}=JSON.parse(readFileSync(new URL("./direction.json",import.meta.url))).scenes.find(s=>s.id==="prompt");
+ const angles=new Map(tracks.spin);
+ const speed=(a,b)=>(angles.get(b)-angles.get(a))*180/Math.PI/(b-a);
+ assert.ok(speed(440,444)>9,"opening undershoots the 10–13 degree turn");
+ assert.ok(speed(455,464)>2&&speed(455,464)<4,"posters keep racing during the reading hold");
+ assert.ok(speed(475,479)<-8,"release needs a distinct reverse impulse");
+});
+test("submit turns ahead of the posters and remains visible through frame 480",()=>{
+ const camera=t=>AISStage.camera("story",t,1,0);
+ for(const [t,degrees] of [[435,12],[440,130],[444,215],[450,280],[467,360]])
+  assert.ok(Math.abs(camera(t).turn*360-degrees)<18,"arrow at "+t);
+ const y=t=>540-650*camera(t).lift;
+ assert.ok(y(480)>80&&y(480)<180&&y(484)<0);
+ assert.ok(y(485)>-55&&y(485)<0,"the upper edge should clip the disk");
+ assert.equal(camera(485).submitAlpha,1);
+ assert.equal(camera(490).submitAlpha,0);
+});
+test("the editor dips on the first beat and comes back before the error",()=>{
+ const {tracks}=JSON.parse(readFileSync(new URL("./direction.json",import.meta.url))).scenes.find(s=>s.id==="check");
+ const center=new Map(tracks.sheetY);
+ assert.ok(center.get(563)-center.get(555)>=80,"no visible downward beat");
+ assert.ok(Math.abs(center.get(581)-center.get(555))<=10,"editor did not settle");
+});
 test("repair completes before success, then progress builds a single cube",()=>{
  const at=f=>AISStage.repair(f,["abc null","abc file"]);
  assert.equal(at(548).text,"abc null");
