@@ -61,7 +61,7 @@ function fitted(str,x,y,max,size,color,weight=600,align="center"){
  label(str,x,y,size*scale,color,weight,align)
 }
 el.width=width; el.height=width*9/16;
-let c=el.getContext("2d",{alpha:false});
+let c=el.getContext("2d",{alpha:false,willReadFrequently:true});
 const TAU=Math.PI*2, sin=Math.sin, cos=Math.cos, ink="#070c21", paper="#fff8eb", blue="#103dff";
 const clamp=x=>Math.max(0,Math.min(1,x)), seq=(x,a,b)=>clamp((x-a)/(b-a));
 const ease=t=>t*t*(3-2*t), E=(x,a,b)=>ease(seq(x,a,b)), out=(x,a,b)=>1-(1-seq(x,a,b))**4;
@@ -89,7 +89,7 @@ function movingLayer(px,drawLayer){
   surface=document.createElement("canvas");
   surface.width=el.width;surface.height=el.height;
  }
- c=surface.getContext("2d");
+ c=surface.getContext("2d",{willReadFrequently:true});
  c.save();
  try{
   c.resetTransform();c.clearRect(0,0,surface.width,surface.height);
@@ -102,7 +102,7 @@ function movingLayer(px,drawLayer){
 function plate(id,fn){
  if(!cache.has(id)){
   const src=document.createElement("canvas");src.width=1920;src.height=1080;
-  let old=c;c=src.getContext("2d");fn();c=old;cache.set(id,src)
+  let old=c;c=src.getContext("2d",{willReadFrequently:true});fn();c=old;cache.set(id,src)
  }
  return cache.get(id)
 }
@@ -694,7 +694,7 @@ function editor(f){
  block(0,0,1920,1080,"#bbd2bd");
  place(960,540,1.17-.16*enter+cue.build.rack*rack+cue.check.push*push,0,()=>{
   inspection?.layer(c,"forest");c.drawImage(plate("wood",woods),-960,-540)
- },out(f,495,514));
+ },out(f,495,514)*(.89+.11*E(t,535,555)));
  const repair=campaign?null:AISStage.repair(t,[copy.editorLines(1)[9],copy.editorLines(0)[9]]);
  const failed=campaign?0:E(t,563,576)*(1-E(t,610,620));
  block(0,0,1920,1080,"rgba(244,0,60,"+failed*.83+")");
