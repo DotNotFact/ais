@@ -26,8 +26,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Ошибки либы — только thiserror (AGENTS.md корня: anyhow — для бинарей).
 thiserror = "2"
-# Reduced-motion: системный флаг Windows AnimationsEnabled (HKCU, pixel-motion).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+# Системное предпочтение анимации клиентской области.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [lints]
 workspace = true

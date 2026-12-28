@@ -45,6 +45,7 @@ use studio_core::{
 };
 
 use crate::wishlist::{WishError, WishItem, Wishlist};
+mod media_brief;
 use studio_queue::item::{
     STATUS_CANCELLED, STATUS_DONE, STATUS_ERROR, STATUS_PAUSED, STATUS_RUNNING, STATUS_WAITING,
 };
@@ -530,6 +531,7 @@ pub struct ReadFacade {
     /// Замок реестра проектов (CRUD из окна: мутации ядра + запись на диск).
     registry: std::sync::Mutex<projects::ProjectRegistry>,
     queue: Arc<JobQueue>,
+    storage_issue: Option<String>,
     /// Список идей «Хочу» (`AppDir\wishlist.json`): CRUD владельца, замок — один на фасад.
     wishlist: std::sync::Mutex<Wishlist>,
     /// Снимок health (инъекция из cli поверх `studio-proc`; api proc не зовёт —
@@ -942,7 +944,19 @@ impl ReadFacade {
         let mut recipes = recipes;
         let mut broken = broken;
         append_plugins(&settings, &mut recipes, &mut broken);
+        crate::custom_photo::append_active(&settings, &mut recipes, &mut broken);
         let wishlist = Wishlist::open(settings.data_dir().join("wishlist.json"));
+        Self::assemble(settings, queue, recipes, broken, registry, wishlist)
+    }
+
+    fn assemble(
+        settings: Settings,
+        queue: Arc<JobQueue>,
+        recipes: Vec<Recipe>,
+        broken: Vec<BrokenEntry>,
+        registry: projects::ProjectRegistry,
+        wishlist: Wishlist,
+    ) -> Self {
         let guard = Arc::new(crate::guard::Guard::new(&settings));
         Self {
             settings: std::sync::Mutex::new(settings),
@@ -950,6 +964,7 @@ impl ReadFacade {
             broken_recipes: broken,
             registry: std::sync::Mutex::new(registry),
             queue,
+            storage_issue: None,
             wishlist: std::sync::Mutex::new(wishlist),
             health: std::sync::Mutex::new(None),
             run_stop: std::sync::Mutex::new(None),
@@ -987,8 +1002,8 @@ impl ReadFacade {
         Arc::clone(&self.queue)
     }
 
-    /// Системный флаг анимаций Windows (HKCU `AnimationsEnabled`, pixel-motion):
-    /// false = reduced-motion (лоадер квантуется на границы стадий). Читается при старте.
+    /// При отключённых анимациях индикатор сохраняет точную долю без шлейфа.
+    /// Настройка считывается при создании фасада.
     #[must_use]
     pub const fn animations_enabled(&self) -> bool {
         self.animations_enabled
@@ -1154,6 +1169,16 @@ impl ReadFacade {
     /// ни память, ни диск не меняются.
     fn apply_settings_edit(&self, mutate: impl FnOnce(&mut Settings)) -> Result<(), ApiError> {
         let mut guard = self.settings_lock();
+        // ROOT (26.12.2026, docs/decisions.md): непривязанный профиль — записей нет:
+        // дефолтный settings.json пре-коммитил бы AiRoot без выбора папки (поток
+        // выбора — раунд 2); до привязки правка из окна отклоняется.
+        if !guard.is_bound() {
+            let path = guard.file_path().map_or_else(
+                || "settings.json".to_owned(),
+                |p| p.to_string_lossy().into_owned(),
+            );
+            return Err(ApiError::Settings(SettingsError::Unbound { path }));
+        }
         let mut candidate = guard.clone();
         mutate(&mut candidate);
         candidate.validate_editable()?;
@@ -1178,6 +1203,127 @@ impl ReadFacade {
     /// [`ApiError::Settings`] — режим не из допустимых или диск недоступен.
     pub fn update_rewrite_mode(&self, value: &str) -> Result<(), ApiError> {
         self.apply_settings_edit(|settings| value.clone_into(&mut settings.rewrite_mode))
+    }
+
+    /// Акт привязки хранилища из экрана выбора папки (ROOT R2.3, 26.12.2026):
+    /// мутация настроек ПОД ЗАМКОМ фасада — [`Settings::bind_root`] (валидация
+    /// выбранного корня → `ai_root` + `bound` → явный save settings.json; при
+    /// ошибке ядро откатывает состояние в памяти — всё-или-ничего, R2.1).
+    ///
+    /// Чем это отличается от [`Self::apply_settings_edit`]: тот гейтнут
+    /// непривязку (правка полей до выбора папки отклоняется), а привязка —
+    /// ровно тот акт, который непривязанному профилю РАЗРЕШЁН (создание
+    /// settings.json — акт привязки, R2.1).
+    ///
+    /// Меняет только настройки экрана выбора. Для перехода к очереди, рецептам
+    /// и списку идей используйте [`Self::connect_storage`].
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Settings`] — корень отклонён ([`SettingsError::BindRoot`]:
+    /// не абсолютный / занят файлом / read-only / недоступен) или settings.json
+    /// записать не удалось ([`SettingsError::Write`]/`Locked`/`Serialize`/
+    /// `NoFilePath`): состояние не изменилось, повтор возможен. Текст — дословно.
+    pub fn bind_storage_root(&self, root: &Path) -> Result<(), ApiError> {
+        self.require_storage_gate(root)?;
+        let mut guard = self.settings_lock();
+        guard.bind_root(root)?;
+        Ok(())
+    }
+
+    /// После выбора заново привязывает очередь, рецепты и список идей к одному корню.
+    /// Пустой каталог остаётся пустым до явного действия. Воркер здесь не запускается.
+    ///
+    /// # Errors
+    /// Возвращает ошибку привязки без смены активной папки.
+    pub fn connect_storage(&self, root: &Path) -> Result<Arc<Self>, ApiError> {
+        self.connect_storage_checked(root, |_| Ok(()))
+    }
+
+    /// Проверяет ресурсы нового фасада до записи профиля. Замыкание использует
+    /// только новый фасад, старые настройки заблокированы до конца операции.
+    ///
+    /// # Errors
+    /// При отказе проверки или записи предыдущая привязка сохраняется.
+    pub fn connect_storage_checked(
+        &self,
+        root: &Path,
+        check: impl FnOnce(&Arc<Self>) -> Result<(), SettingsError>,
+    ) -> Result<Arc<Self>, ApiError> {
+        self.require_storage_gate(root)?;
+        let mut current = self.settings_lock();
+        let candidate = current.prepare_root(root)?;
+        let queue = Arc::new(JobQueue::default_with_file(candidate.queue_file()));
+        let active = Arc::new(Self::open(candidate.clone(), Arc::clone(&queue)));
+        queue.load_snapshot(&|payload| active.restore(payload))?;
+        check(&active)?;
+        candidate.save()?;
+        *current = candidate;
+        Ok(active)
+    }
+
+    fn require_storage_gate(&self, root: &Path) -> Result<(), ApiError> {
+        if !self.queue.file().as_os_str().is_empty() {
+            return Err(SettingsError::BindRoot {
+                path: root.display().to_string(),
+                reason: "Очередь уже подключена к текущему хранилищу".into(),
+                hint: "Перезапустите AIS перед сменой папки".into(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Экран переподключения сохраняется до пересборки всей сессии.
+    #[must_use]
+    pub fn storage_status(&self) -> studio_core::settings::StorageStatus {
+        use studio_core::settings::StorageStatus;
+        let status = self.settings().storage_status();
+        if let Some(reason) = &self.storage_issue
+            && matches!(status, StorageStatus::Available)
+        {
+            return StorageStatus::Unavailable {
+                reason: reason.clone(),
+                hint: "Проверьте доступ и подтвердите подключение папки".into(),
+            };
+        }
+        status
+    }
+
+    /// Создание папок раскладки ([`studio_core::settings::suggest_layout`]:
+    /// `AIS\modules`, `AIS\models`, `AIS\workflows`, `AIS\cache`) под привязанным
+    /// корнем — ЯВНОЕ подтверждение владельца в экране выбора папки (ROOT R2.3).
+    ///
+    /// Предложение раскладки — чистый лист без I/O (`suggest_layout`); этот метод
+    /// — единственная запись, и только по клику. Создаются ТОЛЬКО четыре папки:
+    /// чужие файлы в корне не трогаются (контракт ROOT: «сохранность чужих
+    /// файлов»); существующие папки не перезаписываются (`create_dir_all`).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Settings(SettingsError::Unbound)`] — привязки нет (создавать
+    /// нечего; дефолтный `AiRoot` без выбора папки — запись мимо выбора).
+    /// [`ApiError::Settings(SettingsError::MkDir)`] — папку создать не удалось
+    /// (причина дословно).
+    pub fn create_layout_dirs(&self) -> Result<(), ApiError> {
+        let settings = self.settings();
+        if !settings.is_bound() {
+            let path = settings.file_path().map_or_else(
+                || "settings.json".to_owned(),
+                |p| p.to_string_lossy().into_owned(),
+            );
+            return Err(ApiError::Settings(SettingsError::Unbound { path }));
+        }
+        let root = std::path::Path::new(&settings.ai_root);
+        for entry in studio_core::settings::suggest_layout(root) {
+            std::fs::create_dir_all(&entry.absolute).map_err(|e| {
+                ApiError::Settings(SettingsError::MkDir {
+                    path: entry.absolute.to_string_lossy().into_owned(),
+                    reason: e.to_string(),
+                })
+            })?;
+        }
+        Ok(())
     }
 
     /// Битые записи recipes.json с причинами (пропущены при загрузке; старт не упал —
@@ -2896,7 +3042,7 @@ impl ReadFacade {
     }
 
     /// Миниатюра галереи (`ThumbAsync`, Gallery.cs:23–51): картинка — JPEG 360px,
-    /// видео — WebP 3с, звук — волна; кэш `D:\dev-cache\aistudio-thumbs` по пути+mtime.
+    /// видео — WebP 3с, звук — волна. Кэш находится в scratch текущего `AiRoot`.
     /// ffmpeg — из настроек (`s.Ffmpeg`), гейт сериализует (C# — 3 параллельно).
     pub fn gallery_thumb(&self, path: &str) -> Option<PathBuf> {
         let mut source = PathBuf::from(path);
@@ -2915,8 +3061,12 @@ impl ReadFacade {
         if !meta.is_file() {
             return None;
         }
-        let thumb_dir = Path::new(r"D:\dev-cache\aistudio-thumbs");
-        std::fs::create_dir_all(thumb_dir).ok()?;
+        let ai_root = PathBuf::from(&self.settings_lock().ai_root);
+        if !ai_root.is_absolute() {
+            return None;
+        }
+        let thumb_dir = ai_root.join("scratch").join("ais-thumbs");
+        std::fs::create_dir_all(&thumb_dir).ok()?;
         let modified_nanos = meta
             .modified()
             .ok()
@@ -4260,7 +4410,7 @@ impl ReadFacade {
                             .get(side)
                             .and_then(|s| s.get("path"))
                             .and_then(Value::as_str)
-                            .is_some_and(&same)
+                            .is_some_and(same)
                         {
                             return true;
                         }
@@ -4270,7 +4420,7 @@ impl ReadFacade {
             if let Some(items) = doc.get("items").and_then(Value::as_array) {
                 for item in items {
                     for key in ["path", "poster", "link", "file"] {
-                        if item.get(key).and_then(Value::as_str).is_some_and(&same) {
+                        if item.get(key).and_then(Value::as_str).is_some_and(same) {
                             return true;
                         }
                     }
@@ -4723,10 +4873,26 @@ impl ReadFacade {
         let Some(obj) = payload.as_object() else {
             return Err("payload — не объект".to_string());
         };
-        let req = build_request_from_payload(obj);
-        let voice_ref = obj.get("voiceId").and_then(Value::as_str);
-        self.build_job_for(&req, voice_ref)
-            .map_err(|e| e.to_string())
+        self.build_payload(obj).map_err(|e| e.to_string())
+    }
+
+    fn build_payload(&self, payload: &Map<String, Value>) -> Result<BuiltJob, BuildError> {
+        let mut req = build_request_from_payload(payload);
+        let expected = media_brief::prepare(payload, &mut req)?;
+        let job = self.build_job_for(&req, payload.get("voiceId").and_then(Value::as_str))?;
+        if let Some((kind, engine)) = expected
+            && (job.recipe.kind != kind
+                || job.recipe.engine != engine
+                || job.topic != req.topic.as_deref().unwrap_or_default()
+                || (engine == Engine::Comfy && job.recipe.workflow.is_none())
+                || job.recipe.key == "seedvr2-upscale"
+                || (engine == Engine::Tts && job.voice_instruct != req.voice))
+        {
+            return Err(BuildError::MediaBrief(format!(
+                "Проверьте тему и рецепт {kind:?}/{engine:?}, граф и инструкцию голоса"
+            )));
+        }
+        Ok(job)
     }
 
     /// Обычная постановка (`WebRun`, Program.cs:184): без права запуска — задача исполняема
@@ -4765,9 +4931,7 @@ impl ReadFacade {
         start_now: bool,
     ) -> Result<QueueItem, ApiError> {
         // C# Enqueue (Program.cs:188): BuildJob — единая точка входа.
-        let req = build_request_from_payload(payload);
-        let voice_ref = payload.get("voiceId").and_then(Value::as_str);
-        let job = self.build_job_for(&req, voice_ref)?;
+        let job = self.build_payload(payload)?;
 
         // C# Program.cs:190–195: правки payload и параметры Add.
         let mut p = payload.clone();
@@ -4782,7 +4946,9 @@ impl ReadFacade {
         // проверенный порт make.rs:341).
         p.insert("topic".to_string(), Value::String(job.topic.clone()));
         // Program.cs:191–192: batch/auto; startNow=true — только retry_item (владелец нажал «Повторить»).
-        let batch = job.recipe.batch || p.get("enqueue").and_then(Value::as_bool).unwrap_or(false);
+        let batch = job.recipe.batch
+            || (job.recipe.engine == Engine::Film && job.recipe.key == "ad")
+            || p.get("enqueue").and_then(Value::as_bool).unwrap_or(false);
         let auto = start_now || !batch;
         // Program.cs:194: группа — payload (trim), иначе DefaultGroup (уроки — «Тема / Раздел»).
         let group_raw = p.get("group").and_then(Value::as_str).unwrap_or("");
@@ -5044,12 +5210,7 @@ impl ReadFacade {
                 // Пересборка Job под новый голос (QueueOps.cs:64–68): BuildJob из payload
                 // (voiceId внутри) + ApplyVoice фасада; отказ — откатить payload.
                 let payload_map = it.payload.as_object().cloned().unwrap_or_default();
-                let req = build_request_from_payload(&payload_map);
-                let voice_ref = payload_map
-                    .get("voiceId")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty());
-                match self.build_job_for(&req, voice_ref) {
+                match self.build_payload(&payload_map) {
                     Ok(job) => {
                         it.job = Some(job);
                     }
@@ -5183,7 +5344,16 @@ impl ReadFacade {
             .recipe
             .as_deref()
             .and_then(|k| self.recipes.iter().find(|x| x.key == k));
-        let existing = existing_files(req, r);
+        // Старое задание хранит ключ именно той пары, которую выбрали до переключения.
+        let archived = if r.is_none() {
+            req.recipe
+                .as_deref()
+                .filter(|key| key.starts_with(crate::custom_photo::PREFIX))
+                .and_then(|key| crate::custom_photo::archived_recipe(&settings, key))
+        } else {
+            None
+        };
+        let existing = existing_files(req, r.or(archived.as_ref()));
         let facts = DiskFacts;
         let texts = DiskTexts;
         // Реестр проектов: roots песочницы (Program.cs:221–223) + резолв проекта (226).
@@ -5215,7 +5385,9 @@ impl ReadFacade {
             projects: &sandbox_projects,
         };
         let ctx = BuildContext {
-            recipes: &self.recipes,
+            recipes: archived
+                .as_ref()
+                .map_or(self.recipes.as_slice(), std::slice::from_ref),
             sandbox: &sandbox,
             projects: &entries,
             active_project: active,
@@ -5294,93 +5466,86 @@ impl ReadFacade {
 
 // ──────────────────────────── Сборка приложения (6.1b) ────────────────────────────
 
-/// Путь settings.json по умолчанию: каталог exe → родитель (портативный exe живёт в
-/// каталоге приложения, settings.json — в корне AI).
+/// Профиль рядом с exe при наличии portable.txt. Для обычной установки
+/// сохраняется прежний путь в родительской папке каталога приложения.
 ///
 /// Единственный источник — studio-cli
 /// использует эту функцию вместо своей копии (задача 6.1b, дубли сняты).
 #[must_use]
 pub fn default_settings_path() -> PathBuf {
-    match std::env::current_exe() {
-        Ok(exe) => exe.parent().and_then(std::path::Path::parent).map_or_else(
-            || PathBuf::from("settings.json"),
-            |dir| dir.join("settings.json"),
-        ),
-        Err(_) => PathBuf::from("settings.json"),
-    }
+    std::env::current_exe().map_or_else(
+        |_| PathBuf::from("settings.json"),
+        |exe| settings_path_for_exe(&exe),
+    )
 }
 
-/// Фасад приложения по пути settings.json (паритет старта демона, studio-cli
-/// daemon.rs:49–66): `Settings::load` → `JobQueue::default_with_file` → [`ReadFacade::open`]
-/// → старт-операции демона (`ensure_dirs` + `queue.load`). Окно UI (задача 6.1b) и CLI
-/// собирают фасад одной сборкой — второго кода wiring нет.
-///
-/// Числа и пути — из [`Settings`] (конфиг); очередь — экземпляр процесса (правило
-/// «очередь только через API [`studio_queue::JobQueue`]»).
-///
-/// Старт-операции (паритет C# Program.cs:56 / `daemon::prepare`): `ensure_dirs`
-/// (logs/runs) и `queue.load` — битый/отсутствующий файл → пустая очередь (владелец
-/// стартует молча пустым, Queue.cs:80–84); `load` создаёт каталог `app\queue`
-/// (Queue.cs:78) — без него первая запись очереди падает (os error 3). Ошибки
-/// намеренно не фатальны для окна: сбой диска всплывёт на первой постановке
-/// (`enqueue` → `save`), окно UI не демон.
-#[must_use]
-/// Значение `AnimationsEnabled` из реестра: `DWORD` 1 — анимации включены, 0 — reduced.
-/// Не DWORD/короткие данные — None (вызывающий трактует как «включены», дефолт Windows).
-fn parse_animation_dword(bytes: &[u8]) -> Option<bool> {
-    let raw: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
-    Some(u32::from_le_bytes(raw) == 1)
+#[cfg(any(windows, test))]
+const fn animation_preference(success: i32, enabled: i32) -> bool {
+    success != 0 && enabled != 0
 }
 
-/// Системный флаг анимаций: HKCU\Software\Microsoft\Accessibility\AnimationsEnabled.
-/// Ошибка чтения/отсутствие значения — true (дефолт Windows: анимации включены).
+#[cfg(windows)]
 fn animations_enabled_system() -> bool {
-    use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
-    let subkey: Vec<u16> = "Software\\Microsoft\\Accessibility\0"
-        .encode_utf16()
-        .collect();
-    let value_name: Vec<u16> = "AnimationsEnabled\0".encode_utf16().collect();
-    unsafe {
-        let mut key: HKEY = std::ptr::null_mut();
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
+
+    let mut enabled = 0_i32;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION записывает один BOOL в живой
+    // выровненный i32. Вызов синхронный, указатель не сохраняется.
+    let success = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
             0,
-            KEY_READ,
-            std::ptr::addr_of_mut!(key),
-        ) != windows_sys::Win32::Foundation::ERROR_SUCCESS
-        {
-            return true;
-        }
-        let mut buffer = [0_u8; 4];
-        let mut size = u32::try_from(buffer.len()).unwrap_or(4);
-        let status = RegQueryValueExW(
-            key,
-            value_name.as_ptr(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            buffer.as_mut_ptr(),
-            std::ptr::addr_of_mut!(size),
-        );
-        RegCloseKey(key);
-        if status != windows_sys::Win32::Foundation::ERROR_SUCCESS {
-            return true;
-        }
-        let taken = usize::try_from(size).unwrap_or(0).min(buffer.len());
-        parse_animation_dword(&buffer[..taken]).unwrap_or(true)
-    }
+            std::ptr::addr_of_mut!(enabled).cast(),
+            0,
+        )
+    };
+    animation_preference(success, enabled)
 }
 
+#[cfg(not(windows))]
+const fn animations_enabled_system() -> bool {
+    true
+}
+
+fn settings_path_for_exe(exe: &Path) -> PathBuf {
+    let Some(dir) = exe.parent() else {
+        return PathBuf::from("settings.json");
+    };
+    if studio_core::settings::portable_marker_present(dir) {
+        return dir.join("settings.json");
+    }
+    dir.parent().unwrap_or(dir).join("settings.json")
+}
+
+/// Открывает профиль для окна. Если каталоги или очередь недоступны,
+/// остаётся на экране выбора с отключёнными очередью и списком идей.
 #[must_use]
 pub fn open_app(settings_path: &Path) -> Arc<ReadFacade> {
     let settings = Settings::load(settings_path);
-    let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
-    let facade = ReadFacade::open(settings, Arc::clone(&queue));
-    let _ = facade.settings().ensure_dirs();
-    let _ = queue.load(&|payload| facade.restore(payload));
-    Arc::new(facade)
+    let issue = match settings.ensure_dirs() {
+        Ok(()) => {
+            let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
+            let facade = ReadFacade::open(settings.clone(), Arc::clone(&queue));
+            match queue.load(&|payload| facade.restore(payload)) {
+                Ok(()) => return Arc::new(facade),
+                Err(err) => err.to_string(),
+            }
+        }
+        Err(err) => err.to_string(),
+    };
+    let registry = projects::seed(&settings);
+    let mut gate = ReadFacade::assemble(
+        settings,
+        Arc::new(JobQueue::detached()),
+        Vec::new(),
+        Vec::new(),
+        registry,
+        Wishlist::detached(),
+    );
+    gate.storage_issue = Some(issue);
+    Arc::new(gate)
 }
 
 /// Одна карточка сравнения (6.3): чтение + разбор + минимум полей вид 1/вид 2
@@ -5767,7 +5932,7 @@ fn days_rounded_tenth(diff_secs: i64) -> f64 {
 /// Гейт миниатюр: ffmpeg-вызовы сериализованы против гонок кэша.
 static THUMB_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Ключ кэша миниатюры в `D:\dev-cache\aistudio-thumbs` по пути (lowercase) и mtime.
+/// Ключ миниатюры по пути (lowercase) и mtime.
 fn thumb_cache_key(source: &Path, modified_nanos: u128) -> String {
     let lower = source.to_string_lossy().to_lowercase();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -6161,7 +6326,7 @@ fn review_file_of(path: &str) -> Option<String> {
 //   студии (существующий `studio_media::LlmClient`, как в `rewrite_stages`),
 //   шага «судьи»/оценки качества в MVP НЕТ;
 // - формат — фиксированный шаблон в коде ниже; `app/prompts` НЕ читаем;
-// - скиллы в манифесте — только канон `studio-rs/.agents/skills`, по списку
+// - скиллы в манифесте — только канон AIS (`.agents/skills`), по списку
 //   владельца; неизвестный скилл — ошибка со списком доступных;
 // - запись на диск — только `apply_harness` с явным `force`-решением вызывающего
 //   и только внутри `AiRoot` (песочница core); MCP apply НЕ exponится;
@@ -6237,26 +6402,41 @@ fn harness_kind(project_kind: &str) -> &'static str {
     }
 }
 
-/// Каталог канона скиллов для манифеста: `<AiRoot>/studio-rs/.agents/skills`
-/// (`AiRoot` студии — родитель `studio-rs/`); если его нет — тот же путь от текущего
-/// каталога процесса (дев-запуск из репозитория). Файла нет нигде — вызывающий
-/// получит ошибку с этим путём (честно, без молчаливого пустого манифеста).
+/// Отдельный каталог данных и checkout AIS могут находиться на разных дисках.
 fn skills_canon_dir(settings: &Settings) -> PathBuf {
-    let from_root = Path::new(&settings.ai_root)
-        .join("studio-rs")
-        .join(".agents")
-        .join("skills");
-    if from_root.is_dir() {
-        return from_root;
+    find_skills_canon(
+        Path::new(&settings.ai_root),
+        std::env::current_exe().ok().as_deref(),
+        &studio_core::sandbox::current_dir(),
+    )
+}
+
+fn find_skills_canon(ai_root: &Path, exe: Option<&Path>, cwd: &Path) -> PathBuf {
+    let skills = Path::new(".agents/skills");
+    let configured = ai_root.join("ais").join(skills);
+    if configured.is_dir() {
+        return configured;
     }
-    let from_cwd = studio_core::sandbox::current_dir()
-        .join("studio-rs")
-        .join(".agents")
-        .join("skills");
-    if from_cwd.is_dir() {
-        return from_cwd;
+    let legacy = ai_root.join("studio-rs").join(skills);
+    if legacy.is_dir() {
+        return legacy;
     }
-    from_root
+    // У cargo build и cargo test разные уровни вложенности. Не подхватываем
+    // произвольную .agents из родительского каталога другого проекта.
+    if let Some(repo) = exe.and_then(Path::parent).and_then(|dir| {
+        dir.ancestors().find(|p| {
+            p.join("Cargo.toml").is_file() && p.join("crates/studio-api/Cargo.toml").is_file()
+        })
+    }) {
+        return repo.join(skills);
+    }
+    // Совместимость с запуском из старого рабочего каталога вне checkout.
+    let old_cwd = cwd.join("studio-rs").join(skills);
+    if old_cwd.is_dir() {
+        old_cwd
+    } else {
+        configured
+    }
 }
 
 /// Доступные скиллы канона: подкаталоги с `SKILL.md`, сортировка по имени —
@@ -6302,7 +6482,7 @@ fn collect_files_recursive(base: &Path, dir: &Path, out: &mut Vec<(String, Strin
 fn harness_commands(kind: &str) -> &'static str {
     match kind {
         "rust" => {
-            "- Формат: `cargo fmt`\n- Линт: `cargo clippy --all-targets -- -D warnings`\n- Тесты: `cargo test`\n- Гейт студии: `pwsh harness\\verify.ps1` (если проект — studio-rs; иначе TODO — свой гейт)"
+            "- Формат: `cargo fmt`\n- Линт: `cargo clippy --all-targets -- -D warnings`\n- Тесты: `cargo test`\n- Гейт студии: `pwsh harness\\verify.ps1` (если проект — AIS; иначе TODO — свой гейт)"
         }
         "cs" => {
             "- Сборка: `dotnet build`\n- Selftest: TODO владельцу (своя команда selftest / тестов)\n- Гейт: `pwsh .\\verify.ps1`"
@@ -6322,7 +6502,8 @@ const fn harness_gates_policy_md() -> &'static str {
      - Гейты — ОБЯЗАТЕЛЬНЫ: `fmt`, `clippy` (`cargo clippy --all-targets -- -D warnings`), \
      `build`, `test`, `selftest`, `orphans`, `hex-gate`, `size-gate`, `skills-gate`, \
      `hygiene-gate`, `paths-gate`, `status-gate`, `kb-gate`, `deny-gate`, `routes-gate`, \
-     `e2e-phase7`. Имена гейтов — дословно из `$knownGates` в `harness/verify.ps1` студии \
+     `e2e-phase7`, `manifest-gate`, `vendor-gate`, `crypto-gate`, `calc-test-gate`. \
+     Имена гейтов — дословно из `$knownGates` в `harness/verify.ps1` студии \
      (туда входят verify-гейты `skills-gate`, `kb-gate`, `routes-gate`); свой `verify.ps1` \
      обязан покрывать обязательные проверки под тип проекта, SKIP ≠ PASS.\n\
      - Хуки (`build-check`) — РЕКОМЕНДОВАНЫ, по умолчанию ВЫКЛЮЧЕНЫ. \
@@ -6338,7 +6519,7 @@ fn harness_agents_md(kind: &str, skills: &[String]) -> String {
     };
     let skills_text = if skills.is_empty() {
         "Скиллы не выбраны при сборке. Добавить позже: пересобери манифест \
-         (включи скилл по имени из канона `studio-rs/.agents/skills`)."
+         (включи скилл по имени из канона AIS (`.agents/skills`))."
             .to_string()
     } else {
         skills
@@ -6365,7 +6546,7 @@ fn harness_agents_md(kind: &str, skills: &[String]) -> String {
          - Этот файл — правила для агентов.\n\
          - `README-HARNESS.md` — что собрано, как применять и как откатить.\n\
          - `verify.ps1` — локальная проверка (заполни TODO под свой проект).\n\
-         - `skills/<имя>/SKILL.md` — выбранные скиллы; канон — `studio-rs/.agents/skills`, \
+         - `skills/<имя>/SKILL.md` — выбранные скиллы; канон — AIS (`.agents/skills`), \
          копии обновляются пересборкой манифеста.\n",
         harness_commands(kind),
         harness_gates_policy_md()
@@ -6400,7 +6581,7 @@ fn harness_readme_md(kind: &str, skills: &[String], file_paths: &[String]) -> St
          (генератор бэкапов не делает).\n\n\
          ## Заметки\n\n\
          - `verify.ps1` — стаб с TODO под тип проекта, не копия гейта студии.\n\
-         - Скиллы — копии канона `studio-rs/.agents/skills` на момент сборки; \
+         - Скиллы — копии канона AIS (`.agents/skills`) на момент сборки; \
          обновляются пересборкой манифеста, руками в проекте не правятся как канон.\n"
     )
 }
@@ -6409,7 +6590,7 @@ fn harness_readme_md(kind: &str, skills: &[String], file_paths: &[String]) -> St
 fn harness_verify_ps1(kind: &str) -> String {
     let commands = match kind {
         "rust" => {
-            "#   cargo fmt --check\n#   cargo clippy --all-targets -- -D warnings\n#   cargo test\n#   pwsh harness\\verify.ps1   (если проект — studio-rs)"
+            "#   cargo fmt --check\n#   cargo clippy --all-targets -- -D warnings\n#   cargo test\n#   pwsh harness\\verify.ps1   (если проект — AIS)"
         }
         "cs" => "#   dotnet build\n#   TODO: команда selftest / тестов проекта",
         _ => "#   TODO владельцу: команда сборки\n#   TODO владельцу: команда тестов",
@@ -6641,10 +6822,35 @@ impl ReadFacade {
             .map_err(|e| ApiError::Harness(format!("не удалось прочитать {}: {e}", path.display())))
     }
 
+    /// Явный локальный каталог имеет приоритет. При его отсутствии
+    /// доступны рекомендации из поставки без записи файлов и доступа к сети.
+    ///
+    /// # Errors
+    /// Ошибки чтения существующего каталога передаются вызывающей стороне.
+    pub fn catalog_json(&self) -> Result<String, ApiError> {
+        if !matches!(
+            self.storage_status(),
+            studio_core::settings::StorageStatus::Available
+        ) {
+            return Err(ApiError::Harness("Сначала подключите хранилище".into()));
+        }
+        let path = self.settings().data_dir().join("catalog.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Ok(include_str!("../../studio-market/data/catalog.json").to_owned())
+            }
+            Err(err) => Err(ApiError::Harness(format!(
+                "каталог не читается: {} ({err})",
+                path.display()
+            ))),
+        }
+    }
+
     /// Реестр моделей и корней (`data\models.json`): один источник «где что лежит».    ///
     /// # Errors
     ///
-    /// [`ApiError::Harness`] - файла нет или он невалиден (с причиной).
+    /// [`ApiError::Harness`] — файла нет или он невалиден (с причиной).
     pub fn models_registry(&self) -> Result<studio_core::models::ModelsRegistry, ApiError> {
         studio_core::models::ModelsRegistry::load(&self.settings().models_registry_path())
             .map_err(ApiError::Harness)
@@ -6882,6 +7088,31 @@ mod tests {
 
     static DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+    #[test]
+    fn skills_canon_separates_checkout_and_data_root() {
+        let root = tmp_dir("canon");
+        let data = root.join("data-root");
+        let repo = root.join("repos/ais");
+        let exe = repo.join("target/release/ais.exe");
+        let resolve = || find_skills_canon(&data, Some(&exe), &root);
+        let configured = data.join("ais/.agents/skills");
+        let legacy = data.join("studio-rs/.agents/skills");
+        let old_cwd = root.join("studio-rs/.agents/skills");
+        fs::create_dir_all(root.join(".agents/skills")).expect("unrelated skills");
+        assert_eq!(resolve(), configured);
+        fs::create_dir_all(&old_cwd).expect("old working directory");
+        assert_eq!(resolve(), old_cwd);
+        fs::create_dir_all(repo.join("crates/studio-api")).expect("workspace");
+        fs::write(repo.join("Cargo.toml"), "[workspace]").expect("manifest");
+        fs::write(repo.join("crates/studio-api/Cargo.toml"), "[package]").expect("crate");
+        assert_eq!(resolve(), repo.join(".agents/skills"));
+        fs::create_dir_all(&legacy).expect("legacy");
+        assert_eq!(resolve(), legacy);
+        fs::create_dir_all(&configured).expect("ais");
+        assert_eq!(resolve(), configured);
+        fs::remove_dir_all(&root).expect("cleanup");
+    }
+
     /// Уникальный временный каталог (параллельные тесты не мешают друг другу; настоящий
     /// диск — мок-тесты banned, AGENTS.md корня).
     fn tmp_dir(tag: &str) -> PathBuf {
@@ -7108,7 +7339,10 @@ mod tests {
         let (f, _queue, facade) = full_setup("open");
         // Настройки — с диска (реальный settings.json).
         assert_eq!(facade.settings().ai_root, f.ai_root);
-        assert!(facade.broken_recipes().is_empty());
+        assert!(
+            facade.broken_recipes().is_empty(),
+            "открыто с диска: битых рецептов нет"
+        );
         // Рецепты — порядок recipes.json, BOM и // комментарий съедены.
         let recipes = facade.recipes();
         let keys: Vec<&str> = recipes.iter().map(|r| r.key.as_str()).collect();
@@ -7144,8 +7378,66 @@ mod tests {
 
         let snap = facade.queue_snapshot();
         assert!(!snap.running, "▶ не запущено (состояние только чтение)");
-        assert!(snap.rows.is_empty());
+        assert!(snap.rows.is_empty(), "пустая очередь: строк нет");
         assert_eq!(snap.counts, StatusCounts::default());
+    }
+
+    #[test]
+    fn media_brief_queue_and_restore() {
+        let f = Fixture::new("media_brief");
+        f.with_recipes(
+            r#"[
+            {"key":"photo","kind":"Images","engine":"comfy","workflow":"photo.json"},
+            {"key":"video","kind":"Videos","engine":"comfy","workflow":"video.json"},
+            {"key":"mesh","kind":"3d","engine":"comfy","workflow":"mesh.json"},
+            {"key":"music","kind":"Audio","engine":"comfy","workflow":"music.json"},
+            {"key":"voice","kind":"Audio","engine":"tts"}
+        ]"#,
+        );
+        let q = f.queue_arc();
+        let facade = f.facade(&q);
+        owner_load(&facade, &q);
+        for kind in ["photo", "video", "mesh", "music", "voice"] {
+            let mut p = serde_json::json!({
+                "recipe":kind, "topic":"Demo", "enqueue":true, "mode":"raw",
+                "mediaBrief":{
+                    "job":{"recipe":kind,"topic":"Demo","text":"Только реплика"},
+                    "goal":"план","output":"формат","kind":kind,
+                    "objects":[{
+                        "name":"имя","role":"роль","box":[0,0,1,1],"time":[0,1],
+                        "surface":"металл","light":"окно","optics":"макро",
+                        "continuity":"прямо","camera":"слева","beats":"пауза",
+                        "scale":"метр","geometry":"куб","identity":"бас",
+                        "delivery":"внятно","mix":"ровно","form":"кода","tempo":"120",
+                        "zones":[{"part":"край","detail":"мягко","check":"стык"}]
+                    }]
+                }
+            });
+            let item = facade.enqueue(p.as_object().unwrap()).unwrap();
+            assert!(!item.auto);
+            assert_eq!(item.payload["mediaBrief"], p["mediaBrief"]);
+            let job = facade.restore(&item.payload).unwrap();
+            if kind == "voice" {
+                assert_eq!(job.idea, "Только реплика");
+                assert!(job.voice_instruct.unwrap().contains("внятно"));
+            } else {
+                assert!(job.idea.contains("мягко"));
+            }
+            let mut mismatch = p.clone();
+            let wrong = if kind == "voice" { "music" } else { "voice" };
+            mismatch["recipe"] = Value::from(wrong);
+            mismatch["mediaBrief"]["job"]["recipe"] = Value::from(wrong);
+            assert!(facade.enqueue(mismatch.as_object().unwrap()).is_err());
+            if kind == "voice" {
+                p["mediaBrief"]["job"]["text"] = Value::from("???");
+                assert!(facade.enqueue(p.as_object().unwrap()).is_err());
+                p["mediaBrief"]["job"]["text"] = Value::from("Только реплика");
+            }
+            p["mediaBrief"]["objects"][0]["zones"] = serde_json::json!([]);
+            assert!(facade.enqueue(p.as_object().unwrap()).is_err());
+            assert!(facade.restore(&p).is_err());
+        }
+        assert_eq!(facade.queue_snapshot().rows.len(), 5);
     }
 
     #[test]
@@ -8787,22 +9079,25 @@ mod tests {
         let rels: Vec<&str> = files.iter().map(|file| file.rel.as_str()).collect();
         assert_eq!(rels, ["Program.cs", "Lib.cs", "sub/Util.cs"], "{files:?}");
         assert_eq!(files[0].lines, ["a    b"], "таб раскрыт, хвост обрезан");
-        assert!(facade.lesson_project_files(None).is_empty());
+        assert!(
+            facade.lesson_project_files(None).is_empty(),
+            "без проекта: файлов нет"
+        );
         assert!(
             facade
                 .lesson_project_files(Some(Path::new("нет-такого-каталога")))
-                .is_empty()
+                .is_empty(),
+            "каталога нет: файлов нет"
         );
     }
 
     #[test]
-    fn parse_animation_dword_values() {
-        // HKCU AnimationsEnabled: DWORD 1 — включены, 0 — reduced; прочее/короткое — None (дефолт true у вызывающего).
-        assert_eq!(parse_animation_dword(&1_u32.to_le_bytes()), Some(true));
-        assert_eq!(parse_animation_dword(&0_u32.to_le_bytes()), Some(false));
-        assert_eq!(parse_animation_dword(&2_u32.to_le_bytes()), Some(false));
-        assert_eq!(parse_animation_dword(&[1, 0]), None);
-        assert_eq!(parse_animation_dword(&[]), None);
+    fn animation_preference_uses_win32_bool_and_handles_failure() {
+        assert!(animation_preference(1, 1));
+        assert!(animation_preference(1, 2));
+        assert!(!animation_preference(1, 0));
+        assert!(!animation_preference(0, 0));
+        assert!(!animation_preference(0, 1));
     }
 
     #[test]
@@ -8960,13 +9255,19 @@ mod tests {
         assert_eq!(facade.broken_recipes()[0].what, "рецепт #2");
         // Снимок работает в degraded-режиме.
         owner_load(&facade, &queue);
-        assert!(facade.queue_snapshot().rows.is_empty());
+        assert!(
+            facade.queue_snapshot().rows.is_empty(),
+            "degraded-режим: строк нет"
+        );
 
         // recipes.json вовсе отсутствует → broken-запись «recipes.json» (make.rs:125–131).
         let f2 = Fixture::new("broken-missing");
         let queue2 = f2.queue_arc();
         let facade2 = f2.facade(&queue2);
-        assert!(facade2.recipes().is_empty());
+        assert!(
+            facade2.recipes().is_empty(),
+            "файл отсутствует: рецептов нет"
+        );
         assert_eq!(facade2.broken_recipes().len(), 1);
         assert_eq!(facade2.broken_recipes()[0].what, "recipes.json");
         assert!(facade2.broken_recipes()[0].why.contains("не читается"));
@@ -9219,6 +9520,10 @@ mod tests {
             "deny-gate",
             "routes-gate",
             "e2e-phase7",
+            "manifest-gate",
+            "vendor-gate",
+            "crypto-gate",
+            "calc-test-gate",
         ] {
             assert!(
                 agents.contains(gate),
@@ -9323,7 +9628,10 @@ mod tests {
         let err = facade
             .write_any_file("../evil.md", "x", false)
             .expect_err("вне корня");
-        assert!(!err.to_string().is_empty());
+        assert!(
+            !err.to_string().is_empty(),
+            "отказ вне корня: текст не пуст"
+        );
     }
 
     #[test]
@@ -9413,6 +9721,374 @@ mod tests {
         assert!(
             matches!(&err, ApiError::Harness(m) if m.contains("LLM")),
             "причина в ошибке: {err}"
+        );
+    }
+
+    #[test]
+    fn reconnect_waits_for_confirmation_when_drive_returns() {
+        let dir = tmp_dir("return-drive");
+        let profile = dir.join("settings.json");
+        let old = dir.join("old");
+        fs::write(&profile, serde_json::json!({"AiRoot":old}).to_string()).expect("profile");
+        let gate = open_app(&profile);
+        fs::create_dir(&old).expect("return");
+        assert!(matches!(
+            gate.storage_status(),
+            studio_core::settings::StorageStatus::Unavailable { .. }
+        ));
+        let active = gate.connect_storage(&old).expect("confirm");
+        assert!(matches!(
+            active.storage_status(),
+            studio_core::settings::StorageStatus::Available
+        ));
+        assert!(!old.join("data").exists());
+    }
+
+    #[test]
+    fn reconnect_reads_existing_queue_without_normalizing_it() {
+        let dir = tmp_dir("resume-existing");
+        let profile = dir.join("settings.json");
+        let target = dir.join("old");
+        let path = target.join("data/queue/queue.json");
+        fs::create_dir_all(path.parent().expect("folder")).expect("queue dir");
+        let original = br#"{"items":[{"id":"previous","payload":{},"status":"waiting"}]}"#;
+        fs::write(&path, original).expect("fixture");
+        let active = open_app(&profile)
+            .connect_storage(&target)
+            .expect("connect");
+        assert!(active.queue_arc().find("previous").is_some());
+        assert_eq!(fs::read(path).expect("queue"), original);
+        assert!(active.connect_storage(&dir.join("other")).is_err());
+        assert!(!dir.join("other").exists());
+    }
+
+    #[test]
+    fn reconnect_recovers_backup_without_touching_either_copy() {
+        let dir = tmp_dir("backup-connect");
+        let target = dir.join("storage");
+        let folder = target.join("data/queue");
+        fs::create_dir_all(&folder).expect("folder");
+        let primary = folder.join("queue.json");
+        let backup = folder.join("queue.json.bak");
+        let good = br#"{"items":[{"id":"previous","payload":{},"status":"waiting"}]}"#;
+        fs::write(&primary, b"broken").expect("primary");
+        fs::write(&backup, good).expect("backup");
+        let gate = open_app(&dir.join("settings.json"));
+        let active = gate.connect_storage(&target).expect("recover");
+        assert!(active.queue_arc().find("previous").is_some());
+        assert_eq!(fs::read(&primary).expect("old primary"), b"broken");
+        assert_eq!(fs::read(&backup).expect("backup"), good);
+    }
+
+    #[test]
+    fn reconnect_refuses_unreadable_queue_before_saving_profile() {
+        let dir = tmp_dir("broken-connect");
+        let profile = dir.join("settings.json");
+        let target = dir.join("storage");
+        let path = target.join("data/queue/queue.json");
+        fs::create_dir_all(path.parent().expect("folder")).expect("queue dir");
+        fs::write(&path, b"broken").expect("fixture");
+        let gate = open_app(&profile);
+        assert!(gate.connect_storage(&target).is_err());
+        assert!(!profile.exists());
+        assert_eq!(fs::read(path).expect("queue"), b"broken");
+    }
+
+    #[test]
+    fn missing_root_never_receives_writes_after_reconnect() {
+        let dir = tmp_dir("missing-stale");
+        let profile = dir.join("settings.json");
+        let old = dir.join("old");
+        fs::write(&profile, serde_json::json!({"AiRoot":old}).to_string()).expect("profile");
+        let stale = open_app(&profile);
+        let target = dir.join("new");
+        let active = stale.connect_storage(&target).expect("bind");
+        assert!(!target.join("data").exists());
+        active.clear_finished().expect("new queue");
+        active.wish_add("new idea").expect("new wishlist");
+        assert!(target.join("data/queue/queue.json").is_file());
+        assert!(target.join("data/wishlist.json").is_file());
+        // Старая папка появилась снова. Её очередь и идеи принадлежат другому сеансу.
+        let previous_queue = old.join("data/queue/queue.json");
+        let previous_wishes = old.join("data/wishlist.json");
+        fs::create_dir_all(old.join("data/queue")).expect("old drive");
+        fs::write(&previous_queue, b"sentinel queue").expect("queue");
+        fs::write(&previous_wishes, b"sentinel wishes").expect("wishlist");
+        let cleared = stale.clear_finished();
+        let added = stale.wish_add("local idea");
+        assert_eq!(
+            fs::read(previous_queue).expect("old queue"),
+            b"sentinel queue"
+        );
+        assert_eq!(
+            fs::read(previous_wishes).expect("old wishes"),
+            b"sentinel wishes"
+        );
+        assert!(cleared.is_err() && added.is_err());
+    }
+
+    #[test]
+    fn missing_root_stays_missing_until_explicit_reconnect() {
+        let dir = tmp_dir("missing-reconnect");
+        let profile = dir.join("settings.json");
+        let lost = dir.join("removable");
+        fs::write(&profile, serde_json::json!({"AiRoot":lost}).to_string()).expect("profile");
+        let facade = open_app(&profile);
+        assert!(
+            !lost.exists(),
+            "opening a profile recreated the missing drive"
+        );
+        assert!(facade.settings().reconnect_hint().is_some());
+        assert!(facade.settings().ensure_dirs().is_err());
+        assert!(!lost.exists());
+        let target = dir.join("replacement");
+        facade.bind_storage_root(&target).expect("reconnect");
+        let fresh = open_app(&profile);
+        assert_eq!(fresh.settings().queue_file(), fresh.queue_arc().file());
+        assert!(target.join("data").is_dir());
+        assert!(!lost.exists());
+    }
+
+    #[test]
+    fn portable_profile_is_local_and_data_follows_selected_storage() {
+        let parent = tmp_dir("portable");
+        let bin = parent.join("copy");
+        fs::create_dir(&bin).expect("portable copy");
+        let exe = bin.join("ais.exe");
+        let legacy = parent.join("settings.json");
+        fs::write(&legacy, b"unrelated settings").expect("legacy");
+        assert_eq!(settings_path_for_exe(&exe), legacy);
+        fs::write(bin.join(studio_core::settings::PORTABLE_MARKER), b"").expect("marker");
+        let profile = settings_path_for_exe(&exe);
+        assert_eq!(profile, bin.join("settings.json"));
+        let gate = open_app(&profile);
+        assert!(!profile.exists());
+        let target = parent.join("user-selected");
+        gate.connect_storage(&target).expect("choose");
+        let reopened = open_app(&settings_path_for_exe(&bin.join("ais-ui.exe")));
+        assert!(reopened.settings().queue_file().starts_with(&target));
+        assert!(reopened.settings().log_dir().starts_with(&target));
+        assert!(reopened.settings().log_dir().is_dir());
+        assert!(!bin.join("data").exists());
+        assert_eq!(fs::read(&legacy).expect("legacy"), b"unrelated settings");
+    }
+
+    #[test]
+    fn open_app_unbound_writes_nothing_and_queue_is_empty() {
+        // ROOT (26.12.2026, docs/decisions.md): чистый старт — окно открывается, но до
+        // выбора папки в хранилище нет записей: ни settings.json, ни logs/runs, ни
+        // queue.json; очередь в памяти пуста. Отрицательный тест: старт-операции вернутся
+        // — тест упадёт на непустом каталоге.
+        let dir = tmp_dir("open-app-unbound");
+        let settings_path = dir.join("settings.json");
+        let facade = open_app(&settings_path);
+        assert!(!facade.settings().is_bound(), "файла нет — привязки нет");
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "чистый старт не записывает ничего: {entries:?}"
+        );
+        assert!(
+            facade.queue_snapshot().rows.is_empty(),
+            "queue.load не выполнялся — очередь пуста"
+        );
+    }
+
+    #[test]
+    fn settings_edit_refuses_when_unbound() {
+        // ROOT (26.12.2026): непривязанный профиль — правка из окна настроек отклоняется:
+        // дефолтный settings.json пре-коммитил бы AiRoot без выбора папки.
+        let dir = tmp_dir("settings-edit-unbound");
+        let settings_path = dir.join("settings.json");
+        let facade = open_app(&settings_path);
+        assert!(!facade.settings().is_bound());
+        let err = facade
+            .update_default_count(5)
+            .expect_err("непривязанный профиль — отказ");
+        assert!(
+            matches!(err, ApiError::Settings(SettingsError::Unbound { .. })),
+            "получено: {err:?}"
+        );
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "до выбора папки не записано ничего: {entries:?}"
+        );
+    }
+
+    /// Акт привязки из экрана выбора (ROOT R2.3): непривязанный фасад →
+    /// `bind_storage_root` → settings.json записан выбранным корнем, профиль
+    /// привязан, хранилище доступно. Старт-операции сессии не выполняются
+    /// (решение R2.3): logs/runs под новым корнем после привязки НЕТ.
+    #[test]
+    fn bind_storage_root_binds_selected_folder() {
+        let dir = tmp_dir("bind-storage-root");
+        let settings_path = dir.join("settings.json");
+        let facade = open_app(&settings_path);
+        assert!(!facade.settings().is_bound());
+        let root = dir.join("storage");
+        facade
+            .bind_storage_root(&root)
+            .expect("несуществующий корень создаётся актом привязки");
+        let settings = facade.settings();
+        assert!(settings.is_bound(), "привязка совершена");
+        assert_eq!(
+            Path::new(&settings.ai_root),
+            root,
+            "ai_root — выбранный корень"
+        );
+        assert_eq!(
+            settings.storage_status(),
+            studio_core::settings::StorageStatus::Available,
+            "хранилище доступно после привязки"
+        );
+        // settings.json — акт привязки записан (файл профиля, не корень).
+        let text = fs::read_to_string(&settings_path).expect("settings.json записан");
+        assert!(text.contains("storage"), "AiRoot в файле: {text}");
+        // Намеренное отложение (R2.3): start-операции сессии не выполняются.
+        assert!(
+            !root.join("data").exists(),
+            "ensure_dirs после привязки в сессии не выполнялся"
+        );
+    }
+
+    /// Отказ привязки дословно и без записей (ROOT R2.3): относительный путь →
+    /// `SettingsError::BindRoot`; состояние прежнее (непривязан), в каталоге
+    /// профиля пусто — повтор возможен.
+    #[test]
+    fn bind_storage_root_reject_is_verbatim_and_writes_nothing() {
+        let dir = tmp_dir("bind-storage-reject");
+        let settings_path = dir.join("settings.json");
+        let facade = open_app(&settings_path);
+        let err = facade
+            .bind_storage_root(Path::new(r"storage\относительный"))
+            .expect_err("относительный путь отклоняется");
+        assert!(
+            matches!(err, ApiError::Settings(SettingsError::BindRoot { .. })),
+            "получено: {err:?}"
+        );
+        assert!(
+            err.to_string().contains("путь не абсолютный"),
+            "причина дословно: {err}"
+        );
+        assert!(!facade.settings().is_bound(), "состояние не изменилось");
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "отказ не записывает ничего: {entries:?}"
+        );
+    }
+
+    /// Переподключение после Unavailable (ROOT R2.3, смена буквы диска): корень
+    /// потерян → привязка нового корня восстанавливает хранилище (семантика
+    /// R2.1/R2.2 не менялась — повторный `bind_root`).
+    #[test]
+    fn bind_storage_root_reconnects_unavailable_storage() {
+        let dir = tmp_dir("bind-storage-reconnect");
+        // Корень «потерян» детерминированно: AiRoot — путь под ФАЙЛОМ (создать
+        // нельзя, stat — NotFound). open_app здесь стартовые операции пробует и
+        // глотает сбой диска (let _): состояние Unavailable сохраняется.
+        fs::write(dir.join("blocker"), "не каталог".as_bytes()).expect("blocker");
+        let lost = dir.join("blocker").join("sub");
+        let settings_path = dir.join("settings.json");
+        // AiRoot сериализует serde_json (экранирование обратных слешей — идиомата
+        // Fixture: прямой format! с «\» дал бы битый JSON → дефолты → запись мимо
+        // временного каталога).
+        fs::write(
+            &settings_path,
+            serde_json::to_string(&serde_json::json!({ "AiRoot": lost.to_string_lossy() }))
+                .expect("json"),
+        )
+        .expect("settings.json");
+        let facade = open_app(&settings_path);
+        assert!(
+            matches!(
+                facade.settings().storage_status(),
+                studio_core::settings::StorageStatus::Unavailable { .. }
+            ),
+            "хранилище недоступно до переподключения"
+        );
+        let fresh = dir.join("reconnected");
+        fs::create_dir_all(&fresh).expect("новый корень");
+        facade
+            .bind_storage_root(&fresh)
+            .expect("переподключение к доступному корню");
+        assert_eq!(
+            facade.settings().storage_status(),
+            studio_core::settings::StorageStatus::Available,
+            "хранилище восстановлено"
+        );
+        assert!(
+            facade.settings().reconnect_hint().is_none(),
+            "подсказка переподключения больше не нужна"
+        );
+    }
+
+    /// Создание подпапок раскладки — только четыре и только по вызову (ROOT
+    /// R2.3): чужие файлы в корне целы; повтор идемпотентен; непривязанный
+    /// профиль отклоняется без записей.
+    #[test]
+    fn create_layout_dirs_only_four_and_foreign_intact() {
+        let dir = tmp_dir("create-layout-dirs");
+        let settings_path = dir.join("settings.json");
+        // Непривязанный профиль: создавать нечего — отказ, записей нет.
+        let facade = open_app(&settings_path);
+        let err = facade
+            .create_layout_dirs()
+            .expect_err("без привязки создание отклоняется");
+        assert!(
+            matches!(err, ApiError::Settings(SettingsError::Unbound { .. })),
+            "получено: {err:?}"
+        );
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(entries.is_empty(), "отказ не создаёт папок: {entries:?}");
+
+        // Привязанный профиль с чужим файлом в корне. AiRoot — временный каталог
+        // (дефолт D:\AI — живое хранилище владельца; тест в него не пишет).
+        let root = dir.join("storage");
+        fs::create_dir_all(&root).expect("корень");
+        fs::write(root.join("чужой.txt"), "владелец".as_bytes()).expect("чужой файл");
+        fs::write(
+            &settings_path,
+            serde_json::to_string(&serde_json::json!({ "AiRoot": dir.to_string_lossy() }))
+                .expect("json"),
+        )
+        .expect("settings.json");
+        // С активной очередью перепривязка недопустима. Проверяем ещё и
+        // сохранность чужого файла при выборе из чистого профиля.
+        let running = open_app(&settings_path);
+        assert!(running.bind_storage_root(&root).is_err());
+        let gate = open_app(&dir.join("fresh-settings.json"));
+        let facade = gate.connect_storage(&root).expect("привязка");
+        facade.create_layout_dirs().expect("создание");
+        for rel in studio_core::settings::AIS_LAYOUT_DIRS {
+            assert!(root.join(rel).is_dir(), "папка раскладки создана: {rel}");
+        }
+        assert!(
+            root.join("чужой.txt").is_file(),
+            "чужие файлы в корне целы (контракт ROOT)"
+        );
+        // Повторный вызов идемпотентен (create_dir_all).
+        facade.create_layout_dirs().expect("повтор");
+        assert_eq!(
+            fs::read(root.join("чужой.txt")).expect("чужой файл цел"),
+            "владелец".as_bytes()
         );
     }
 }

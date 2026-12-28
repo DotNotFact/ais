@@ -2,7 +2,7 @@
 //! (stable, agentclientprotocol.com). Команда `ais acp` (studio-cli) запускает
 //! [`AcpServer::serve`].
 //!
-//! Роли: studio-rs — АГЕНТ, внешний клиент (Orca/Zed/Cursor) — КЛИЕНТ. Транспорт —
+//! Роли: AIS — АГЕНТ, внешний клиент (Orca/Zed/Cursor) — КЛИЕНТ. Транспорт —
 //! построчный JSON-RPC 2.0 (одно сообщение — одна строка, UTF-8, вложенных переводов строк
 //! нет, батчи запрещены → массив на входе это `-32600`); stdout — только сообщения
 //! протокола, логи — в stderr.
@@ -1691,7 +1691,10 @@ mod tests {
             ),
         );
         assert_eq!(reply(&messages, 3)["error"]["code"], -32602);
-        assert!(env.items().is_empty());
+        assert!(
+            env.items().is_empty(),
+            "resource_link вне песочницы: побочных файлов нет"
+        );
     }
 
     /// Баг-хант 10.12.2026: ACP v1 URI процент-кодированы; клиенты (Zed/Cursor) кодируют

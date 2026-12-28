@@ -543,19 +543,57 @@ fn telemetry_stamp() -> String {
 ///
 /// Шаг сам берёт только runnable (--запущенная очередь/auto),
 /// поэтому цикл безопасно крутится всегда: пустая очередь — дешёвый Idle.
-#[must_use]
-pub fn spawn_loop(facade: Arc<crate::read::ReadFacade>) -> std::thread::JoinHandle<()> {
+///
+/// # Errors
+/// Refuses a second worker on the same queue, including the desktop/daemon pair.
+pub fn spawn_loop(
+    facade: Arc<crate::read::ReadFacade>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
     let settings = facade.settings();
-    spawn_loop_with(facade, crate::engine::MediaEngineSink::new(settings))
+    if !settings.storage_available() || facade.queue_arc().file() != settings.queue_file() {
+        return Err(std::io::Error::other(
+            "Переподключите хранилище перед запуском очереди",
+        ));
+    }
+    let owner = claim_queue(&settings.queue_file())?;
+    Ok(spawn_loop_with(
+        facade,
+        crate::engine::MediaEngineSink::new(settings),
+        Some(owner),
+    ))
+}
+
+fn claim_queue(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::OpenOptions::new()
+        .share_mode(0)
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("worker.lock"))
+        .map_err(|why| {
+            std::io::Error::other(format!(
+                "Очередь уже используется или недоступна. Проверьте другой экземпляр AIS: {why}"
+            ))
+        })
 }
 
 /// Цикл с явным движком (тесты/альтернативные sink). Поток живёт с процессом;
 /// остановка демона — завершение процесса (PID-лок/STOP.bat), как у health-refresher.
-fn spawn_loop_with<S>(facade: Arc<crate::read::ReadFacade>, sink: S) -> std::thread::JoinHandle<()>
+fn spawn_loop_with<S>(
+    facade: Arc<crate::read::ReadFacade>,
+    sink: S,
+    owner: Option<std::fs::File>,
+) -> std::thread::JoinHandle<()>
 where
     S: EngineSink + Send + 'static,
 {
     std::thread::spawn(move || {
+        let _owner = owner;
         let settings = facade.settings();
         let worker = Worker::new(
             facade.queue_arc(),
@@ -702,6 +740,143 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "Local CPU render fixture. Requires Node, Chromium and FFmpeg."]
+    async fn isolated_remotion_queue() {
+        render_example(false, None).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Local AIS ad with Windows speech, NumPy, Chromium and FFmpeg."]
+    async fn isolated_ais_promo_queue() {
+        render_example(true, None).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "Local AIS queue with Node, no generation"]
+    async fn isolated_missing_release_fails_closed() {
+        let queue = tmp_queue("release-denied");
+        let base = std::env::temp_dir().join(format!("ais-denied-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("isolated output");
+        let mut ad = job();
+        ad.recipe.engine = studio_core::Engine::Film;
+        ad.recipe.key = "ad".into();
+        ad.recipe.kind = studio_core::Kind::Videos;
+        ad.output_root = Some(base.to_string_lossy().to_string());
+        ad.topic = "AIS".into();
+        ad.idea = "+final film-0".into();
+        let id = queue
+            .add(
+                Some(ad),
+                "raw".into(),
+                json!({}),
+                "denied".into(),
+                true,
+                "2026-12-20T00:00:00".into(),
+            )
+            .expect("queue")
+            .id;
+        let settings = studio_core::Settings::load(&base.join("isolated-settings.json"));
+        let worker = Worker::new(
+            Arc::clone(&queue),
+            Arc::new(VramMutex::new(14.4)),
+            crate::engine::MediaEngineSink::new(settings),
+        );
+        let result = worker.step().await.expect("step");
+        let Step::Failed { error, .. } = result else {
+            panic!("unexpected result {result:?}")
+        };
+        assert!(error.contains("REWORK"), "{error}");
+        assert_ne!(queue.find(&id).expect("job").status, "done");
+    }
+
+    #[tokio::test]
+    #[ignore = "Full local Qwen, ACE-Step, Remotion queue. Requires AIS_AUDIO_ROOT."]
+    async fn isolated_ais_local_queue() {
+        let root = std::env::var("AIS_AUDIO_ROOT").expect("AIS_AUDIO_ROOT");
+        assert!(std::path::Path::new(&root).is_absolute());
+        render_example(true, Some(root)).await;
+    }
+
+    async fn render_example(studio: bool, local: Option<String>) {
+        let queue = tmp_queue("remotion");
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/motion-ru/checks")
+            .canonicalize()
+            .expect("checks");
+        let mut ad = job();
+        ad.recipe.engine = studio_core::Engine::Film;
+        ad.recipe.key = "ad".into();
+        ad.recipe.kind = studio_core::Kind::Videos;
+        let mut settings = studio_core::Settings::load(&base.join("isolated-settings.json"));
+        let is_local = local.is_some();
+        let output = if let Some(root) = local {
+            settings.ai_root = root;
+            settings.output_root()
+        } else {
+            base.clone()
+        };
+        ad.output_root = Some(output.to_string_lossy().to_string());
+        ad.topic = "АИС".into();
+        ad.idea = if studio {
+            ad.topic = "AIS".into();
+            if is_local {
+                match std::env::var("AIS_LOCAL_STAGING") {
+                    Ok(choice) => format!("+ais-local\n{choice}"),
+                    Err(_) => "+ais-local".into(),
+                }
+            } else {
+                "+ais".into()
+            }
+        } else {
+            "+reference\nЧто создадим сегодня?\nИдеи|Эскиз|Сценарий|Встреча|Образы|Срок\nОт идеи до кадра".into()
+        };
+        let id = queue
+            .add(
+                Some(ad),
+                "raw".into(),
+                json!({}),
+                "preview".into(),
+                true,
+                "2026-12-18T00:00:00".into(),
+            )
+            .expect("fixture")
+            .id;
+        let worker = Worker::new(
+            Arc::clone(&queue),
+            Arc::new(VramMutex::new(14.4)),
+            crate::engine::MediaEngineSink::new(settings),
+        );
+        let result = worker.step().await.expect("step");
+        let Step::Done { files, .. } = result else {
+            panic!("render failed: {result:?}")
+        };
+        assert_eq!(queue.find(&id).expect("item").status, "done");
+        assert_eq!(files.len(), 1);
+        assert!(files[0].is_file());
+        println!("Preview {}", files[0].display());
+        if is_local {
+            let folder = files[0].parent().expect("job folder");
+            for name in [
+                "audio/voice.json",
+                "audio/song.wav",
+                "audio/voice.wav",
+                "audio/ace.jsonl",
+                "brief/director.json",
+                "audio-check.json",
+                "measurements.log",
+                "geometry.json",
+            ] {
+                assert!(folder.join(name).is_file(), "missing {name}");
+            }
+            let report: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(folder.join("review-status.json")).expect("geometry review"),
+            )
+            .expect("review");
+            assert_eq!(report["status"], "UNREVIEWED", "{report}");
+        }
+    }
+
     fn add(queue: &JobQueue, with_job: bool) -> String {
         queue
             .add(
@@ -714,6 +889,16 @@ mod tests {
             )
             .expect("постановка")
             .id
+    }
+
+    #[test]
+    fn queue_owner_cannot_be_duplicated() {
+        let path =
+            std::env::temp_dir().join(format!("ais-remotion-lease-{}.json", std::process::id()));
+        let first = claim_queue(&path).expect("first worker");
+        assert!(claim_queue(&path).is_err());
+        drop(first);
+        assert!(claim_queue(&path).is_ok());
     }
 
     #[test]
@@ -740,11 +925,11 @@ mod tests {
             fail: false,
             files: vec![PathBuf::from("out.png")],
         };
-        let _handle = spawn_loop_with(Arc::clone(&facade), sink);
+        let _handle = spawn_loop_with(Arc::clone(&facade), sink, None);
         let mut status = String::new();
         for _ in 0..50 {
             if let Some(item) = queue.find(&id) {
-                status = item.status.clone();
+                status = item.status;
                 if status == "done" {
                     break;
                 }

@@ -14,7 +14,7 @@
 //! портированы: `free_pc` (7.5, остаток) — POST `/api/free` (отмена идущего прогона +
 //! выгрузка + proc-kill по ролям на стороне демона; осознанное исключение из FORBID
 //! правила 4 — см. endpoints). Инструмент защищён guard-политикой [`crate::guard`]
-//! (как `generate`: ask+elicitation спрашивает, без capability — note+выполнение).
+//! (как `generate`, при политике ask требуется явное подтверждение через elicitation).
 //!
 //! Протокол: построчный JSON-RPC 2.0 (одно сообщение — одна строка; `notifications/*`
 //! без `id` ответа не ждут — Mcp.cs:144). stdout — только сообщения протокола, логи —
@@ -80,7 +80,7 @@ const GENERATE_ARGS: [&str; 14] = [
 
 /// Гейты `harness/verify.ps1` — WHITELIST инструмента `verify`. Источник имён — `$knownGates`
 /// в самом скрипте: переименование гейта синхронизируется с этим списком.
-const VERIFY_GATES: [&str; 16] = [
+const VERIFY_GATES: [&str; 20] = [
     "fmt",
     "clippy",
     "build",
@@ -97,6 +97,10 @@ const VERIFY_GATES: [&str; 16] = [
     "deny-gate",
     "routes-gate",
     "e2e-phase7",
+    "manifest-gate",
+    "vendor-gate",
+    "crypto-gate",
+    "calc-test-gate",
 ];
 
 /// Шаг ожидания завершения harness-скрипта.
@@ -166,6 +170,8 @@ pub struct McpServer {
     /// Каталог `harness` студии (7.8) — найден от exe/рабочего каталога. `None` — харнеса
     /// нет (портативный exe): харнес-инструменты отвечают isError.
     harness: Option<PathBuf>,
+    /// Корень данных из локальных настроек. MCP-клиент не может его переопределить.
+    ai_root: String,
     /// Таймаут harness-скриптов — [`Settings::harness_timeout_sec`] (числа из конфига).
     harness_timeout: Duration,
     /// Слой охраны (7.9): watchdog повторов, политика разрешений, журнал аудита.
@@ -173,7 +179,7 @@ pub struct McpServer {
     /// Имя клиента из `initialize` (`clientInfo.name`) — столбец «кто» в аудите.
     client: Mutex<String>,
     /// Capability elicitation клиента (`params.capabilities.elicitation` из initialize):
-    /// без неё при политике ask вопроса нет (прежнее поведение `ask_without_channel`).
+    /// без неё защищённые действия при политике ask отклоняются до вызова инструмента.
     client_elicitation: Mutex<bool>,
     /// Счётчик server→client запросов elicitation (id `elicit-N`).
     elicit_seq: AtomicU64,
@@ -208,6 +214,7 @@ impl McpServer {
             recipes,
             exe: std::env::current_exe().ok(),
             harness: find_harness(),
+            ai_root: settings.ai_root.clone(),
             harness_timeout: Duration::from_secs(secs),
             guard: Guard::new(settings),
             client: Mutex::new("mcp".to_string()),
@@ -341,7 +348,7 @@ impl McpServer {
     }
 
     /// Одно сообщение → строка ответа (`None` — уведомление), с каналом elicitation
-    /// (serve-цикл передаёт реальный дуплекс; без него ask идёт прежним путём).
+    /// (serve-цикл передаёт реальный дуплекс для подтверждения защищённых действий).
     fn handle_with(
         &self,
         msg: &Value,
@@ -364,17 +371,19 @@ impl McpServer {
         let params = obj.get("params").cloned().unwrap_or(Value::Null);
         // Имя клиента — для аудита («кто вызвал инструмент»).
         if method == "initialize" {
-            // Capability elicitation клиента (7.9 волна 2): только с ней спрашиваем при ask.
-            if params
+            // При каждом initialize заново проверяем наличие канала подтверждения.
+            // Поддерживаем прежнее объявление {} и явный form. URL для формы не подходит.
+            let can_confirm = params
                 .get("capabilities")
                 .and_then(|caps| caps.get("elicitation"))
-                .is_some()
-            {
-                *self
-                    .client_elicitation
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
-            }
+                .and_then(Value::as_object)
+                .is_some_and(|caps| {
+                    caps.is_empty() || caps.get("form").is_some_and(Value::is_object)
+                });
+            *self
+                .client_elicitation
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = can_confirm;
             if let Some(name) = params
                 .get("clientInfo")
                 .and_then(|info| info.get("name"))
@@ -475,8 +484,12 @@ impl McpServer {
                     }
                 }
             } else {
-                // Клиент без elicitation-capability: как раньше — не спрашиваем, аудит видит пропуск.
-                self.guard.note("mcp", &actor, name, "ask_without_channel");
+                self.guard
+                    .note("mcp", &actor, name, "refused_no_elicitation");
+                return Ok(ToolResult::error(format!(
+                    "Для «{name}» требуется подтверждение владельца. Подключите MCP-клиент с поддержкой форм elicitation и повторите запрос."
+                ))
+                .json());
             }
         }
         // Харнес-инструменты демон НЕ нужны: очередь не трогается. Генерация/очередь — нужен.
@@ -1321,11 +1334,11 @@ impl McpServer {
             .map_err(|err| format!("снимок не записан ({}): {err}", path.display()))
     }
 
-    /// `verify` → `harness/verify.ps1 [-Only <гейты>]`: весь прогон или выбранные гейты.
+    /// `verify` → `harness/verify.ps1 -AiRoot <данные> [-Only <гейты>]`.
     fn verify(&self, args: &Map<String, Value>) -> Result<String, String> {
         let gates = verify_gates(args)?;
         let (harness, _) = self.harness_dirs()?;
-        let mut extra: Vec<String> = Vec::new();
+        let mut extra = vec!["-AiRoot".to_string(), self.ai_root.clone()];
         if !gates.is_empty() {
             extra.push("-Only".to_string());
             extra.push(gates.join(","));
@@ -1342,6 +1355,33 @@ impl McpServer {
         };
         let tail = tail_lines(&output, HARNESS_TAIL_LINES);
         if code == 0 {
+            // Сверяем полный протокол. Хвост может уже не содержать результат
+            // раннего гейта, а прошлые версии скрипта возвращали 0 даже при SKIP.
+            for name in VERIFY_GATES {
+                if !gates.is_empty() && !gates.iter().any(|gate| gate == name) {
+                    continue;
+                }
+                let mut passed = false;
+                for line in output.lines() {
+                    let mut fields = line.split_whitespace();
+                    let status = fields.next();
+                    if fields.next() != Some(name) {
+                        continue;
+                    }
+                    match status {
+                        Some("PASS") => passed = true,
+                        Some("SKIP" | "FAIL") => {
+                            return Err(format!("verify FAIL ({scope}): {line}\n{tail}"));
+                        }
+                        _ => {}
+                    }
+                }
+                if !passed {
+                    return Err(format!(
+                        "verify FAIL ({scope}): нет PASS для {name}\n{tail}"
+                    ));
+                }
+            }
             Ok(format!("verify OK ({scope})\n{tail}"))
         } else {
             Err(format!(
@@ -1561,7 +1601,7 @@ impl McpServer {
             },
             {
                 "name": "harness_generate",
-                "description": "Создать harness под проект (MVP): манифест файлов (AGENTS.md, правила, скиллы из канона) текстом. На диск через MCP НЕ пишется — применение только действием владельца в UI. project_kind: rust | cs | generic; skills — имена скиллов из канона studio-rs/.agents/skills (пусто — без скиллов).",
+                "description": "Создать harness под проект (MVP): манифест файлов (AGENTS.md, правила, скиллы из канона) текстом. На диск через MCP НЕ пишется — применение только действием владельца в UI. project_kind: rust | cs | generic; skills — имена скиллов из канона AIS (.agents/skills) (пусто — без скиллов).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1849,6 +1889,7 @@ mod tests {
                 recipes: vec![("photo".to_string(), "Фото".to_string())],
                 exe: None,
                 harness: None,
+                ai_root: self.settings.ai_root.clone(),
                 harness_timeout: Duration::from_secs(5),
                 guard: Guard::with(guard::Policy::Never, 100, Duration::from_secs(60), None),
                 client: Mutex::new("test".to_string()),
@@ -1865,6 +1906,7 @@ mod tests {
                 recipes: vec![("photo".to_string(), "Фото".to_string())],
                 exe: None,
                 harness: None,
+                ai_root: self.settings.ai_root.clone(),
                 harness_timeout: Duration::from_secs(5),
                 guard: Guard::with(guard::Policy::Ask, 100, Duration::from_secs(60), None),
                 client: Mutex::new("test".to_string()),
@@ -1882,6 +1924,7 @@ mod tests {
                 recipes: Vec::new(),
                 exe: None,
                 harness: Some(harness),
+                ai_root: self.settings.ai_root.clone(),
                 harness_timeout: Duration::from_secs(timeout_sec),
                 guard: Guard::with(guard::Policy::Never, 100, Duration::from_secs(60), None),
                 client: Mutex::new("test".to_string()),
@@ -2408,6 +2451,65 @@ mod tests {
     }
 
     #[test]
+    fn ask_without_channel_refuses_before_enqueue_and_allows_reads() {
+        let env = Env::new("ask-no-channel");
+        let mut server = env.ask_server();
+        server.guard = Guard::new(&env.settings);
+        let before = std::fs::read(env.queue_file()).expect("queue before");
+        let args = json!({"recipe": "photo", "text": "контрольный снимок"});
+        let reply = call(&server, 1, "generate", &args);
+        assert!(env.items().is_empty(), "отказ до постановки");
+        assert_eq!(
+            std::fs::read(env.queue_file()).expect("queue after"),
+            before
+        );
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        let explanation = reply["result"]["content"][0]["text"]
+            .as_str()
+            .expect("причина");
+        assert!(explanation.contains("elicitation"), "{explanation}");
+        let audit =
+            std::fs::read_to_string(PathBuf::from(&env.settings.ai_root).join("logs/audit.jsonl"))
+                .expect("audit");
+        assert!(audit.lines().any(|line| {
+            let item: Value = serde_json::from_str(line).expect("audit JSON");
+            item["channel"] == "mcp"
+                && item["action"] == "generate"
+                && item["outcome"] == "refused_no_elicitation"
+        }));
+        let read = call(&server, 2, "queue_status", &json!({}));
+        assert_eq!(read["result"]["isError"], false, "{read}");
+    }
+
+    #[test]
+    fn ask_without_channel_does_not_inherit_previous_client_capability() {
+        let env = Env::new("ask-invalid-channel");
+        let server = env.ask_server();
+        let init = |caps: Value| json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"capabilities":caps}});
+        let request = json!({"jsonrpc":"2.0", "id":2, "method":"tools/call",
+            "params":{"name":"generate", "arguments":{"recipe":"photo","text":"снимок"}}});
+        for caps in [
+            json!({}),
+            json!({"elicitation":false}),
+            json!({"elicitation":null}),
+            json!({"elicitation":{"url":{}}}),
+        ] {
+            let messages = format!(
+                "{}\n{}\n{request}\n",
+                init(json!({"elicitation":{}})),
+                init(caps)
+            );
+            let replies = run(&server, &messages);
+            assert_eq!(replies.len(), 3, "вопрос без канала: {replies:?}");
+            assert_eq!(replies[2]["result"]["isError"], true);
+        }
+        assert!(
+            env.items().is_empty(),
+            "вопрос без канала: побочных файлов нет"
+        );
+    }
+
+    #[test]
     fn elicitation_accept_proceeds_generate() {
         let (is_error, queued) = elicitation_scenario("elicit-accept", true);
         assert!(!is_error, "accept → выполнение");
@@ -2442,13 +2544,14 @@ mod tests {
 
     /// Заглушка `verify.ps1`: пишет выбор гейтов в `gates.txt` корня и падает на `build`.
     const VERIFY_STUB: &str = concat!(
-        "param([string[]]$Only)\n",
+        "param([string[]]$Only, [string]$AiRoot)\n",
         "$root = Split-Path $PSScriptRoot -Parent\n",
         "New-Item -ItemType Directory -Force (Join-Path $root 'logs') | Out-Null\n",
         "Set-Content -LiteralPath (Join-Path $root 'gates.txt') -Value ($Only -join ',') -Encoding utf8\n",
         "Write-Host \"gates: $($Only -join ',')\"\n",
         // Латиница: заглушка не зависит от кодировки консоли (реальные скрипты ставят UTF-8).
         "if ($Only -contains 'build') { Write-Host 'build failed'; exit 1 }\n",
+        "foreach ($gate in ($Only -split ',')) { Write-Host \"PASS $gate\" }\n",
         "exit 0\n",
     );
 
@@ -2483,6 +2586,102 @@ mod tests {
         let text = result["content"][0]["text"].as_str().expect("текст");
         assert!(text.starts_with("# snapshot"), "{text}");
         assert!(text.contains("ветка: master"), "{text}");
+    }
+
+    #[test]
+    fn verify_clean_storage_without_root_markdown() {
+        let env = Env::new("verify-clean");
+        let data = Path::new(&env.settings.ai_root);
+        let queue = data.join("data/queue");
+        std::fs::create_dir_all(&queue).expect("data");
+        let harness = fake_harness(
+            "verify-clean-checkout",
+            include_str!("../../../harness/verify.ps1"),
+        );
+        let server = env.harness_server(harness, 30);
+        let check = |id| call(&server, id, "verify", &json!({"gates":["hygiene-gate"]}));
+        // Env::new уже создал очередь. Отложим её, чтобы проверить только data.
+        let generated = queue.join("queue.json");
+        let saved = queue.join("fixture-queue");
+        std::fs::rename(&generated, &saved).expect("isolate queue");
+        let empty = check(1);
+        assert_eq!(
+            empty["result"]["isError"], true,
+            "data alone is insufficient"
+        );
+        std::fs::rename(saved, generated).expect("restore queue");
+        let clean = check(2);
+        assert_eq!(clean["result"]["isError"], false, "{clean}");
+        assert!(
+            clean["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("PASS hygiene-gate")
+        );
+        std::fs::write(data.join("README.md"), "unexpected").expect("root markdown");
+        let rejected = check(3);
+        assert_eq!(rejected["result"]["isError"], true, "{rejected}");
+        assert!(
+            rejected["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("FAIL hygiene-gate")
+        );
+    }
+
+    #[test]
+    fn verify_uses_configured_ai_root_and_fails_missing_selected_gate() {
+        let env = Env::new("verify-data");
+        let data = Path::new(&env.settings.ai_root);
+        std::fs::write(data.join("AGENTS.md"), "fixture").expect("data marker");
+        // Только явно выбранные гейты в пустом временном checkout. Cargo здесь
+        // не запустится даже при запросе build: нет Cargo.toml.
+        let harness = fake_harness(
+            "verify-checkout",
+            include_str!("../../../harness/verify.ps1"),
+        );
+        let server = env.harness_server(harness, 30);
+        let passed = call(
+            &server,
+            1,
+            "verify",
+            &json!({
+                "gates": ["hygiene-gate"], "AiRoot": "client-must-not-control-it"
+            }),
+        );
+        let text = passed["result"]["content"][0]["text"]
+            .as_str()
+            .expect("ответ");
+        assert_eq!(passed["result"]["isError"], false, "{text}");
+        assert!(text.contains("PASS hygiene-gate"), "{text}");
+        let failed = call(
+            &server,
+            2,
+            "verify",
+            &json!({"gates":["build","hygiene-gate"]}),
+        );
+        let text = failed["result"]["content"][0]["text"]
+            .as_str()
+            .expect("ответ");
+        assert_eq!(failed["result"]["isError"], true, "{text}");
+        assert!(text.contains("SKIP build"), "{text}");
+        assert!(text.contains("verify FAIL, код 1"), "{text}");
+        let failed = call(&server, 3, "verify", &json!({"gates":["kb-gate"]}));
+        let text = failed["result"]["content"][0]["text"]
+            .as_str()
+            .expect("ответ");
+        assert_eq!(failed["result"]["isError"], true, "{text}");
+        assert!(text.contains("FAIL kb-gate"), "{text}");
+    }
+
+    #[test]
+    fn verify_rejects_skipped_gate_even_on_zero_exit() {
+        let env = Env::new("verify-skip");
+        let harness = fake_harness("verify-skip", "Write-Host 'SKIP kb-gate (missing)'; exit 0");
+        let server = env.harness_server(harness, 30);
+        let reply = call(&server, 1, "verify", &json!({"gates":["kb-gate"]}));
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(!reply.to_string().contains("verify OK"));
     }
 
     #[test]

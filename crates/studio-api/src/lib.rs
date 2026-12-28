@@ -46,7 +46,7 @@
 //! волна 2.
 
 //! Задача 7.6 (фаза 7, четвёртая) — [`acp`]: ACP-адаптер на stdio (построчный JSON-RPC 2.0,
-//! протокол ACP v1 stable): studio-rs = АГЕНТ, внешний клиент (Orca/Zed/Cursor) = КЛИЕНТ.
+//! протокол ACP v1 stable): AIS = АГЕНТ, внешний клиент (Orca/Zed/Cursor) = КЛИЕНТ.
 //! `initialize` (`protocolVersion: "1"`, `authMethods: []`), `session/new` (cwd — в
 //! песочнице `AiRoot`, непустой `mcpServers` отклоняется), `session/prompt` (задача в
 //! очередь демона, ответ `end_turn` сразу — правило 4; `refusal`/`cancelled` как stopReason),
@@ -55,6 +55,7 @@
 //! обязателен — D-P7-2), что у MCP.
 
 pub mod acp;
+pub mod custom_photo;
 pub mod endpoints;
 pub mod engine;
 pub mod film;

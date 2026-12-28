@@ -51,7 +51,7 @@ const AUTOSTART_INTERVAL: Duration = Duration::from_millis(500);
 /// Ошибка обращения к демону (`anyhow` — на стороне вызывающего: бинарь, AGENTS.md).
 #[derive(Debug)]
 pub enum ClientError {
-    /// Демон не слушает порт (connect отклонён / таймаут) — «окно AI Studio закрылось».
+    /// Демон не слушает порт (connect отклонён / таймаут) — «окно ais закрылось».
     NotRunning,
     /// Ответ не разобрался как HTTP/1.1 (битые заголовки, нет статусной строки).
     Protocol(String),

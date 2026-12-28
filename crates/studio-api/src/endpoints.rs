@@ -919,7 +919,7 @@ fn handle_file(f: &ReadFacade, req: &Request) -> Result<Response, HttpError> {
 /// `/api/thumb?path=` — превью плитки галереи (Dashboard.cs:211–221).
 ///
 /// Миниатюра — `Gallery.ThumbAsync` (`ReadFacade::gallery_thumb`): JPEG 360px
-/// картинкам, WebP — видео, волна — звуку; кэш `D:\dev-cache\aistudio-thumbs`
+/// картинкам, WebP — видео, волна — звуку, кэш в `<AiRoot>/scratch/ais-thumbs`
 /// по пути+mtime; нет файла или ffmpeg не сделал — 404. `Cache-Control: max-age=86400` —
 /// паритет Dashboard.cs:216. Корни песочницы — как у C# thumb (Dashboard.cs:214: runs НЕ
 /// разрешён, в отличие от `/api/file`).
@@ -2638,7 +2638,7 @@ mod tests {
     #[test]
     fn thumb_endpoint_serves_generated_jpeg_with_cache_header() {
         // /api/thumb (Dashboard.cs:211–221): Gallery.ThumbAsync — JPEG-миниатюра
-        // через ffmpeg (кэш dev-cache), Cache-Control max-age=86400.
+        // через ffmpeg. Кэш должен оставаться внутри временного корня этой студии.
         const PNG_1X1: [u8; 67] = [
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
             0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
@@ -2672,6 +2672,13 @@ mod tests {
         );
         assert_eq!(header(&headers, "cache-control"), Some("max-age=86400"));
         assert_eq!(header(&headers, "content-type"), Some("image/jpeg"));
+        let cache = Path::new(&f.ai_root).join("scratch").join("ais-thumbs");
+        assert!(
+            fs::read_dir(cache)
+                .expect("кэш текущей студии")
+                .flatten()
+                .any(|entry| fs::read(entry.path()).is_ok_and(|bytes| bytes == body))
+        );
 
         // Вне песочницы → 404.
         let outside = tmp_dir("thumb-outside");

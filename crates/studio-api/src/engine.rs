@@ -89,8 +89,13 @@ impl MediaEngineSink {
             None => self.settings.data_dir(),
         };
         let wf_path = studio_core::recipe::resolve_recipe_path(wf_rel, &base);
-        let wf_text = std::fs::read_to_string(&wf_path)
-            .map_err(|e| format!("граф не читается {}: {e}", wf_path.display()))?;
+        let wf_text = if crate::custom_photo::managed(recipe) {
+            crate::custom_photo::verified_graph(&self.settings, &recipe.key)
+                .map_err(|e| e.to_string())?
+        } else {
+            std::fs::read_to_string(&wf_path)
+                .map_err(|e| format!("граф не читается {}: {e}", wf_path.display()))?
+        };
         let comfy = studio_media::ComfyClient::new(&self.settings, self.cfg.clone())
             .map_err(|e| e.to_string())?;
         let input_name = match &job.image {
@@ -360,6 +365,19 @@ impl EngineSink for MediaEngineSink {
         let job = job.clone();
         let mode = mode.to_owned();
         async move {
+            if job.recipe.engine == Engine::Film && job.recipe.key == "ad" {
+                let root = job
+                    .output_root
+                    .as_ref()
+                    .map_or_else(|| sink.settings.output_root(), PathBuf::from);
+                let file =
+                    studio_media::film::render(&sink.settings, &root, &job, progress).await?;
+                return Ok(crate::worker::SinkOutput {
+                    files: vec![file],
+                    rewriter: "remotion".to_owned(),
+                    ..Default::default()
+                });
+            }
             // Стадии `RunItem` 1–2 (чистка → бриф → промпт) — до выгрузки VRAM:
             // переписчик Ollama держит модель `keep_alive=2m` (C# Rewrite unload=false на стадии 1).
             let rewritten = sink.rewrite_stages(&job, &mode, progress).await?;
@@ -1083,7 +1101,7 @@ mod tests {
             .run(&test_job(Engine::None), "raw", &|_, _, _| {})
             .await
             .expect("none — пусто");
-        assert!(out.files.is_empty());
+        assert!(out.files.is_empty(), "Engine::None: файлов нет");
     }
 
     #[tokio::test]
@@ -1103,7 +1121,7 @@ mod tests {
             .run(&test_job(Engine::Comfy), "raw", &|_, _, _| {})
             .await
             .expect_err("недостижимый ComfyUI — ошибка операции, не паника");
-        assert!(!err.is_empty());
+        assert!(!err.is_empty(), "текст ошибки не пуст");
     }
 
     #[test]
@@ -1112,7 +1130,10 @@ mod tests {
             split_lines("  раз\n\nдва \n   \nтри"),
             vec!["раз".to_owned(), "два".to_owned(), "три".to_owned()]
         );
-        assert!(split_lines("   \n\n").is_empty());
+        assert!(
+            split_lines("   \n\n").is_empty(),
+            "одни пробелы: список пуст"
+        );
     }
 
     #[test]

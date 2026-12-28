@@ -135,7 +135,7 @@
   (нельзя задать `force`, `prompt_file`, `project` в обход UI). `text_file`/`extra_file`
   песочничит `BuildJob` (Р29); `prompt_file` в MCP НЕТ (parity-map:48).
 - Инструменты ХАРНЕСА (задача 7.8): `repo_snapshot` (hydrate.ps1 → текст снимка) и `verify`
-  (`harness/verify.ps1` c `-Only <гейты>`; whitelist [`VERIFY_GATES`], 16 имён, сверка с `$knownGates` — тест `verify_gates_match_verify_ps1_known_gates`). Свободного shell
+  (`harness/verify.ps1` c `-Only <гейты>`; whitelist [`VERIFY_GATES`], 20 имён, сверка с `$knownGates` — тест `verify_gates_match_verify_ps1_known_gates`). Свободного shell
   нет — допускаются только имена гейтов; таймаут `Settings::HarnessTimeoutSec`, по истечении
   дерево снимается (`taskkill /T /F`). Вывод — в `logs/mcp-<имя>.log`, ответ — хвост; полный лог
   `logs/verify.log` ведёт harness. Лок «один verify разом» — в самом скрипте (`logs/verify.lock`
@@ -148,7 +148,7 @@
 ## Модуль `acp` — ACP-адаптер на stdio (задача 7.6, фаза 7)
 
 - `AcpServer` (`src/acp.rs`): построчный JSON-RPC 2.0, протокол ACP v1 (stable; v2 — Preview,
-  не реализован). studio-rs = АГЕНТ, Orca/Zed/Cursor = КЛИЕНТ. stdout — только сообщения
+  не реализован). AIS = АГЕНТ, Orca/Zed/Cursor = КЛИЕНТ. stdout — только сообщения
   протокола, логи — в stderr; батчи запрещены (массив → `-32600`).
 - `initialize` → `protocolVersion "1"`, `agentCapabilities` (`loadSession: false`, без
   image/audio/embeddedContext, без mcp http/sse), `authMethods: []`; до `initialize` прочие
@@ -176,7 +176,7 @@
   зовётся ДО действия: watchdog (имя + канонический JSON аргументов; `WatchdogRepeatLimit` за
   `WatchdogWindowSec`, скользящее окно) и запрет `ToolPolicy: deny` для `protected` (опасные —
   [`is_protected`]: `generate`/`prompt`/`run`/`verify`/`free_pc`). `needs_ask(protected)` — политика `ask`
-  (канал решает, как спросить: умеет только ACP). `record(...)`/`note(...)` — строка аудита после
+  (ACP и MCP запрашивают подтверждение у клиента, MCP без поддержки форм отказывает). `record(...)`/`note(...)` — строка аудита после
   решения. Числа — ТОЛЬКО из `Settings` (D-P7-8); неизвестная политика → `ask` (fail-safe).
 - Журналы — `<AiRoot>/logs/audit.jsonl` (когда, канал, кто, действие, хеш + начало аргументов,
   исход) и `<AiRoot>/logs/incidents.jsonl` (срабатывания watchdog: count/limit/window — читает

@@ -54,6 +54,14 @@ pub struct Wishlist {
 }
 
 impl Wishlist {
+    pub(crate) fn detached() -> Self {
+        Self {
+            path: PathBuf::new(),
+            items: Vec::new(),
+            warning: None,
+        }
+    }
+
     /// Открыть список: файла нет — пустой список (не ошибка); битый — пустой + причина.
     #[must_use]
     pub fn open(path: impl Into<PathBuf>) -> Self {
@@ -163,6 +171,9 @@ impl Wishlist {
 
     /// Атомарная запись: tmp-файл рядом, затем rename (частичный файл не остаётся).
     fn save(&self) -> Result<(), WishError> {
+        if self.path.as_os_str().is_empty() {
+            return Err(WishError::Io("Сначала подключите хранилище AIS".into()));
+        }
         let file = WishFile {
             items: self.items.clone(),
         };
@@ -194,7 +205,7 @@ mod tests {
     fn add_remove_toggle_persist() {
         let path = temp_path("crud");
         let mut list = Wishlist::open(&path);
-        assert!(list.items().is_empty());
+        assert!(list.items().is_empty(), "новый список: пусто");
         let a = list.add("  котик-слизень  ").expect("add");
         assert_eq!(a.text, "котик-слизень");
         assert_eq!(a.id, "w1");
@@ -232,7 +243,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
         std::fs::write(&path, "{ не json").expect("write");
         let list = Wishlist::open(&path);
-        assert!(list.items().is_empty());
+        assert!(list.items().is_empty(), "битый файл: список пуст");
         assert!(list.warning().is_some(), "причина видна владельцу");
     }
 }
