@@ -208,7 +208,10 @@ mod tests {
         };
         assert_eq!(voice_args(&cosy), vec!["--ref", "ref.wav"]);
         // Без образца — пусто (описание уходит своим контрактом tts).
-        assert!(voice_args(&Voice::default()).is_empty());
+        assert!(
+            voice_args(&Voice::default()).is_empty(),
+            "без образца: аргументов нет"
+        );
     }
 
     #[test]

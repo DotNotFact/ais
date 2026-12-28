@@ -73,6 +73,8 @@ pub trait FileTexts {
 /// parity-map:30–32 — три сообщения песочницы слово-в-слово).
 #[derive(Debug, Error)]
 pub enum BuildError {
+    #[error("REWORK mediaBrief — {0}")]
+    MediaBrief(String),
     /// C#: «Не выбрано, что создать.» (Program.cs:207) — рецепт не найден по ключу.
     #[error("Не выбрано, что создать.")]
     NoRecipe,
@@ -106,6 +108,9 @@ pub enum BuildError {
     /// C#: «Нужен текст урока (doc.md): --text-file или text.» (Program.cs:275).
     #[error("Нужен текст урока (doc.md): --text-file или text.")]
     LessonTextTooShort,
+    /// Ad accepts a site or an explicit brief, never a lesson path.
+    #[error("Для ролика нужен HTTPS-сайт или бриф до 4000 символов и формат 16:9.")]
+    BadAdBrief,
     /// C#: «Нет файла картинки: {path}» (mesh; Program.cs:290).
     #[error("Нет файла картинки: {path}")]
     MeshImageMissing { path: String },
@@ -454,7 +459,15 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
 
     if r.engine == Engine::Film {
         // Урок (Program.cs:258–277): имя «Раздел/Урок», проект, extraFile/extra, clamp'ы, длина.
-        name = norm_topic(b.name.as_deref().unwrap_or("").trim());
+        let ad = r.key == "ad";
+        if ad && (idea.trim().is_empty() || idea.chars().count() > 4000 || aspect != "16:9") {
+            return Err(BuildError::BadAdBrief);
+        }
+        name = if ad {
+            norm_topic(&topic_raw)
+        } else {
+            norm_topic(b.name.as_deref().unwrap_or("").trim())
+        };
         if name.is_empty() || !valid_topic(&name) {
             return Err(BuildError::BadLessonName);
         }
@@ -483,7 +496,7 @@ pub fn build_job<F: FsFacts + ?Sized, T: FileTexts + ?Sized>(
         takes_out = b.takes.unwrap_or(takes_default).clamp(1, 8);
         min_scenes = b.min_scenes.unwrap_or(12).clamp(1, 60);
         max_scenes = b.max_scenes.unwrap_or(30).clamp(min_scenes, 60);
-        if idea.trim().chars().count() < 20 {
+        if !ad && idea.trim().chars().count() < 20 {
             return Err(BuildError::LessonTextTooShort);
         }
         return Ok(BuiltJob {
@@ -1030,6 +1043,25 @@ mod tests {
                 outside.to_string_lossy()
             )
         );
+    }
+
+    #[test]
+    fn ad_brief_is_not_a_lesson() {
+        let c = Ctx::new("ad-brief");
+        let recipes = [recipe("ad", Engine::Film)];
+        let mut b = BuildRequest {
+            recipe: Some("ad".to_string()),
+            topic: Some("Студия".to_string()),
+            text: Some("https://example.org".to_string()),
+            ..Default::default()
+        };
+        let ad = c.build(&recipes, &TmpTexts, &b).expect("ad");
+        assert_eq!(ad.name, "Студия");
+        b.text = None;
+        assert!(matches!(
+            c.build(&recipes, &TmpTexts, &b),
+            Err(BuildError::BadAdBrief)
+        ));
     }
 
     #[test]

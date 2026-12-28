@@ -226,7 +226,10 @@ mod tests {
             got,
             vec!["size", "detail", "solid", "light", "color", "alone"]
         );
-        assert!(advice(&AdviceInput::default()).is_empty());
+        assert!(
+            advice(&AdviceInput::default()).is_empty(),
+            "дефолтный вход: советов нет"
+        );
     }
 
     #[test]

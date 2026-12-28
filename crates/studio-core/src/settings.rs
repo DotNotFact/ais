@@ -1,4 +1,4 @@
-//! `settings.json` — настройки AI Studio (Settings.cs, 124 строки; parity-map:109,155) — задача 3.4.
+//! `settings.json` — настройки AIS (Settings.cs, 124 строки; parity-map:109,155) — задача 3.4.
 //!
 //! ВСЕ числа — здесь, а не хардкод в коде (AGENTS.md:30): порт демона, таймауты, пороги
 //! (VRAM-мьютекс, Health), лимит bulk-операций очереди. Дефолты — дословно инициализаторы C#
@@ -10,6 +10,24 @@
 //! [`Settings::load`] не падает (паритет C#): нет файла → дефолты; файл занят (ошибка ввода-
 //! вывода) → дефолты + [`Settings::load_warning`]; битый → откладывается рядом
 //! (`.corrupt-<timestamp>`), дефолты + предупреждение; CLI печатает предупреждение владельцу.
+//!
+//! Акт привязки (ROOT R2.1, 26.12.2026): [`Settings::bind_root`] — валидация выбранного
+//! корня (абсолютный / существует или создаваем / write-проба) + `ai_root` + `bound` +
+//! явный save (settings.json). Каталоги logs/runs/queue и подпапки раскладки
+//! ([`AIS_LAYOUT_DIRS`]) привязка НЕ создаёт — отдельные явные шаги (раунды 2.2–2.4).
+//! [`suggest_layout`] — чистое предложение раскладки, без I/O.
+//!
+//! Детект недоступности хранилища (ROOT R2.2, 26.12.2026): [`Settings::storage_status`] —
+//! read-only stat корня привязанного профиля (смена буквы диска: три состояния
+//! [`StorageStatus`]: Unbound / Available / Unavailable с «что случилось + что сделать»).
+//! Записи нет, поведение [`Settings::load`] не меняется; переподключение — повторный
+//! [`Settings::bind_root`] на новом корне.
+//!
+//! Детект портативного режима (ROOT R2.4, 26.12.2026): [`portable_marker_present`] —
+//! read-only проверка маркера `portable.txt` в каталоге exe (решение владельца
+//! 2026-12-05; режим НЕ выводится из существования `data\`). Это только детект
+//! факта активации: исполнение маркера (locations данных) — после решения
+//! владельца (развилка в docs/decisions.md, запись R2.4).
 //!
 //! Формат: JSON с комментариями и trailing commas (C# Settings.Json:
 //! `ReadCommentHandling.Skip` + `AllowTrailingCommas`, Settings.cs:62–63) — парсер json5
@@ -45,6 +63,29 @@ pub enum SettingsError {
     /// Каталог (logs/runs, C# Settings.cs:120–121) создать не удалось.
     #[error("не удалось создать {path}: {reason}")]
     MkDir { path: String, reason: String },
+
+    /// Чистый старт без привязки хранилища (ROOT, 26.12.2026): settings.json отсутствует —
+    /// файла нет, а не он битый (битый/занятый — существующий профиль с дефолтами). До выбора
+    /// папки хранилища записи нет: каталоги logs/runs (C# Settings.cs:120–121 создавал их в
+    /// `Load`) не создаются. Отклонение задокументировано в docs/decisions.md.
+    #[error(
+        "хранилище не привязано: {path} отсутствует — выбери папку хранилища; до выбора каталоги не создаются"
+    )]
+    Unbound { path: String },
+
+    /// Отказ привязки корня (ROOT R2.1, 26.12.2026): корень непригоден как хранилище —
+    /// не абсолютный путь, занят файлом, не создаётся либо read-only/недоступен. Акт
+    /// привязки не оставляет частичных записей: состояние в памяти и на диске прежнее.
+    /// Сообщение — «что случилось + что сделать».
+    #[error("не удалось привязать корень {path}: {reason} — {hint}")]
+    BindRoot {
+        /// Отклонённый путь (как передан).
+        path: String,
+        /// Что случилось (результат валидации или причина ОС).
+        reason: String,
+        /// Что сделать (выбрать другую папку / проверить права доступа).
+        hint: String,
+    },
 
     /// Настройки не сериализуются в JSON (практически — NaN/Infinity в числовом поле:
     /// JSON их не поддерживает; из файла NaN/Infinity прийти не могут).
@@ -97,6 +138,33 @@ impl From<crate::filelock::LockError> for SettingsError {
     }
 }
 
+/// Состояние хранилища профиля (ROOT R2.2, 26.12.2026).
+///
+/// Три состояния различимы — «привязки нет» ≠ «хранилище пропало». Детект
+/// ([`Settings::storage_status`]) — read-only stat корня: записи нет, поведение
+/// [`Settings::load`] не меняется. Типичный случай [`StorageStatus::Unavailable`] —
+/// смена буквы диска (`ai_root=D:\AI`, диск D: пропал/переименован): привязка не
+/// сломана, но хранилище недоступно.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorageStatus {
+    /// Чистый старт: settings.json отсутствует, выбора папки хранилища ещё не было —
+    /// привязка совершается [`Settings::bind_root`].
+    Unbound,
+    /// Профиль привязан и корень существует каталогом — хранилище доступно.
+    Available,
+    /// Профиль привязан, но корень недоступен (пропавший диск/смена буквы, удалённая
+    /// папка, путь занят файлом). [`StorageStatus::Unavailable::reason`] — что
+    /// случилось; [`StorageStatus::Unavailable::hint`] — что сделать (для UI
+    /// переподключения, раунд 2.3). Привязка при этом НЕ сломана:
+    /// [`Settings::is_bound`] остаётся true, [`Settings::ai_root`] прежний.
+    Unavailable {
+        /// Что случилось (путь и причина детекта).
+        reason: String,
+        /// Что сделать (переподключить хранилище — выбрать доступную папку).
+        hint: String,
+    },
+}
+
 /// Допустимый диапазон «Вариантов по умолчанию» для правки из окна (6.4b):
 /// константа валидации ядра (прецедент — `projects::project_name_max_len`).
 ///
@@ -107,6 +175,33 @@ pub const DEFAULT_COUNT_RANGE: (i32, i32) = (1, 100);
 /// Допустимые режимы переписчика (Settings.cs:18–19: local|web|raw + дефолт auto).
 /// Порядок — как в подсказке владельцу.
 pub const REWRITE_MODES: [&str; 4] = ["auto", "local", "web", "raw"];
+
+/// Четыре папки раскладки AIS относительно выбранного корня (ROOT, 26.12.2026).
+///
+/// Контракт (local-plan.md:37): «Предложение для выбранного корня — AIS/modules,
+/// AIS/models, AIS/workflows, AIS/cache с относительными путями».
+///
+/// Обоснование имён — дословно из контракта. Префикс `AIS\` отделяет данные студии от
+/// чужих файлов в выбранном корне (контракт: «сохранность чужих файлов»): студия занимает
+/// свою подпапку, чужое в корне не трогает. Обратный слэш — формат Windows (студия —
+/// Windows `x86_64`, AGENTS.md:8). Это предложение раскладки, а не настраиваемое число:
+/// в конфиг не выносится (числа из конфига — AGENTS.md:30 — о параметрах студии).
+pub const AIS_LAYOUT_DIRS: [&str; 4] = [
+    r"AIS\modules",
+    r"AIS\models",
+    r"AIS\workflows",
+    r"AIS\cache",
+];
+
+/// Пункт предложения раскладки: относительный путь (как показывают владельцу) и
+/// абсолютный (корень + относительный).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutEntry {
+    /// Относительный путь от выбранного корня (например, `AIS\modules`).
+    pub relative: &'static str,
+    /// Абсолютный путь: корень + [`LayoutEntry::relative`].
+    pub absolute: PathBuf,
+}
 
 /// Настройки из `settings.json` (Settings.cs) — единый источник чисел студии (AGENTS.md:30).
 ///
@@ -120,6 +215,11 @@ pub const REWRITE_MODES: [&str; 4] = ["auto", "local", "web", "raw"];
 /// для lossless-перезаписи ([`Settings::unknown_keys`] — паритет C# `_unknown`, 13.12.2026;
 /// раньше перезапись стирала чужие ключи — известный баг, закрыт).
 /// Имена — `PascalCase` (`rename_all`; реальный `settings.json` — `PascalCase`).
+// bool-поля — формат конфига C# (serde читает/пишет их bool'ами; Settings.cs:9–42):
+// замена на enum'ы изменила бы формат settings.json. `bound` (ROOT, 26.12.2026) —
+// рантайм-поле (serde skip), в файл не попадает. Прецедент явного allow —
+// #[allow(clippy::too_many_lines)] в selftest.rs.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct Settings {
@@ -294,6 +394,12 @@ pub struct Settings {
     /// известного поля всегда побеждает. Не сериализуется сам — мерджится в `save`.
     #[serde(skip)]
     unknown_keys: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Восстановление повреждённого профиля не подтверждает выбор папки.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    storage_pending: bool,
+    /// Доверенный абсолютный путь получен из профиля или выбран владельцем.
+    #[serde(skip)]
+    bound: bool,
 }
 
 impl Settings {
@@ -320,6 +426,52 @@ pub fn backend_of(provider: &str) -> Option<&'static str> {
         | "lmstudio" | "lm-studio" | "vllm" => Some("openai"),
         _ => None,
     }
+}
+
+/// Предложение раскладки AIS для выбранного корня (ROOT R2.1).
+///
+/// Четыре относительных пути [`AIS_LAYOUT_DIRS`], отнесённые к `root`. Чистая функция —
+/// без I/O: ничего не создаётся и не проверяется. Создание подпапок — отдельный явный
+/// шаг после подтверждения владельца (раунд 2.3); [`Settings::bind_root`] подпапки НЕ создаёт.
+#[must_use]
+pub fn suggest_layout(root: &Path) -> Vec<LayoutEntry> {
+    AIS_LAYOUT_DIRS
+        .iter()
+        .map(|rel| LayoutEntry {
+            relative: rel,
+            absolute: root.join(rel),
+        })
+        .collect()
+}
+
+/// Имя файла маркера портативного режима (решение владельца 2026-12-05).
+///
+/// «Портативный режим активируется маркером `portable.txt` рядом с exe либо
+/// флагом CLI». Имя — часть контракта владельца (прецедент —
+/// [`AIS_LAYOUT_DIRS`]), не настраиваемое число: в конфиг не выносится.
+pub const PORTABLE_MARKER: &str = "portable.txt";
+
+/// Детект портативного режима (ROOT R2.4): маркер `portable.txt` рядом с exe.
+///
+/// Положение маркера — КАТАЛОГ exe (`exe_dir.join(PORTABLE_MARKER)`):
+/// мастер-промт `RUST-STUDIO-ПРОМПТ.md:162` («маркерным файлом `portable.txt`
+/// рядом с exe, как у `StreamTube`») и критерий приёмки там же :275 («копия exe
+/// в чистую папку + `portable.txt`»). Идиома exe→родитель (путь settings.json,
+/// `default_settings_path` в studio-api; паритет C# `AppContext.BaseDirectory\..`)
+/// — для settings.json, НЕ положение маркера: маркер живёт рядом с exe.
+///
+/// Что функция НЕ делает (решение владельца 2026-12-05 + развилка R2.4):
+/// - режим НЕ выводится из существования `data\` (папка может быть без маркера —
+///   пин-тест `portable_mode_not_inferred_from_data_dir`);
+/// - размещение настроек определяет вызывающая сторона. При наличии маркера
+///   настройки лежат рядом с exe, очередь и логи остаются в выбранной папке.
+///
+/// Вызывающая сторона передаёт каталог exe (`std::env::current_exe()` → parent):
+/// ядро про `current_exe` не знает (граница studio-core). Read-only stat:
+/// записей нет; каталог с именем маркера маркером НЕ считается (`is_file`).
+#[must_use]
+pub fn portable_marker_present(exe_dir: &Path) -> bool {
+    exe_dir.join(PORTABLE_MARKER).is_file()
 }
 
 /// Модель в реестре [`Settings::models`] (Rust-расширение): одна запись на модель,
@@ -425,6 +577,9 @@ impl Default for Settings {
             file_path: None,
             load_warning: None,
             unknown_keys: std::collections::BTreeMap::new(),
+            // Чистый старт: привязки нет, пока load не найдёт файл (ROOT, 26.12.2026).
+            bound: false,
+            storage_pending: false,
         }
     }
 }
@@ -525,20 +680,189 @@ impl Settings {
         self.load_warning.as_deref()
     }
 
+    /// Есть явный корень хранилища. Доступность проверяет `storage_status`.
+    #[must_use]
+    pub const fn is_bound(&self) -> bool {
+        self.bound
+    }
+
+    /// Акт привязки (ROOT R2.1, 26.12.2026): владелец выбрал корень хранилища.
+    ///
+    /// Что привязка делает — и только это:
+    /// 1. валидирует корень: абсолютный путь; существует (каталог) либо создаваем
+    ///    (создание несуществующего корня — часть акта: папка уже выбрана владельцем);
+    ///    существующий корень пробуется на запись (одноразовый файл уникального имени,
+    ///    сразу удаляется) — read-only/недоступный → явная ошибка, без частичных записей;
+    /// 2. ставит `ai_root` и `bound = true` (в памяти);
+    /// 3. явный [`Settings::save`] — пишет settings.json: привязка разрешена
+    ///    непривязанному профилю, ибо это и есть акт создания профиля.
+    ///
+    /// Что привязка НАМЕРЕННО НЕ делает (отдельные явные шаги, раунды 2.2–2.4 ROOT):
+    /// - не создаёт каталоги logs/runs/queue — [`Settings::ensure_dirs`] (гейт привязки);
+    /// - не создаёт подпапки [`AIS_LAYOUT_DIRS`] — [`suggest_layout`] лишь предложение,
+    ///   создание — после подтверждения владельца (раунд 2.3);
+    /// - не трогает прочие файлы в корне (кроме одноразовой пробы записи).
+    ///
+    /// Всё-или-ничего в памяти: при любой ошибке состояние остаётся прежним
+    /// (`ai_root`/`bound`); сбой [`Settings::save`] откатывает изменения в памяти.
+    /// Исключения на диске (намеренные):
+    /// - созданный корень при сбое save НЕ удаляется (выбор папки владельцем уже
+    ///   состоялся; удаление рискованнее — гонка с владельцем/процессами, повторная
+    ///   привязка к созданной папке корректна) — пустая папка выбранного пути остаётся;
+    /// - исключение: протухший/битый `settings.json.lock` рядом с профилем — save под
+    ///   замком (AIS-10) пишет журнал в `<root>\data\logs\filelock.log`, и под выбранным
+    ///   корнем появляется `data\logs`. Нормальный путь (замка нет) — привязка пишет
+    ///   только settings.json. Перенос журнала замка от `ai_root` — отдельное решение
+    ///   владельца (зона AIS-10); запинено тестом
+    ///   `bind_root_creates_lock_journal_under_root_on_stale_lock`.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::BindRoot`] — корень отклонён (не абсолютный / занят файлом /
+    /// не создаётся / read-only); [`SettingsError::NoFilePath`] — настройки не загружены
+    /// через [`Settings::load`]; [`SettingsError::Write`], [`SettingsError::Locked`],
+    /// [`SettingsError::Serialize`] — settings.json записать не удалось (состояние
+    /// откатано, привязка не совершена).
+    pub fn bind_root(&mut self, root: &Path) -> Result<(), SettingsError> {
+        let candidate = self.prepare_root(root)?;
+        candidate.save()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Проверяет выбранный путь и при необходимости создаёт каталог.
+    /// Возвращает кандидата без изменения текущего профиля и без записи настроек.
+    ///
+    /// # Errors
+    /// Возвращает ошибку привязки при недоступности или отказе записи в каталог.
+    pub fn prepare_root(&self, root: &Path) -> Result<Self, SettingsError> {
+        let path = root.to_string_lossy().into_owned();
+        let reject = |reason: String, hint: String| SettingsError::BindRoot {
+            path: path.clone(),
+            reason,
+            hint,
+        };
+        if !root.is_absolute() {
+            return Err(reject(
+                "путь не абсолютный".to_owned(),
+                "выбери папку хранилища полным путём".to_owned(),
+            ));
+        }
+        match fs::metadata(root) {
+            Ok(meta) if meta.is_dir() => {
+                // Существующий корень: проба записи (ACL read-only, отвалившийся сетевой
+                // диск). Атрибут «только чтение» Windows записи не блокирует — проверка
+                // по атрибуту была бы ложной; проба — единственный надёжный способ.
+                probe_writable(root).map_err(|reason| {
+                    reject(
+                        format!("папка read-only или недоступна: {reason}"),
+                        "проверь права доступа к папке и доступность диска".to_owned(),
+                    )
+                })?;
+            }
+            Ok(_) => {
+                return Err(reject(
+                    "путь занят файлом".to_owned(),
+                    "выбери папку, а не файл".to_owned(),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Несуществующий корень: создание — часть акта привязки (папка выбрана).
+                fs::create_dir_all(root).map_err(|e| {
+                    reject(
+                        format!("не удалось создать папку: {e}"),
+                        "проверь диск и права доступа либо выбери существующую папку".to_owned(),
+                    )
+                })?;
+            }
+            Err(e) => {
+                return Err(reject(
+                    format!("путь недоступен: {e}"),
+                    "проверь путь и права доступа".to_owned(),
+                ));
+            }
+        }
+        let mut candidate = self.clone();
+        candidate.ai_root = path;
+        candidate.bound = true;
+        candidate.storage_pending = false;
+        Ok(candidate)
+    }
+
+    /// Состояние хранилища (ROOT R2.2, 26.12.2026): детект «привязан, но хранилище
+    /// недоступно» — смена буквы диска, отвалившийся сетевой диск, удалённая папка.
+    ///
+    /// Детект — read-only stat корня ([`std::fs::metadata`]): НИКАКИХ записей.
+    /// Write-пробы здесь нет: она создавала бы файл — это уже мутация, а не детект
+    /// (read-only корень для UI-гейта — отдельный шаг раунда 2.3). Поведение
+    /// [`Settings::load`] не меняется: load не падает и не пишет от состояния корня.
+    ///
+    /// Три состояния различимы: [`StorageStatus::Unbound`] (привязки нет — НЕ
+    /// недоступность), [`StorageStatus::Available`] (корень — каталог),
+    /// [`StorageStatus::Unavailable`] (что случилось + что сделать). Паник нет:
+    /// любая ошибка ОС становится причиной `Unavailable`.
+    #[must_use]
+    pub fn storage_status(&self) -> StorageStatus {
+        if !self.bound {
+            return StorageStatus::Unbound;
+        }
+        let reconnect = "переподключи хранилище: выбери доступную папку \
+                         и привяжи её заново (bind_root)";
+        match fs::metadata(&self.ai_root) {
+            Ok(meta) if meta.is_dir() => StorageStatus::Available,
+            Ok(_) => StorageStatus::Unavailable {
+                reason: format!("путь хранилища {} занят файлом, а не папкой", self.ai_root),
+                hint: reconnect.to_owned(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => StorageStatus::Unavailable {
+                reason: format!(
+                    "папка хранилища {} не найдена: диск сменил букву/отключился \
+                     или папка удалена",
+                    self.ai_root
+                ),
+                hint: reconnect.to_owned(),
+            },
+            Err(e) => StorageStatus::Unavailable {
+                reason: format!("путь хранилища {} недоступен: {e}", self.ai_root),
+                hint: reconnect.to_owned(),
+            },
+        }
+    }
+
+    /// Можно ли запускать службы для ранее выбранного каталога.
+    #[must_use]
+    pub fn storage_available(&self) -> bool {
+        matches!(self.storage_status(), StorageStatus::Available)
+    }
+
+    /// Подсказка переподключения (ROOT R2.2): `Some` — только для
+    /// [`StorageStatus::Unavailable`] («что сделать» для UI раунда 2.3); `None` —
+    /// [`StorageStatus::Unbound`] (привязка — первый акт, не переподключение) и
+    /// [`StorageStatus::Available`].
+    #[must_use]
+    pub fn reconnect_hint(&self) -> Option<String> {
+        match self.storage_status() {
+            StorageStatus::Unavailable { hint, .. } => Some(hint),
+            StorageStatus::Unbound | StorageStatus::Available => None,
+        }
+    }
+
     /// Загрузить `settings.json` из `path` (C# `Settings.Load()`, Settings.cs:87–123).
     ///
     /// Путь вычисляет вызывающая сторона: C# — `AppContext.BaseDirectory\..\settings.json`
     /// (Settings.cs:89–91; `bin\ais.exe` → `app\settings.json`).
     ///
     /// Никогда не падает (паритет C#):
-    /// 1. файла нет (или по пути каталог — `File.Exists` → false) → дефолты;
+    /// 1. файла нет (или по пути каталог — `File.Exists` → false) → дефолты; отклонение ROOT
+    ///    (26.12.2026): БЕЗ записи на диск — чистый старт, [`Settings::is_bound`] = false;
     /// 2. файл занят (ошибка ввода-вывода при чтении) → дефолты + [`Settings::load_warning`];
     /// 3. файл битый → откладывается рядом (`.corrupt-<timestamp>`, Settings.cs:106–107),
     ///    дефолты + предупреждение (Settings.cs:109–111 — дословно);
     /// 4. файл «null» → дефолты (C#: `Deserialize<Settings>(...) ?? new()`, Settings.cs:95);
     /// 5. затем — дописывание на диск, если файл устарел (Settings.cs:114–119: «в покое CLI
     ///    не пишет на диск вовсе»): текст файла != сериализация → [`Settings::save`],
-    ///    ошибка записи игнорируется (C# проглатывает).
+    ///    ошибка записи игнорируется (C# проглатывает). Дописывание выполняется только для прочитанного
+    ///    профиля. При восстановлении без явного корня сохраняется `StoragePending`.
     ///
     /// Отклонения от C# (для decisions.md): (1) создание каталогов logs/runs
     /// (Settings.cs:120–121) вынесено в [`Settings::ensure_dirs`] — studio-core не делает
@@ -549,7 +873,8 @@ impl Settings {
     pub fn load(path: &Path) -> Self {
         let mut s = Self::default();
         // C# Settings.cs:95: File.Exists(file) — каталог файлом НЕ является (File.Exists → false).
-        let text = if is_file(path) {
+        let file_present = is_file(path);
+        let text = if file_present {
             // C# File.ReadAllText: невалидные байты → replacement-символ (исключения нет);
             // BOM снимается StreamReader'ом (detectEncodingFromByteOrderMarks).
             // C# Settings.cs:97–101: IOException/UnauthorizedAccessException — файл занят
@@ -568,6 +893,8 @@ impl Settings {
             // Файла нет → C# new() без предупреждения.
             None
         };
+        let readable = text.is_some();
+        let mut explicit_root = false;
         if let Some(t) = text {
             // C# Settings.cs:95: Deserialize<Settings>(text, Json) ?? new() — «null» → дефолты.
             // Формат: json5 (комментарии + trailing commas — C# Settings.cs:62–63).
@@ -576,6 +903,10 @@ impl Settings {
                 // Lossless: неизвестные ключи исходного текста — в unknown_keys (мерж при save).
                 if let Ok(serde_json::Value::Object(raw)) = json5::from_str::<serde_json::Value>(&t)
                 {
+                    explicit_root = raw
+                        .get("AiRoot")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|path| path == s.ai_root && Path::new(path).is_absolute());
                     let known: std::collections::HashSet<String> =
                         match serde_json::to_value(Self::default()) {
                             Ok(serde_json::Value::Object(m)) => {
@@ -585,7 +916,9 @@ impl Settings {
                         };
                     s.unknown_keys = raw
                         .into_iter()
-                        .filter(|(k, _)| !known.contains(&k.to_lowercase()))
+                        .filter(|(k, _)| {
+                            k != "StoragePending" && !known.contains(&k.to_lowercase())
+                        })
                         .collect();
                 }
             } else {
@@ -598,13 +931,19 @@ impl Settings {
             }
         }
         s.file_path = Some(path.to_path_buf());
-        // C# Settings.cs:114–119: дописываем новые поля только когда файл реально устарел.
-        // Ошибку сериализации (NaN/Infinity в памяти) и ошибки записи игнорируем — C#-овский
-        // Save не роняет CLI; settings остаются валидными в памяти.
-        if let Ok(text) = s.to_file_text() {
-            let current = fs::read_to_string(path).ok();
-            if current.as_deref() != Some(text.as_str()) {
-                let _ = s.save();
+        // Дописывание дефолтов не должно превращать их в выбор пользователя
+        // даже при следующем запуске. Занятый файл не перезаписываем.
+        s.storage_pending |= file_present && !explicit_root;
+        s.bound = explicit_root && !s.storage_pending;
+        if readable {
+            // C# Settings.cs:114–119: дописываем новые поля только когда файл реально устарел.
+            // Ошибку сериализации (NaN/Infinity в памяти) и ошибки записи игнорируем — C#-овский
+            // Save не роняет CLI; settings остаются валидными в памяти.
+            if let Ok(text) = s.to_file_text() {
+                let current = fs::read_to_string(path).ok();
+                if current.as_deref() != Some(text.as_str()) {
+                    let _ = s.save();
+                }
             }
         }
         s
@@ -707,6 +1046,11 @@ impl Settings {
     /// Журнал пересозданий протухших замков — `logs\filelock.log` студии (`data\logs`):
     /// логовая зона студии, а не корень данных (правило 11 `D:\AI\AGENTS.md`).
     fn filelock_journal(&self) -> PathBuf {
+        if !self.storage_available()
+            && let Some(file) = &self.file_path
+        {
+            return file.with_extension("filelock.log");
+        }
         self.log_dir().join("filelock.log")
     }
 
@@ -714,11 +1058,29 @@ impl Settings {
     ///
     /// Отклонение (для decisions.md): вынесено из [`Settings::load`] — studio-core не делает
     /// I/O кроме settings; вызывающая сторона (CLI) вызывает это при старте.
+    /// ROOT (26.12.2026): непривязанный профиль (settings.json отсутствует) отказывает —
+    /// до выбора папки хранилища каталоги не создаются (чистый старт без записей).
     ///
     /// # Errors
     ///
+    /// [`SettingsError::Unbound`] — хранилище не привязано (файл настроек отсутствует).
     /// [`SettingsError::MkDir`] — каталог `logs`/`runs` создать не удалось.
     pub fn ensure_dirs(&self) -> Result<(), SettingsError> {
+        if !self.bound {
+            let path = self.file_path.as_ref().map_or_else(
+                || "settings.json".to_owned(),
+                |p| p.to_string_lossy().into_owned(),
+            );
+            return Err(SettingsError::Unbound { path });
+        }
+        // Только bind_root вправе создать отсутствующий корень.
+        if let StorageStatus::Unavailable { reason, hint } = self.storage_status() {
+            return Err(SettingsError::BindRoot {
+                path: self.ai_root.clone(),
+                reason,
+                hint,
+            });
+        }
         for dir in [self.log_dir(), self.runs_dir()] {
             fs::create_dir_all(&dir).map_err(|e| SettingsError::MkDir {
                 path: dir.to_string_lossy().into_owned(),
@@ -732,6 +1094,34 @@ impl Settings {
 /// Файл ли по пути (C# `File.Exists`: каталог → false).
 fn is_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Проба записи существующего корня (ROOT R2.1, [`Settings::bind_root`]): файл
+/// уникального имени (PID + наносекунды эпохи — `create_new` чужой файл НЕ перезаписывает;
+/// коллизия имени практически невозможна, а fail-closed при ней безопаснее пропущенного
+/// read-only), сразу удаляется (best-effort — тот же образец, что Drop
+/// [`crate::filelock::FileLock`]). Атрибут «только чтение» Windows записи в папку не
+/// мешает, поэтому проверка по атрибуту была бы ложной: проба — единственный надёжный
+/// способ (отказ ACL, отвалившийся сетевой диск, read-only монтирование).
+fn probe_writable(root: &Path) -> Result<(), String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let probe = root.join(format!(
+        ".ais-bind-probe-{}-{nanos}.tmp",
+        std::process::id()
+    ));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            Ok(())
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Битый файл откладывается рядом: `file` + `.corrupt-<stamp>` (C# Settings.cs:106).
@@ -828,6 +1218,7 @@ const fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
+    const LEGACY_ROOT: &str = r"D:\AI";
     use super::*;
     use std::time::Duration;
 
@@ -917,7 +1308,7 @@ mod tests {
     fn defaults_match_csharp_settings_cs() {
         // Инициализаторы C# Settings.cs:9–42 — дословно (каждое поле).
         let s = Settings::default();
-        assert_eq!(s.ai_root, r"D:\AI");
+        assert_eq!(s.ai_root, LEGACY_ROOT);
         assert_eq!(s.comfy_url, "http://127.0.0.1:8188");
         assert_eq!(s.ollama_url, "http://127.0.0.1:11434");
         assert_eq!(s.llm_model, "gemma4:12b");
@@ -1004,27 +1395,22 @@ mod tests {
     fn derived_paths_verbatim_from_ai_root() {
         // Settings.cs:44–55 ([JsonIgnore]-свойства) — дословно Path.Combine.
         let s = Settings::default();
-        assert_eq!(s.data_dir(), PathBuf::from(r"D:\AI\data"));
-        assert_eq!(s.comfy_dir(), PathBuf::from(r"D:\AI\ComfyUI"));
-        assert_eq!(s.comfy_root(), PathBuf::from(r"D:\AI\ComfyUI\ComfyUI"));
+        let legacy = Path::new(LEGACY_ROOT);
+        assert_eq!(s.data_dir(), legacy.join(r"data"));
+        assert_eq!(s.comfy_dir(), legacy.join(r"ComfyUI"));
+        assert_eq!(s.comfy_root(), legacy.join(r"ComfyUI\ComfyUI"));
         assert_eq!(
             s.comfy_python(),
-            PathBuf::from(r"D:\AI\ComfyUI\python_embeded\python.exe")
+            legacy.join(r"ComfyUI\python_embeded\python.exe")
         );
-        assert_eq!(
-            s.tts_python(),
-            PathBuf::from(r"D:\AI\tts-venv\Scripts\python.exe")
-        );
-        assert_eq!(s.output_root(), PathBuf::from(r"D:\AI\output"));
-        assert_eq!(s.log_dir(), PathBuf::from(r"D:\AI\data\logs"));
-        assert_eq!(s.runs_dir(), PathBuf::from(r"D:\AI\data\runs"));
-        assert_eq!(
-            s.queue_file(),
-            PathBuf::from(r"D:\AI\data\queue\queue.json")
-        );
+        assert_eq!(s.tts_python(), legacy.join(r"tts-venv\Scripts\python.exe"));
+        assert_eq!(s.output_root(), legacy.join(r"output"));
+        assert_eq!(s.log_dir(), legacy.join(r"data\logs"));
+        assert_eq!(s.runs_dir(), legacy.join(r"data\runs"));
+        assert_eq!(s.queue_file(), legacy.join(r"data\queue\queue.json"));
         assert_eq!(
             s.comfy_workflows_dir(),
-            PathBuf::from(r"D:\AI\ComfyUI\ComfyUI\user\default\workflows\ais")
+            legacy.join(r"ComfyUI\ComfyUI\user\default\workflows\ais")
         );
     }
 
@@ -1063,7 +1449,7 @@ mod tests {
             "в реальном файле ключа нет → дефолт"
         );
         assert_eq!(s.llm_base_url, "", "в реальном файле ключа нет → дефолт");
-        assert_eq!(s.ai_root, r"D:\AI");
+        assert_eq!(s.ai_root, LEGACY_ROOT);
         assert_eq!(s.comfy_url, "http://127.0.0.1:8188");
         assert_eq!(s.ollama_url, "http://127.0.0.1:11434");
         assert_eq!(s.llm_model, "gemma4:12b");
@@ -1121,7 +1507,7 @@ mod tests {
         }
         "#;
         let s = parse(text);
-        assert_eq!(s.ai_root, r"D:\AI");
+        assert_eq!(s.ai_root, LEGACY_ROOT);
         assert!(s.auto_judge);
     }
 
@@ -1219,23 +1605,46 @@ mod tests {
         // «airoot» не распознаётся (как неизвестное поле). Тест пинит отклонение.
         let s = parse(r#"{"airoot": "wrong", "AiRoot": "D:\\AI", "Future": 1}"#);
         assert_eq!(
-            s.ai_root, r"D:\AI",
+            s.ai_root, LEGACY_ROOT,
             "PascalCase-ключ сработал; нижний регистр — нет"
         );
     }
 
     #[test]
-    fn missing_file_gives_defaults_and_file_is_created() {
+    fn missing_file_gives_defaults_and_nothing_is_written() {
         // C#: файла нет → new(); затем дописывание (Settings.cs:114–119) создаёт файл.
+        // Отклонение ROOT (26.12.2026, docs/decisions.md): чистый старт — до выбора папки
+        // никаких записей: settings.json не создаётся, соседних .lock/.bak нет, is_bound=false.
         let d = dir("missing-file");
         let file = d.join("settings.json");
         let s = Settings::load(&file);
-        assert_eq!(s.ai_root, r"D:\AI");
-        assert!(s.load_warning().is_none());
+        assert_eq!(s.ai_root, LEGACY_ROOT);
+        assert!(
+            s.load_warning().is_none(),
+            "отсутствие привязки — не поломка"
+        );
         assert_eq!(s.file_path(), Some(file.as_path()));
-        assert!(file.exists(), "файл создан с дефолтами");
-        // Второй load читает записанное — числа из конфига, без предупреждения.
+        assert!(!s.is_bound(), "файла нет — привязки нет");
+        assert!(!file.exists(), "чистый старт не создаёт settings.json");
+        let entries: Vec<String> = fs::read_dir(&d)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "ни .lock, ни .bak, ни .tmp: {entries:?}"
+        );
+        // Явная запись — это и есть привязка: save создаёт файл, второй load читает профиль.
+        let binder = s.clone();
+        binder.save().expect("явная привязка: save");
+        assert!(file.exists());
+        assert!(
+            !read(&file).contains("\"Bound\""),
+            "bound — рантайм-поле, в файл не сериализуется (serde skip)"
+        );
         let s2 = Settings::load(&file);
+        assert!(s2.is_bound(), "save поставил файл — load привязал профиль");
         assert_eq!(s2.ai_root, s.ai_root);
         assert!(s2.load_warning().is_none());
     }
@@ -1287,7 +1696,7 @@ mod tests {
         let file = d.join("settings.json");
         fs::write(&file, "null").expect("запись");
         let s = Settings::load(&file);
-        assert_eq!(s.ai_root, r"D:\AI");
+        assert_eq!(s.ai_root, LEGACY_ROOT);
         assert!(s.load_warning().is_none());
         assert!(
             read(&file).contains("\"AiRoot\""),
@@ -1303,7 +1712,7 @@ mod tests {
         let file = d.join("settings.json");
         fs::write(&file, "{ this is not json ]").expect("запись");
         let s = Settings::load(&file);
-        assert_eq!(s.ai_root, r"D:\AI", "дефолты");
+        assert_eq!(s.ai_root, LEGACY_ROOT, "дефолты");
         let w = s.load_warning().expect("предупреждение");
         assert!(
             w.starts_with("settings.json битый — отложен в "),
@@ -1328,7 +1737,7 @@ mod tests {
         );
         // settings.json пересоздан дефолтами — второй load чистый:
         let s2 = Settings::load(&file);
-        assert_eq!(s2.ai_root, r"D:\AI");
+        assert_eq!(s2.ai_root, LEGACY_ROOT);
         assert!(
             s2.load_warning().is_none(),
             "второй load — без предупреждения"
@@ -1382,7 +1791,7 @@ mod tests {
         let file = d.join("settings.json");
         fs::create_dir(&file).expect("каталог");
         let s = Settings::load(&file);
-        assert_eq!(s.ai_root, r"D:\AI");
+        assert_eq!(s.ai_root, LEGACY_ROOT);
         assert!(
             s.load_warning().is_none(),
             "каталог — не «битый» и не «занятый» файл"
@@ -1403,7 +1812,7 @@ mod tests {
         bytes.extend_from_slice(br#"{"AiRoot": "D:\\AI"}"#);
         fs::write(&file, bytes).expect("запись");
         let s = Settings::load(&file);
-        assert_eq!(s.ai_root, r"D:\AI");
+        assert_eq!(s.ai_root, LEGACY_ROOT);
         assert!(s.load_warning().is_none(), "BOM — не битый файл");
     }
 
@@ -1412,10 +1821,12 @@ mod tests {
         // C# Settings.cs:71–82: .tmp → замена с .bak; .tmp не остаётся.
         let d = dir("save-atomic");
         let file = d.join("settings.json");
-        let mut s = Settings::load(&file); // создаёт файл дефолтами
+        let mut s = Settings::load(&file); // ROOT: чистый старт — файл НЕ создаётся (привязки нет)
+        assert!(!file.exists());
+        s.save().expect("save 1 — явная запись создаёт файл");
         assert!(file.exists());
         s.auto_clean_days = 8;
-        s.save().expect("save");
+        s.save().expect("save 2");
         let bak = d.join("settings.json.bak");
         assert!(bak.exists(), ".bak создан при второй записи");
         assert_eq!(
@@ -1520,11 +1931,44 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_profile_requires_selection_even_after_reload() {
+        for text in ["{}", "null", "{broken!", r#"{AiRoot:"relative"}"#] {
+            let folder = dir("incomplete-profile");
+            let profile = folder.join("settings.json");
+            fs::write(&profile, text).expect("profile");
+            for _ in 0..2 {
+                let settings = Settings::load(&profile);
+                assert!(!settings.is_bound(), "implicit storage from {text}");
+                assert_eq!(settings.storage_status(), StorageStatus::Unbound);
+            }
+            let chosen = folder.join("chosen");
+            let mut settings = Settings::load(&profile);
+            settings.bind_root(&chosen).expect("select folder");
+            assert!(Settings::load(&profile).storage_available());
+        }
+    }
+
+    #[test]
+    fn missing_root_is_not_created_by_service_startup() {
+        let root = dir("missing-drive").join("lost");
+        let settings = Settings {
+            ai_root: root.to_string_lossy().into_owned(),
+            bound: true,
+            ..Settings::default()
+        };
+        assert!(settings.ensure_dirs().is_err());
+        assert!(!root.exists());
+    }
+
+    #[test]
     fn ensure_dirs_creates_logs_and_runs() {
         // C# Settings.cs:120–121 (Load создаёт LogDir/RunsDir) — вынесено из load (отклонение).
+        // ROOT (26.12.2026): каталоги создаются только привязанному профилю; непривязанный
+        // отказывает — отдельный тест ниже.
         let root = dir("ensure-dirs");
         let s = Settings {
             ai_root: root.to_string_lossy().into_owned(),
+            bound: true,
             ..Settings::default()
         };
         s.ensure_dirs().expect("ensure_dirs");
@@ -1534,6 +1978,31 @@ mod tests {
         assert_eq!(s.runs_dir(), root.join("data").join("runs"));
         // Идемпотентно (create_dir_all):
         s.ensure_dirs().expect("идемпотентно");
+    }
+
+    #[test]
+    fn ensure_dirs_refuses_when_unbound() {
+        // ROOT (26.12.2026): чистый старт (settings.json отсутствует) — до выбора папки
+        // никаких записей в хранилище: ensure_dirs отказывает, каталоги не создаются.
+        let root = dir("ensure-dirs-unbound");
+        let file = root.join("settings.json");
+        let s = Settings::load(&file);
+        assert!(!s.is_bound(), "файла нет — привязки нет");
+        let err = s
+            .ensure_dirs()
+            .expect_err("непривязанный профиль — отказ, а не запись");
+        assert!(
+            matches!(err, SettingsError::Unbound { .. }),
+            "получено: {err}"
+        );
+        assert!(
+            err.to_string().contains("хранилище не привязано"),
+            "«что случилось + что сделать»: {err}"
+        );
+        assert!(
+            !root.join("data").exists(),
+            "каталоги logs/runs до выбора папки не создаются"
+        );
     }
 
     #[test]
@@ -1559,5 +2028,657 @@ mod tests {
                 (year, month, day)
             );
         }
+    }
+
+    // ── ROOT R2.1: акт привязки (bind_root) и предложение раскладки ──
+    // Реальный ФС (идиома dir()); мок-тестов нет: проверка мутацией — сломать
+    // гейт/откат/создание — тест краснеет.
+
+    /// Имена записей каталога (сортировка — для детерминированного сравнения).
+    fn entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn bind_root_sets_root_bound_and_writes_settings() {
+        // (а) Успешная привязка: is_bound=true, ai_root установлен, settings.json записан
+        // (явный save — акт привязки, разрешён непривязанному профилю),ensure_dirs после
+        // привязки работает (гейт открыт). Реальный ФС, временный корень.
+        let d = dir("bind-ok");
+        let file = d.join("settings.json");
+        let mut s = Settings::load(&file); // чистый старт: привязки нет
+        assert!(!s.is_bound());
+        let root = d.join("storage");
+        assert!(!root.exists());
+        s.bind_root(&root).expect("привязка");
+        assert!(s.is_bound(), "акт привязки ставит bound=true");
+        assert_eq!(s.ai_root, root.to_string_lossy().into_owned());
+        assert!(root.is_dir(), "несуществующий корень создан (часть акта)");
+        assert!(file.exists(), "settings.json записан явным save");
+        assert!(
+            !read(&file).contains("\"Bound\""),
+            "bound — рантайм-поле, в файл не сериализуется"
+        );
+        // Второй load читает привязанный профиль с выбранным корнем:
+        let s2 = Settings::load(&file);
+        assert!(s2.is_bound());
+        assert_eq!(s2.ai_root, root.to_string_lossy().into_owned());
+        // ensure_dirs после привязки: logs/runs создаются (C# Settings.cs:120–121).
+        s.ensure_dirs().expect("ensure_dirs после привязки");
+        assert!(s.log_dir().is_dir());
+        assert!(s.runs_dir().is_dir());
+        // Повторная привязка к тому же корню идемпотентна (профиль уже привязан):
+        s.bind_root(&root).expect("повторная привязка");
+        assert!(s.is_bound());
+    }
+
+    #[test]
+    fn bind_not_called_writes_nothing() {
+        // (б) «Отмена»: пока привязка НЕ вызвана, в каталоге профиля и в хранилище
+        // ничего не появляется. Непривязанный load + ensure_dirs покрыт раундом 1
+        // (missing_file_gives_defaults_and_nothing_is_written, ensure_dirs_refuses_when_unbound);
+        // этот тест пинит сценарий отмены: отказ пользователя = вызова bind_root нет —
+        // и тогда записи нет вовсе (ни .lock/.bak/.tmp, ни каталога хранилища).
+        let d = dir("bind-cancelled");
+        let file = d.join("settings.json");
+        let s = Settings::load(&file);
+        let root = d.join("storage");
+        assert!(!s.is_bound());
+        // Владелец нажал «Отмена»: bind_root не вызван — хранилище и профиль целы.
+        assert!(!file.exists(), "отмена: settings.json не создан");
+        assert!(!root.exists(), "отмена: каталог хранилища не создан");
+        assert!(
+            entry_names(&d).is_empty(),
+            "отмена: ни .lock, ни .bak, ни .tmp: {:?}",
+            entry_names(&d)
+        );
+        // Гейт раунда 1 по-прежнему закрывает записи до привязки:
+        let err = s.ensure_dirs().expect_err("непривязанный профиль — отказ");
+        assert!(matches!(err, SettingsError::Unbound { .. }), "{err}");
+        assert!(
+            entry_names(&d).is_empty(),
+            "после отказа — по-прежнему пусто"
+        );
+    }
+
+    #[test]
+    fn bind_root_rejects_relative_path() {
+        // (в1) Относительный путь — явная ошибка «что случилось + что сделать»;
+        // состояние не меняется (всё-или-ничего), на диск ничего не пишет.
+        let mut s = Settings::default();
+        let err = s
+            .bind_root(Path::new(r"relative\storage"))
+            .expect_err("относительный путь — отказ");
+        assert!(matches!(err, SettingsError::BindRoot { .. }), "{err}");
+        assert!(
+            err.to_string().contains("путь не абсолютный"),
+            "«что случилось»: {err}"
+        );
+        assert!(
+            err.to_string().contains("полным путём"),
+            "«что сделать»: {err}"
+        );
+        assert!(!s.is_bound(), "отказ не привязывает");
+        assert_eq!(s.ai_root, LEGACY_ROOT, "ai_root не изменён");
+        assert!(!Path::new("relative").exists(), "на диск ничего не создано");
+    }
+
+    #[test]
+    fn bind_root_rejects_unavailable_roots_without_partial_writes() {
+        // (в2) Недоступный/не-каталог корень — явная ошибка, без частичных записей.
+        // Способ проверки (Windows): атрибут «только чтение» записи НЕ блокирует — это
+        // не read-only в смысле ACL; устойчивые детерминированные кейсы: путь-под-файлом,
+        // путь, занятый файлом, и диск, которого нет на машине (буква ищется в рантайме —
+        // тест не зависит от набора дисков). ACL-проба write реализована (probe_writable),
+        // но юнит-тест на отказ ACL требует icacls/изменения прав — UNKNOWN (отчёт R2.1).
+        let d = dir("bind-unavailable");
+        // Путь-под-файлом: создать нельзя (создание — часть акта привязки).
+        let blocker = d.join("blocker.txt");
+        fs::write(&blocker, "чужой файл").expect("запись блока");
+        let under_file = blocker.join("sub");
+        let mut s = Settings::load(&d.join("settings.json"));
+        let err = s
+            .bind_root(&under_file)
+            .expect_err("путь под файлом — отказ");
+        assert!(matches!(err, SettingsError::BindRoot { .. }), "{err}");
+        assert_eq!(read(&blocker), "чужой файл", "файл-блокатор цел");
+        assert!(!under_file.exists(), "подпапка не создана");
+        assert!(!s.is_bound(), "отказ не привязывает");
+        // Путь, занятый файлом: каталог вместо файла — отказ.
+        let err = s
+            .bind_root(&blocker)
+            .expect_err("путь занят файлом — отказ");
+        assert!(matches!(err, SettingsError::BindRoot { .. }), "{err}");
+        assert!(err.to_string().contains("занят файлом"), "{err}");
+        assert_eq!(read(&blocker), "чужой файл", "файл не затёрт");
+        // Диска нет на машине: создание корня невозможно — явная ошибка.
+        let missing_drive = (b'C'..=b'Z')
+            .map(|c| c as char)
+            .find(|c| fs::metadata(format!("{c}:\\")).is_err());
+        let Some(drive) = missing_drive else {
+            panic!("на машине есть свободная буква диска (C..Z) для проверки");
+        };
+        let phantom = PathBuf::from(format!("{drive}:\\ais-bind-phantom-root"));
+        let err = s
+            .bind_root(&phantom)
+            .expect_err("несуществующий диск — отказ");
+        assert!(matches!(err, SettingsError::BindRoot { .. }), "{err}");
+        assert!(
+            err.to_string().contains("не удалось создать папку"),
+            "«что случилось»: {err}"
+        );
+        assert!(!s.is_bound(), "после трёх отказов привязки нет");
+        assert_eq!(s.ai_root, LEGACY_ROOT, "ai_root не изменился ни разу");
+        // Частичных записей нет: в каталоге профиля — только файл-блокатор.
+        assert_eq!(entry_names(&d), vec!["blocker.txt".to_string()]);
+    }
+
+    #[test]
+    fn bind_root_rolls_back_when_save_fails() {
+        // Всё-или-ничего (ROOT R2.1): сбой save при привязке откатывает ai_root/bound
+        // в памяти — привязка не совершена. Замок settings.json занят тем же процессом:
+        // pid_alive для своего PID всегда true (filelock.rs) — Busy детерминирован,
+        // tasklist не вызывается. Корень заранее существует — на диск ничего не пишется.
+        let d = dir("bind-save-fails");
+        let file = d.join("settings.json");
+        let root = d.join("storage");
+        fs::create_dir_all(&root).expect("корень");
+        let mut s = Settings::load(&file);
+        let lock = crate::filelock::FileLock::acquire(&file, &d.join("journal.log"))
+            .expect("замок захватывается");
+        let err = s
+            .bind_root(&root)
+            .expect_err("занятый замок — save не пройдёт");
+        assert!(matches!(err, SettingsError::Locked { .. }), "{err}");
+        assert!(!s.is_bound(), "откат: bound прежний (false)");
+        assert_eq!(s.ai_root, LEGACY_ROOT, "откат: ai_root прежний");
+        drop(lock);
+        assert_eq!(
+            entry_names(&d),
+            vec!["storage".to_string()],
+            "settings.json не создан; замок освобождён"
+        );
+    }
+
+    #[test]
+    fn bind_root_creates_lock_journal_under_root_on_stale_lock() {
+        // Исключение (AIS-10; ревью R2.1): рядом с профилем протухший/битый
+        // settings.json.lock — save под замком пишет журнал в <ai_root>\data\logs\filelock.log,
+        // а ai_root к моменту save уже НОВЫЙ корень: привязка СОЗДАЁТ data\logs под выбранным
+        // корнем. Это задокументированное исключение из «привязка не создаёт logs/runs/queue»
+        // (нормальный путь — только settings.json; запинен в
+        // bind_root_creates_nothing_beyond_profile_file). Перенос журнала от ai_root —
+        // отдельное решение владельца (AIS-10), в R2.1 не делался.
+        // Пустой lock-файл: read_holder → Ok(None) → stale-ветка acquire_inner (детерминировано,
+        // tasklist не вызывается).
+        let d = dir("bind-stale-lock");
+        let file = d.join("settings.json");
+        fs::write(d.join("settings.json.lock"), "").expect("пустой замок");
+        let mut s = Settings::load(&file); // файла нет: чистый старт, привязки нет
+        assert!(!s.is_bound());
+        let root = d.join("storage");
+        s.bind_root(&root)
+            .expect("привязка успешна, несмотря на протухший замок");
+        // ФАКТ-пин: журнал замка появился под НОВЫМ корнем (исключение):
+        let journal = root.join("data").join("logs").join("filelock.log");
+        assert!(
+            journal.is_file(),
+            "журнал замка под корнем: {}",
+            journal.display()
+        );
+        assert!(
+            read(&journal).contains("пересоздан протухший замок"),
+            "содержание журнала: {}",
+            read(&journal)
+        );
+        // Остальной пин привязки сохранён: профиль записан, bound=true:
+        assert!(s.is_bound());
+        assert_eq!(s.ai_root, root.to_string_lossy().into_owned());
+        assert!(file.exists(), "settings.json записан");
+        // Протухший замок пересоздан и освобождён (Drop FileLock):
+        assert!(!d.join("settings.json.lock").exists(), "замок освобождён");
+        // Прочего под корнем нет: только data\logs; runs/queue и подпапки раскладки
+        // привязка не создавала:
+        assert_eq!(entry_names(&root), vec!["data".to_string()]);
+        assert_eq!(entry_names(&root.join("data")), vec!["logs".to_string()]);
+    }
+
+    #[test]
+    fn bind_root_leaves_created_root_on_save_failure() {
+        // Намеренное исключение (ревью R2.1): созданный привязкой корень при сбое save
+        // НЕ удаляется — удаление рискованнее (гонка с владельцем/процессами), повторная
+        // привязка к созданной папке корректна. Память откатана (!is_bound, ai_root прежний),
+        // settings.json НЕ записан, но папка существует и пуста.
+        let d = dir("bind-created-root-remains");
+        let file = d.join("settings.json");
+        let root = d.join("storage"); // не существует — привязка должна его создать
+        assert!(!root.exists());
+        let mut s = Settings::load(&file);
+        let lock = crate::filelock::FileLock::acquire(&file, &d.join("journal.log"))
+            .expect("замок захватывается");
+        let err = s
+            .bind_root(&root)
+            .expect_err("занятый замок — save не пройдёт");
+        assert!(matches!(err, SettingsError::Locked { .. }), "{err}");
+        assert!(!s.is_bound(), "память откатана: bound прежний");
+        assert_eq!(s.ai_root, LEGACY_ROOT, "память откатана: ai_root прежний");
+        assert!(root.is_dir(), "созданный корень остаётся (намеренно)");
+        assert!(
+            entry_names(&root).is_empty(),
+            "корень пуст: внутри ничего не записано"
+        );
+        assert!(!file.exists(), "settings.json не записан");
+        drop(lock);
+        // Повторная привязка к созданному корню корректна (гейта на него нет):
+        s.bind_root(&root)
+            .expect("повторная привязка к созданному корню");
+        assert!(s.is_bound());
+        assert!(file.exists(), "повторная привязка записала settings.json");
+    }
+
+    #[test]
+    fn bind_root_preserves_foreign_files() {
+        // (г) Сохранность чужих файлов (контракт ROOT): привязка к корню с чужими
+        // файлами/папками не удаляет и не перезаписывает их. Проба записи — временный
+        // файл уникального имени (create_new), сразу удаляется; мусора в корне нет.
+        let d = dir("bind-foreign");
+        let root = d.join("storage");
+        fs::create_dir_all(root.join("keep-me")).expect("чужая папка");
+        let foreign = root.join("чужой.txt");
+        fs::write(&foreign, "важное содержимое").expect("чужой файл");
+        let mut s = Settings::load(&d.join("settings.json"));
+        s.bind_root(&root).expect("привязка к существующему корню");
+        assert_eq!(read(&foreign), "важное содержимое", "чужой файл цел");
+        assert!(root.join("keep-me").is_dir(), "чужая папка цела");
+        assert_eq!(
+            entry_names(&root),
+            vec!["keep-me".to_string(), "чужой.txt".to_string()],
+            "чужое не тронуто; probe-мусора нет"
+        );
+        assert!(s.is_bound());
+        assert_eq!(s.ai_root, root.to_string_lossy().into_owned());
+    }
+
+    #[test]
+    fn suggest_layout_is_pure_relative_paths() {
+        // (д) Предложение раскладки: четыре относительных пути из контракта ROOT
+        // (local-plan.md:37), отнесённые к корню; чистая функция — без I/O: ничего
+        // не создаётся и не проверяется на диске.
+        let chosen = std::env::temp_dir().join("ВыбранныйКорень");
+        let root = chosen.as_path();
+        let entries = suggest_layout(root);
+        assert_eq!(
+            entries.iter().map(|e| e.relative).collect::<Vec<_>>(),
+            vec![
+                r"AIS\modules",
+                r"AIS\models",
+                r"AIS\workflows",
+                r"AIS\cache"
+            ]
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| e.absolute.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                root.join(r"AIS\modules"),
+                root.join(r"AIS\models"),
+                root.join(r"AIS\workflows"),
+                root.join(r"AIS\cache"),
+            ]
+        );
+        // Константа — тот же состав и порядок (предложение не выдумет пятой папки):
+        assert_eq!(AIS_LAYOUT_DIRS.len(), entries.len());
+        // Чистота: после вызова на диске ничего не появляется (корень даже не требовал
+        // существовать — функция его не трогает).
+        assert!(!root.exists(), "suggest_layout не создаёт корень");
+    }
+
+    #[test]
+    fn bind_root_creates_nothing_beyond_profile_file() {
+        // (е) Отрицательный пин: привязка НЕ создаёт data\logs, data\runs, data\queue
+        // и подпапки раскладки — это отдельные явные шаги (ensure_dirs — раунд 1,
+        // создание подпапок — раунд 2.3 после подтверждения).
+        let d = dir("bind-minimal");
+        let file = d.join("settings.json");
+        let mut s = Settings::load(&file);
+        let root = d.join("storage");
+        s.bind_root(&root).expect("привязка");
+        // В корне — ровно созданная папка (пустая): ни подпапок раскладки, ни мусора.
+        assert_eq!(entry_names(&root), Vec::<String>::new());
+        for entry in suggest_layout(&root) {
+            assert!(
+                !entry.absolute.exists(),
+                "подпапка раскладки не создана привязкой: {}",
+                entry.absolute.display()
+            );
+        }
+        // В каталоге профиля — settings.json и выбранный корень (создан актом);
+        // ни .bak, ни .tmp, ни .lock, ни data\ с logs/runs/queue.
+        assert_eq!(
+            entry_names(&d),
+            vec!["settings.json".to_string(), "storage".to_string()],
+            "только файл профиля и выбранный корень; .bak/.tmp/.lock/data нет"
+        );
+        assert!(!root.join("data").exists(), "data\\ не создана привязкой");
+        // Каталоги logs/runs появятся только от явного ensure_dirs (гейт открыт):
+        s.ensure_dirs().expect("ensure_dirs");
+        assert!(s.log_dir().is_dir());
+        assert!(s.runs_dir().is_dir());
+    }
+
+    // ── ROOT R2.2: детект недоступности хранилища и переподключение ──
+    // Реальный ФС (идиома dir()); пропавший диск ищется в рантайме (буква C..Z,
+    // которой нет на машине — как в bind_root_rejects_unavailable_roots_without_partial_writes).
+    // Мок-тестов нет: сломать гейт bound или ветки metadata детекта — тест краснеет.
+
+    #[test]
+    fn storage_status_available_for_bound_profile_with_live_root() {
+        // (а) Привязанный профиль с доступным корнем → Available. Реальный сценарий:
+        // load читает settings.json с существующим AiRoot; детект — stat, без записи.
+        let d = dir("status-available");
+        let root = d.join("storage");
+        fs::create_dir_all(&root).expect("корень");
+        let file = d.join("settings.json");
+        fs::write(
+            &file,
+            format!(
+                r#"{{ "AiRoot": "{}" }}"#,
+                root.to_string_lossy().replace('\\', r"\\")
+            ),
+        )
+        .expect("запись конфига");
+        let s = Settings::load(&file);
+        assert!(s.is_bound(), "файл прочитан — профиль привязан");
+        assert_eq!(s.ai_root, root.to_string_lossy().into_owned());
+        assert_eq!(s.storage_status(), StorageStatus::Available);
+        assert_eq!(
+            s.reconnect_hint(),
+            None,
+            "доступное хранилище — подсказки нет"
+        );
+        // Тот же статус у профиля, привязанного в памяти (bind_root):
+        let mut s2 = Settings::load(&d.join("other.json"));
+        s2.bind_root(&root).expect("привязка");
+        assert_eq!(s2.storage_status(), StorageStatus::Available);
+    }
+
+    #[test]
+    fn storage_status_unavailable_when_root_lost() {
+        // (б) Корень на пропавшем диске / недоступном пути → Unavailable с причиной;
+        // привязка НЕ сломана (is_bound=true, ai_root прежний), записей детект не делает.
+        let d = dir("status-unavailable");
+        let file = d.join("settings.json");
+        let root = d.join("storage");
+        let mut s = Settings::load(&file);
+        s.bind_root(&root).expect("привязка");
+        assert_eq!(s.storage_status(), StorageStatus::Available);
+        // Корень пропал (смена буквы диска / удаление папки):
+        fs::remove_dir(&root).expect("корень удалён");
+        let root_str = root.to_string_lossy().into_owned();
+        match s.storage_status() {
+            StorageStatus::Unavailable { reason, hint } => {
+                assert!(reason.contains(&root_str), "путь в причине: {reason}");
+                assert!(!hint.is_empty(), "«что сделать» есть");
+            }
+            other => panic!("пропавший корень — Unavailable, получено: {other:?}"),
+        }
+        assert!(s.is_bound(), "привязка не сломана детектом");
+        assert_eq!(s.ai_root, root_str, "ai_root прежний");
+        // Буква диска пропала с машины (детерминированный поиск — как в R2.1):
+        let missing_drive = (b'C'..=b'Z')
+            .map(|c| c as char)
+            .find(|c| fs::metadata(format!("{c}:\\")).is_err());
+        let Some(drive) = missing_drive else {
+            panic!("на машине есть свободная буква диска (C..Z) для проверки");
+        };
+        s.ai_root = format!(r"{drive}:\ais-r22-phantom");
+        match s.storage_status() {
+            StorageStatus::Unavailable { reason, hint } => {
+                assert!(!reason.is_empty(), "причина есть: {reason}");
+                assert!(!hint.is_empty(), "«что сделать» есть: {hint}");
+            }
+            other => panic!("пропавший диск — Unavailable, получено: {other:?}"),
+        }
+        // Путь занят файлом:
+        let blocker = d.join("blocker.txt");
+        fs::write(&blocker, "чужой файл").expect("запись блока");
+        s.ai_root = blocker.to_string_lossy().into_owned();
+        match s.storage_status() {
+            StorageStatus::Unavailable { reason, .. } => {
+                assert!(reason.contains("занят файлом"), "причина: {reason}");
+            }
+            other => panic!("путь занят файлом — Unavailable, получено: {other:?}"),
+        }
+        // Записей детект не сделал: в каталоге профиля — файл профиля и блокатор.
+        assert_eq!(
+            entry_names(&d),
+            vec!["blocker.txt".to_string(), "settings.json".to_string()],
+            "детект read-only: новых записей нет"
+        );
+    }
+
+    #[test]
+    fn storage_status_unbound_is_distinct_from_unavailable() {
+        // (в) Непривязанный профиль → Unbound — НЕ путать с Unavailable: у Unbound
+        // хранилище не «пропало», его ещё не выбрали. Чистый старт раунда 1.
+        let d = dir("status-unbound");
+        let file = d.join("settings.json"); // файла нет — чистый старт
+        let s = Settings::load(&file);
+        assert!(!s.is_bound(), "файла нет — привязки нет");
+        assert_eq!(s.storage_status(), StorageStatus::Unbound);
+        assert_eq!(
+            s.reconnect_hint(),
+            None,
+            "Unbound — не переподключение, а первый выбор папки"
+        );
+        // Гейт раунда 1 по-прежнему закрывает записи до привязки:
+        let err = s.ensure_dirs().expect_err("непривязанный профиль — отказ");
+        assert!(matches!(err, SettingsError::Unbound { .. }), "{err}");
+    }
+
+    #[test]
+    fn reconnect_bind_root_after_unavailable_storage() {
+        // (г) Переподключение: bind_root поверх «привязан-но-недоступен» профиля —
+        // после Unavailable повторная привязка корректна, состояние чистое.
+        let d = dir("status-reconnect");
+        let file = d.join("settings.json");
+        let old_root = d.join("old-storage");
+        let mut s = Settings::load(&file);
+        s.bind_root(&old_root).expect("первая привязка");
+        fs::remove_dir(&old_root).expect("старый корень пропал");
+        assert!(
+            matches!(s.storage_status(), StorageStatus::Unavailable { .. }),
+            "хранилище пропало — Unavailable"
+        );
+        // Переподключение на новом корне:
+        let new_root = d.join("new-storage");
+        s.bind_root(&new_root).expect("переподключение");
+        assert!(s.is_bound(), "профиль остаётся привязанным");
+        assert_eq!(s.ai_root, new_root.to_string_lossy().into_owned());
+        assert_eq!(s.storage_status(), StorageStatus::Available);
+        assert!(file.exists(), "settings.json записан переподключением");
+        // Второй load читает профиль с НОВЫМ корнем (переподключение переживает
+        // перезапуск — на диске именно новый AiRoot):
+        let s2 = Settings::load(&file);
+        assert!(s2.is_bound());
+        assert_eq!(s2.ai_root, new_root.to_string_lossy().into_owned());
+        assert_eq!(s2.storage_status(), StorageStatus::Available);
+    }
+
+    #[test]
+    fn storage_status_detects_without_writes() {
+        // (д) Отрицательный пин: детект сам по себе ничего не создаёт — ни в
+        // каталоге профиля, ни в корне. Снимок записей до/после storage_status и
+        // reconnect_hint на всех трёх состояниях.
+        let d = dir("status-no-writes");
+        let file = d.join("settings.json");
+        let root = d.join("storage");
+        let mut s = Settings::load(&file);
+        // Unbound:
+        let before = entry_names(&d);
+        assert_eq!(s.storage_status(), StorageStatus::Unbound);
+        assert_eq!(s.reconnect_hint(), None);
+        assert_eq!(entry_names(&d), before, "Unbound-детект без записи");
+        // Available:
+        s.bind_root(&root).expect("привязка");
+        let before = entry_names(&d);
+        assert_eq!(s.storage_status(), StorageStatus::Available);
+        assert_eq!(s.reconnect_hint(), None);
+        assert_eq!(entry_names(&d), before, "Available-детект без записи");
+        let before_root = entry_names(&root);
+        assert_eq!(s.storage_status(), StorageStatus::Available);
+        assert_eq!(entry_names(&root), before_root, "корень не мутирован");
+        // Unavailable:
+        fs::remove_dir(&root).expect("корень пропал");
+        let before_unavail = entry_names(&d); // снимок ПОСЛЕ удаления корня
+        assert!(matches!(
+            s.storage_status(),
+            StorageStatus::Unavailable { .. }
+        ));
+        assert!(s.reconnect_hint().is_some());
+        assert_eq!(
+            entry_names(&d),
+            before_unavail,
+            "Unavailable-детект без записи"
+        );
+    }
+
+    // ── ROOT R2.4: детект портативного режима (маркер portable.txt) ──
+
+    #[test]
+    fn portable_marker_position_is_exe_dir() {
+        // Положение маркера — каталог exe (мастер-промт:162 «рядом с exe, как у
+        // StreamTube», приёмка :275 «копия exe в чистую папку + portable.txt»).
+        // Идиома exe→родитель (settings.json) — НЕ положение маркера: маркер в
+        // родителе каталога exe режим НЕ активирует.
+        let d = dir("portable-position");
+        let app = d.join("app");
+        let exe_dir = app.join("bin");
+        fs::create_dir_all(&exe_dir).expect("каталоги app и bin");
+        // Маркер в каталоге exe — режим активирован.
+        fs::write(exe_dir.join(PORTABLE_MARKER), "").expect("маркер");
+        assert!(portable_marker_present(&exe_dir));
+        // Маркер в РОДИТЕЛЕ каталога exe (app\) — не активация: положение — exe_dir.
+        fs::remove_file(exe_dir.join(PORTABLE_MARKER)).expect("маркер снят");
+        fs::write(app.join(PORTABLE_MARKER), "").expect("маркер в родителе");
+        assert!(
+            !portable_marker_present(&exe_dir),
+            "маркер в родителе каталога exe режим не активирует"
+        );
+        // Каталог с именем маркера маркером НЕ считается (is_file, не exists).
+        fs::remove_file(app.join(PORTABLE_MARKER)).expect("маркер в родителе снят");
+        fs::create_dir(exe_dir.join(PORTABLE_MARKER)).expect("каталог-маркер");
+        assert!(
+            !portable_marker_present(&exe_dir),
+            "каталог с именем маркера — не маркер"
+        );
+    }
+
+    #[test]
+    fn portable_mode_not_inferred_from_data_dir() {
+        // Пин решения владельца 2026-12-05: «из существования data\ режим НЕ
+        // выводить». data\ есть, маркера нет — НЕ портативный; маркер есть,
+        // data\ нет — портативный (детект data\ не требует и не создаёт).
+        let d = dir("portable-not-inferred");
+        let exe_dir = d.join("bin");
+        fs::create_dir_all(exe_dir.join("data")).expect("data\\ рядом с exe");
+        assert!(
+            !portable_marker_present(&exe_dir),
+            "data\\ существует, маркера нет — режим НЕ выводится из data\\"
+        );
+        let clean = d.join("clean");
+        fs::create_dir_all(&clean).expect("каталог без data");
+        fs::write(clean.join(PORTABLE_MARKER), "").expect("маркер");
+        assert!(
+            portable_marker_present(&clean),
+            "маркер есть, data\\ нет — портативный"
+        );
+        assert!(
+            !clean.join("data").exists(),
+            "детект не создаёт data\\ (read-only)"
+        );
+    }
+
+    #[test]
+    fn storage_move_rehearsal_renames_root_and_rebinds() {
+        // ROOT R2.4 — репетиция переноса хранилища (контракт ROOT: «проверить
+        // ... перенос ... на временных корнях»). Способ симуляции: fs::rename
+        // корня X в X2 внутри ОДНОГО temp-каталога — один том (Windows: rename
+        // каталога на том же томе атомарен, данные НЕ копируются: честная
+        // имитация «папку перенесли»). Копирование+удаление и переименование
+        // родительского каталога — запасные способы, не понадобились (том один,
+        // rename внутри temp устойчив).
+        let d = dir("move-rehearsal");
+        let profile = d.join("settings.json");
+        let root = d.join("storage");
+        let moved = d.join("storage-moved");
+        fs::write(d.join("foreign.txt"), "чужой файл").expect("чужой файл");
+        let mut s = Settings::load(&profile);
+        s.bind_root(&root).expect("привязка корня X");
+        // Данные под корнем: recipes.json + projects.json — файлы, которые
+        // фасад читает из data_dir (studio-api, ReadFacade::open).
+        let data = root.join("data");
+        fs::create_dir_all(&data).expect("data");
+        fs::write(
+            data.join("recipes.json"),
+            r#"[{ "key": "photo", "title": "Фото", "kind": "Images", "engine": "comfy" }]"#,
+        )
+        .expect("recipes.json");
+        fs::write(
+            data.join("projects.json"),
+            r#"{ "active": "alpha", "projects": [{ "id": "alpha", "name": "Альфа" }] }"#,
+        )
+        .expect("projects.json");
+        // ПЕРЕНОС: корень X переименован в X2 на том же томе.
+        fs::rename(&root, &moved).expect("перенос корня (rename на том же томе)");
+        // Старый путь пропал → Unavailable (R2.2); привязка не сломана.
+        assert!(
+            matches!(s.storage_status(), StorageStatus::Unavailable { .. }),
+            "старый путь X пропал — Unavailable"
+        );
+        assert!(s.is_bound(), "привязка не сломана переносом");
+        assert_eq!(
+            s.ai_root,
+            root.to_string_lossy().into_owned(),
+            "ai_root прежний (изменение — только явным bind_root)"
+        );
+        // Переподключение: bind_root на новом корне (семантика R2.1/R2.2).
+        s.bind_root(&moved).expect("переподключение к X2");
+        assert!(s.is_bound(), "профиль остаётся привязанным");
+        assert_eq!(s.ai_root, moved.to_string_lossy().into_owned());
+        assert_eq!(s.storage_status(), StorageStatus::Available);
+        // Данные читаются из НОВОГО корня: data_dir — X2\data, файлы на месте,
+        // парсятся доменом (рецепты + реестр проектов).
+        assert_eq!(s.data_dir(), moved.join("data"));
+        let recipes: Vec<crate::recipe::Recipe> =
+            json5::from_str(&read(&moved.join("data").join("recipes.json")))
+                .expect("recipes.json разбирается из нового корня");
+        assert_eq!(recipes.len(), 1);
+        assert_eq!(recipes[0].key, "photo");
+        let reg = crate::projects::parse_registry(&read(&moved.join("data").join("projects.json")))
+            .expect("projects.json разбирается из нового корня");
+        assert_eq!(crate::projects::active_id(&reg), "alpha");
+        assert_eq!(reg.projects.len(), 1);
+        assert_eq!(reg.projects[0].name, "Альфа");
+        // Перенос сохранил данные и чужие файлы; старый путь X пропал.
+        assert_eq!(
+            read(&d.join("foreign.txt")),
+            "чужой файл",
+            "чужие файлы в родителе целы"
+        );
+        assert!(!root.exists(), "старый путь X пропал");
+        // Профиль на диске — новый AiRoot: перенос переживает перезапуск.
+        let s2 = Settings::load(&profile);
+        assert!(s2.is_bound());
+        assert_eq!(s2.ai_root, moved.to_string_lossy().into_owned());
+        assert_eq!(s2.storage_status(), StorageStatus::Available);
     }
 }

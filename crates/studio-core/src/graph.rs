@@ -215,7 +215,7 @@ pub fn build(
                 inp.insert(
                     "type".to_string(),
                     Value::String(if is_widget {
-                        type_name.clone()
+                        type_name
                     } else {
                         output_type(object_info, api, &node_text(&pair[0]), slot)
                     }),

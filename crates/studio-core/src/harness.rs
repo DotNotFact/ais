@@ -190,6 +190,6 @@ mod tests {
     fn empty_manifest_is_a_valid_empty_zip() {
         let bytes = zip_store(&[]).expect("пустой архив");
         assert_eq!(bytes.len(), 22, "только end-of-central-directory");
-        assert!(unzip(&bytes).is_empty());
+        assert!(unzip(&bytes).is_empty(), "пустой архив: извлечение пусто");
     }
 }

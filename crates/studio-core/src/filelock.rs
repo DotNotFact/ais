@@ -1,7 +1,7 @@
 //! Файловый замок записи состояния — `queue.json`/`settings.json` (AIS-10, plans/08 шаг 1).
 //!
 //! Один владелец состояния: у каждого файла состояния — ОДИН процесс-владелец и межпроцессный
-//! замок (`personal-wiki rules\state-owner.md`). Замок — lock-файл рядом с целью
+//! замок (правило state-owner). Замок — lock-файл рядом с целью
 //! (`<file>.lock`): PID владельца и время захвата; создание — `create_new`
 //! (std-эквивалент `O_EXCL`).
 //!
@@ -249,19 +249,33 @@ fn io_error(path: &Path, e: &io::Error) -> LockError {
 /// Жив ли процесс `pid`: `tasklist /FI "PID eq N" /NH` (без новых зависимостей).
 ///
 /// Живой: строка с образом и PID; мёртвый: «No tasks are running…» — локализация не
-/// важна, ищем PID как отдельный токен. Ошибку запуска tasklist считаем «жив»
+/// важна, ищем PID как отдельный токен. При отказе `tasklist` сохраняем замок
 /// (fail-closed: явный Busy безопаснее кражи замка у живого держателя).
 fn pid_alive(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
     match std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
         .output()
     {
         Err(_) => true,
-        Ok(out) => {
-            let text = String::from_utf8_lossy(&out.stdout);
-            text.split_whitespace().any(|tok| tok == pid.to_string())
-        }
+        Ok(out) => retain_lock(
+            pid,
+            out.status.success() && out.stderr.is_empty(),
+            &out.stdout,
+        ),
     }
+}
+
+fn retain_lock(pid: u32, success: bool, stdout: &[u8]) -> bool {
+    if !success || stdout.trim_ascii().is_empty() {
+        return true;
+    }
+    let expected = pid.to_string();
+    String::from_utf8_lossy(stdout)
+        .split_whitespace()
+        .any(|tok| tok == expected)
 }
 
 /// Текущее время в ISO UTC (`2026-12-15T16:00:00Z`).
@@ -298,4 +312,17 @@ const fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retain_lock;
+
+    #[test]
+    fn uncertain_pid_probe_never_unlocks_another_writer() {
+        assert!(retain_lock(42, false, b"access denied"));
+        assert!(retain_lock(42, true, b" \r\n"));
+        assert!(retain_lock(42, true, b"ais.exe   42  Console"));
+        assert!(!retain_lock(42, true, b"INFO: No tasks are running."));
+    }
 }

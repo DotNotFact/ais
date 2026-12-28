@@ -1,4 +1,4 @@
-//! studio-core — чистый домен AI Studio: recipes, settings, projects,
+//! studio-core — чистый домен AIS: recipes, settings, projects,
 //! песочница (`InProject`), лицензии (`LicenseOk`), модели.
 //!
 //! Без I/O кроме settings; без зависимостей от соседних крейтов.
@@ -31,6 +31,7 @@
 
 pub mod budget;
 pub mod build_job;
+pub mod custom_graph;
 pub mod dict;
 pub mod filelock;
 pub mod graph;

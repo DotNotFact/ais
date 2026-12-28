@@ -838,9 +838,9 @@ pub fn parse_script(
             // Второй ответ: голос остаётся, на экране — заголовок сцены (Lesson.cs:280-282).
             let mut title_scene = Map::new();
             title_scene.insert("type".to_string(), Value::String("title".to_string()));
-            title_scene.insert("voice".to_string(), Value::String(voice.clone()));
+            title_scene.insert("voice".to_string(), Value::String(voice));
             title_scene.insert("caption".to_string(), Value::String(caption.clone()));
-            title_scene.insert("title".to_string(), Value::String(caption.clone()));
+            title_scene.insert("title".to_string(), Value::String(caption));
             sc = title_scene;
             warn.push(format!("сцена {idx}: {bad_text} — показан заголовок"));
         }

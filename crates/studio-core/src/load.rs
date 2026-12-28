@@ -206,7 +206,10 @@ mod tests {
         );
         // Плагин-поле не из JSON (базовый рецепт).
         assert_eq!(r3d.plugin_dir, None);
-        assert!(r3d.problems.is_empty());
+        assert!(
+            r3d.problems.is_empty(),
+            "рецепт без plugin-полей: проблем нет"
+        );
     }
 
     #[test]
@@ -270,7 +273,10 @@ mod tests {
 
         let reported = load_recipes(r#"[ { "uses": [] }, { "takes": "x" } ]"#);
         // "takes": "x" ломает whole-parse → поштучно: #1 — нет key; #2 — ошибка типа.
-        assert!(reported.recipes.is_empty());
+        assert!(
+            reported.recipes.is_empty(),
+            "оба рецепта сломаны: recipes пусто"
+        );
         assert_eq!(reported.broken.len(), 2);
         assert_eq!(reported.broken[0].what, "рецепт #1");
         assert_eq!(reported.broken[0].why, "нет key — пропущен");
@@ -294,7 +300,7 @@ mod tests {
     fn not_an_array_reported() {
         // C#: JsonNode.Parse(text) is not JsonArray → «это не массив рецептов…» (Recipes.cs:100).
         let loaded = load_recipes(r#"{"key": "photo"}"#);
-        assert!(loaded.recipes.is_empty());
+        assert!(loaded.recipes.is_empty(), "не массив: recipes пусто");
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].what, "recipes.json");
         assert_eq!(
@@ -307,7 +313,7 @@ mod tests {
     fn wholly_broken_file_reported() {
         // C#: JsonNode.Parse падает → «файл битый целиком и поштучно не разобрался» (Recipes.cs:102).
         let loaded = load_recipes("this is not json at all {{{");
-        assert!(loaded.recipes.is_empty());
+        assert!(loaded.recipes.is_empty(), "битый файл: recipes пусто");
         assert_eq!(loaded.broken.len(), 1);
         assert_eq!(loaded.broken[0].what, "recipes.json");
         assert!(
@@ -323,8 +329,8 @@ mod tests {
     fn empty_text_no_recipes_no_broken() {
         // C#: text.Length > 0 (Recipes.cs:84) — пустой файл → пустой список, без broken.
         let loaded = load_recipes("");
-        assert!(loaded.recipes.is_empty());
-        assert!(loaded.broken.is_empty());
+        assert!(loaded.recipes.is_empty(), "пустой текст: recipes пусто");
+        assert!(loaded.broken.is_empty(), "пустой текст: broken пусто");
     }
 
     #[test]

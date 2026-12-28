@@ -87,7 +87,7 @@ mod tests {
         assert_eq!(r.version, "1.0");
         // plugin_dir/problems выставляет вызывающая сторона (обход диска / Check — 3.2+).
         assert_eq!(r.plugin_dir, None);
-        assert!(r.problems.is_empty());
+        assert!(r.problems.is_empty(), "валидный манифест: проблем нет");
     }
 
     #[test]
@@ -146,7 +146,7 @@ mod tests {
     fn broken_json_is_rejection() {
         // C#: исключение десериализации → Broken (id, ex.Message) (Recipes.cs:147).
         let e = validate_plugin_manifest("p", "{not json", &[]).unwrap_err();
-        assert!(!e.to_string().is_empty());
+        assert!(!e.to_string().is_empty(), "отказ без пустого описания");
         assert!(matches!(e, PluginRejection::Parse(_)));
     }
 }

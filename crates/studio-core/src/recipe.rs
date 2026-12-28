@@ -306,8 +306,8 @@ mod tests {
             r.image_ask,
             "Оживить картинку? Перетащи файл в окно или вставь путь (Enter — видео с нуля):"
         );
-        assert!(r.steps.is_empty());
-        assert!(r.uses.is_empty());
+        assert!(r.steps.is_empty(), "у рецепта нет шагов");
+        assert!(r.uses.is_empty(), "у рецепта нет uses");
         assert_eq!(r.takes, 0);
         assert!(!r.batch);
         assert!(!r.image_required);

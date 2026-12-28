@@ -810,7 +810,7 @@ mod tests {
         assert!(!g.brand);
         assert_eq!(g.brand_brief_file, "");
         assert_eq!(g.brand_gen_file, "");
-        assert!(g.topic_match.is_empty());
+        assert!(g.topic_match.is_empty(), "seed-проект: topic_match пусто");
         assert_eq!(g.lesson_video_dir, "");
 
         // brand-проект seed: бренд, topicMatch по id.
@@ -900,7 +900,10 @@ mod tests {
         let p = &partial.projects[0];
         assert_eq!(p.name, "");
         assert!(!p.brand);
-        assert!(p.topic_match.is_empty());
+        assert!(
+            p.topic_match.is_empty(),
+            "частичная запись: topic_match пусто"
+        );
 
         // Неизвестные поля игнорируются (как System.Text.Json; отклонение 5 — теряются).
         let extra =
@@ -944,7 +947,7 @@ mod tests {
         // C# File.ReadAllText снимает BOM (урок 3.4: serde — нет, снимаем явно).
         let with_bom = format!("\u{FEFF}{}", r#"{"active":"general","projects":[]}"#);
         let reg = parse_registry(&with_bom).expect("BOM снимается");
-        assert!(reg.projects.is_empty());
+        assert!(reg.projects.is_empty(), "пустой список: BOM снят");
     }
 
     #[test]
@@ -1086,7 +1089,7 @@ mod tests {
         let empty = ProjectRegistry::default();
         let st = state(&empty);
         assert_eq!(st.active, "general");
-        assert!(st.projects.is_empty());
+        assert!(st.projects.is_empty(), "дефолтный реестр: проектов нет");
     }
 
     #[test]

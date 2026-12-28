@@ -226,12 +226,12 @@ mod tests {
         let mixed = parse_cases("[{\"id\":\"x\"}, 42, \"строка\"]");
         assert_eq!(mixed.len(), 1, "только объекты: {mixed:?}");
         assert_eq!(mixed[0]["id"], "x");
-        assert!(parse_cases("{битый").is_empty());
+        assert!(parse_cases("{битый").is_empty(), "битый JSON: кейсов нет");
         assert!(
             parse_cases("{\"id\":\"x\"}").is_empty(),
             "не массив — пусто"
         );
-        assert!(parse_cases("").is_empty());
+        assert!(parse_cases("").is_empty(), "пустая строка: кейсов нет");
     }
 
     #[test]
