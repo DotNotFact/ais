@@ -1,0 +1,22 @@
+[package]
+name = "studio-market"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "AIS 2.0: каталог плагинов, проверки лицензий/конфликтов/версий, пайплайн установки"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# PACK.1 (H-план, строка PACK): формат каталога + загрузчик/валидатор.
+# Граница крейта (AGENTS.md корня): market → core. Внешние крейты уже в lock
+# workspace (фаза 3.1 studio-core: serde, serde_json, thiserror, regex) — новых
+# внешних зависимостей нет, поверхность cargo-deny не растёт (docs/deferred.md).
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+studio-core = { path = "../studio-core" }
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "studio-installer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "AIS 2.0: очередь загрузок, проверка SHA-256/размера, распаковка и размещение"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# PHOTO.1 (H-план, строка PHOTO): ядро установки — разрешение зависимостей фото,
+# план состава+объёма, выборка в partial, проверка SHA-256+размера, атомарное
+# размещение. Граница крейта (AGENTS.md корня; docs/dep-graph.md): installer → core.
+# Внешние крейты уже в lock workspace (studio-core: serde, serde_json, thiserror,
+# sha2) — новых внешних зависимостей нет, поверхность cargo-deny не растёт
+# (прецедент PACK.1 — studio-market/Cargo.toml).
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+studio-core = { path = "../studio-core" }
+
+[lints]
+workspace = true
