@@ -1,11 +1,11 @@
-# ARCHITECTURE.md — архитектура studio-rs (каркас фазы 0)
+# Архитектура AIS
 
 Полная спецификация — мастер-промт `<architecture>`; здесь — зафиксированный каркас,
 от которого отталкиваются фазы 2+.
 
 ## Расположение
-Отдельный workspace `D:\AI\studio-rs\` (корень `D:\AI` смешивает движки ~145 ГБ, исходники,
-доки и вывод — `<folder_audit>`). Движки остаются на месте и не трогаются (правило 2).
+Корень Cargo определяется по `Cargo.toml` проекта. Данные и движки остаются в настроенном
+`AiRoot`. Сборка и запуск из другой папки описаны в [README](../README.md).
 
 ## Граф крейтов (ацикличен; rust-reviewer сверяет `cargo tree`)
 ```
@@ -16,8 +16,24 @@ studio-media  → core+proc — адаптеры движков, VRAM-мутек
 studio-api    → core+queue+media — HTTP 127.0.0.1, MCP, ACP
 studio-theme  — только gpui: токены, палитры, примитивы (без бизнес-логики)
 studio-ui     → core+theme+api — GPUI-воркспейсы (модели чтения)
-studio-cli    → все — бинарь aistudio-rs (make|ps|selftest|mcp|ui)
+studio-cli    → все — бинарь ais (selftest|make|mcp|acp|ui|ps|free|stop|plugins|lab|ask|harness|models|motion-check|motion-plan; полный список — `ais` без аргументов)
 ```
+
+### Крейты AIS 2.0 (скелеты, фаза 0.7–0.8)
+
+Шесть крейтов созданы пустыми (тикеты 0.7–0.8 плана `docs/AIS-2.0-IMPLEMENTATION-PLAN-2.0.md`),
+без зависимостей; границы появятся в фазах 2–8:
+
+```
+studio-store     → core (позже) — экспорт/импорт job-bundle (.ais-bundle), стерилизатор
+studio-market    → core+installer (позже) — каталог плагинов, проверки, пайплайн установки
+studio-brief     → core+crypto (позже) — переписчик промптов, схема брифа, гейт лени
+studio-calc      → core+media (позже) — инвентарь железа, VRAM-модель, рекомендации
+studio-installer → core (позже) — очередь загрузок, SHA-256, распаковка и размещение
+studio-crypto    → core (позже) — целостность встроенных правил (ed25519-индекс)
+```
+
+Запрещённые зависимости для всех шести: `studio-ui`, `studio-api`, `studio-cli`.
 
 UI-слой: `studio-ui` — оболочка на `gpui-kit` (версия закреплена точно в
 `[workspace.dependencies]`, D-P6-1: 0.12+ зовёт нестабильный `str::trim_prefix` и не собирается
@@ -41,10 +57,10 @@ UI-слой: `studio-ui` — оболочка на `gpui-kit` (версия за
 | HTTP | `studio-api::http` + `::endpoints` | рукописный HTTP/1.1, `127.0.0.1:<DaemonPort>` | 10 GET + 4 POST (`/api/run`, `/api/queue/cancel`, `/api/queue/bulk`, `/api/bye`) |
 | MCP | `studio-api::mcp` | stdio, JSON-RPC 2.0 (построчно) | инструменты `generate`, `queue_status`, `cancel`, `repo_snapshot`, `verify` |
 | ACP | `studio-api::acp` | stdio, ACP v1 (студия = агент) | `initialize`, `session/new`, `session/prompt`, `session/cancel` |
-| CLI | `studio-cli` | HTTP к демону | `make`, `selftest`, `mcp`, `acp`, `--no-window` |
+| CLI | `studio-cli` | HTTP к демону (stdio для `mcp`/`acp`) | команды — `ais` без аргументов (`USAGE`), в т.ч. `make`, `selftest`, `mcp`, `acp`, `ui`; флаг `--no-window` — демон |
 
 Путь клиента: `repo_snapshot` (или `/api/health`) → задача (`generate` / `session/prompt` /
-`POST /api/run`) → `queue_status`/`/api/queue` → файл в `D:\AI\output\<Kind>\<тема>\`.
+`POST /api/run`) → `queue_status`/`/api/queue` → файл в `<AiRoot>/output/<Kind>/<тема>/`.
 ▶ нажимает владелец: `session/prompt` отвечает `end_turn` сразу после постановки в очередь.
 Эндпоинтов и инструментов start/pause/resume/stop нет (правило 4), песочница проверяется
 в `BuildJob` (общая для всех входов).
@@ -54,11 +70,9 @@ UI-слой: `studio-ui` — оболочка на `gpui-kit` (версия за
 журналы `logs/audit.jsonl` и `logs/incidents.jsonl`. Все числа — из `Settings` (D-P7-8).
 
 ## Данные и портативность
-- Настройки/очередь/логи: `%APPDATA%\ai-studio-rs\` по умолчанию; портативный режим —
-  маркер `portable.txt` рядом с exe (или флаг CLI), тогда `data\` рядом с exe.
-- recipes/workflows/prompts: сначала читаются из `D:\AI\app\` (совместимость); миграция —
-  `tools/migrate_recipes.ps1` + запись в decisions.md.
-- Вывод — только `D:\AI\output\<Kind>\<тема>\`; путь из настроек.
+- Общий путь настроек для CLI и окна определяет `studio_api::read::default_settings_path`.
+- `Settings::data_dir` задаёт `<AiRoot>/data`. В нём находятся очередь, логи и запуски.
+- Вывод — только `<AiRoot>/output/<Kind>/<тема>`. Переименование проекта не меняет каталоги движков.
 - Fira Code вшивается как asset; лицензия OFL-1.1 прикладывается.
 
 ## Слои (по порядку работы, order_of_work)
