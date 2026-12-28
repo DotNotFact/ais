@@ -59,7 +59,10 @@ mod tests {
     fn no_snapshot_is_no_data() {
         let facade = fixture("nodata");
         assert_eq!(state(&facade), HealthState::NoData);
-        assert!(facade.health_indicators().is_empty());
+        assert!(
+            facade.health_indicators().is_empty(),
+            "нет снимка: индикаторов нет"
+        );
     }
 
     #[test]

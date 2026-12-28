@@ -17,18 +17,23 @@
 //! `ais ui` (studio-cli, D-P6-5). Оба зовут [`run`] — код окна один.
 
 mod app;
+mod startup;
+pub use startup::show_startup_error;
 
 pub mod ask;
 pub mod chrome;
 pub mod command;
 pub mod create;
+mod custom_photo;
 pub mod health;
 pub mod interview;
 pub mod layout;
 pub mod loader;
+pub mod photo_install;
 pub mod queue;
 pub mod results;
 pub mod settings;
+pub mod storage_gate;
 pub mod wishlist_view;
 
 pub use app::{RunError, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, run, run_with_facade};
@@ -50,6 +55,10 @@ use gpui_kit::{
     rgb,
 };
 use studio_api::{KnownQueueStatus, QueueRow, QueueStatus, ReadFacade};
+use studio_installer::install::{InstallRequest, install_kit};
+use studio_installer::place::InstallDirs;
+use studio_installer::plan::{CatalogData, InstallPlan};
+use studio_installer::{CancelFlag, LocalSource};
 use studio_theme::{Palette, Status, Theme, tokens};
 
 use chrome::Icon;
@@ -227,7 +236,7 @@ pub fn clean_title(title: &str) -> String {
 }
 
 /// Местное время `HH:MM:SS` для ридаута инспектора. Windows — `GetLocalTime`
-/// (приложение целевое под Windows, `studio-rs/AGENTS.md`); прочее — UTC.
+/// (приложение целевое под Windows, корневой `AGENTS.md`); прочее — UTC.
 #[must_use]
 pub fn local_time_hms() -> String {
     #[cfg(windows)]
@@ -309,6 +318,8 @@ pub struct Shell {
     /// из фасада в месте рендера (инспектор).
     selected_project: SharedString,
     selected_recipe: SharedString,
+    ad_voice: bool,
+    ad_song: bool,
     create_status: SharedString,
     /// Статус последнего решения по pending-ask (A2-UI).
     ask_status: SharedString,
@@ -333,6 +344,9 @@ pub struct Shell {
     /// следующем запуске (правило state-owner).
     interview_active: bool,
     queue_status: SharedString,
+    worker_start: storage_gate::WorkerStart,
+    // Конструктор Shell также используют изолированные превью и тесты без HTTP.
+    desktop_api: bool,
     /// Статус экрана «Результаты» (reveal/open папки файла; ошибка — дословно).
     results_status: SharedString,
     /// Выбранная строка очереди (master–detail): id задачи.
@@ -366,6 +380,27 @@ pub struct Shell {
     settings_count_input: Entity<InputState>,
     settings_rewrite_input: Entity<InputState>,
     settings_status: SharedString,
+    /// Экран выбора хранилища (ROOT R2.3): шаг (выбор/предложение раскладки),
+    /// ввод пути и статус-строка (отказ привязки — дословно из ядра).
+    storage_step: storage_gate::Step,
+    storage_path_input: Entity<InputState>,
+    storage_message: SharedString,
+    /// Панель установки фото-комплекта (PHOTO.2): выбранный комплект (id),
+    /// ввод папки источника, каталог (проецируется один раз при открытии —
+    /// образец `docs_init`), план состава, состояние и результат. Текст —
+    /// [`photo_install`] (чистый модуль: честные «неизвестно»/«хеш не проверен»).
+    custom_photo: custom_photo::Form,
+    photo_kit: Option<String>,
+    photo_source_input: Entity<InputState>,
+    photo_catalog: Option<CatalogData>,
+    photo_catalog_error: SharedString,
+    photo_plan: Option<InstallPlan>,
+    photo_phase: photo_install::Phase,
+    photo_status: SharedString,
+    /// Прогресс хука `on_chunk` (additive PHOTO.2): смещение ПОСЛЕДНЕЙ выборки
+    /// в байтах (хук вызывается на каждом блоке; смещение каждого компонента
+    /// начинается с нуля — подпись честна, [`photo_install::progress_text`]).
+    photo_bytes: u64,
     /// «Документы»: список `docs\*.md`, выбранный документ и его текст.
     docs_list: Vec<String>,
     docs_selected: Option<String>,
@@ -467,23 +502,7 @@ impl Shell {
             }
         })
         .detach();
-        // Стартовый тост: инциденты из прошлых запусков видны сразу, а не только в health.
-        let (incidents_total, toast) = incidents_toast(&facade);
-        let harness_skills = facade.harness_skills().unwrap_or_default();
-        // «Документы»: список и первый документ читаются один раз при открытии.
-        let (docs_list, docs_first, docs_text) = docs_init(&facade);
-        // Прерванный диалог-интервью восстанавливается при старте (правило
-        // «состояние живёт в файлах», state-owner): режим/индекс/ответы из
-        // `data\interview.json`; битый файл — дефолт (диалог закрыт).
-        let interview_state = facade.interview_state().unwrap_or_default();
-        let interview_active = interview_state.open;
-        let interview_index = interview_state.index;
-        let interview_answers = interview_state.answers;
-        let harness_mode = HARNESS_MODES
-            .iter()
-            .position(|(_, kind)| *kind == interview_state.mode)
-            .unwrap_or(0);
-        let shell = Self {
+        let mut shell = Self {
             tab: Tab::ALL[0],
             theme: tokens::THEME_DEFAULT,
             facade,
@@ -498,36 +517,36 @@ impl Shell {
             param_inputs,
             selected_project: SharedString::from(selected_project),
             selected_recipe: SharedString::from(selected_recipe),
+            ad_voice: false,
+            ad_song: false,
             create_status: SharedString::new(""),
             ask_status: SharedString::new(""),
-            harness_skills,
+            harness_skills: Vec::new(),
             harness_selected: Vec::new(),
             harness_files: Vec::new(),
             harness_dir_input: cx.new(|cx| InputState::new(window, cx)),
             harness_status: SharedString::new(""),
-            harness_mode,
+            harness_mode: 0,
             harness_rewritten: SharedString::new(""),
-            interview_index,
-            interview_answers,
+            interview_index: 0,
+            interview_answers: BTreeMap::new(),
             interview_input: cx.new(|cx| InputState::new(window, cx)),
             interview_status: SharedString::new(""),
-            interview_active,
+            interview_active: false,
             queue_status: SharedString::new(""),
+            worker_start: storage_gate::WorkerStart::default(),
+            desktop_api: false,
             results_status: SharedString::new(""),
             selected_row: None,
             queue_group: None,
             show_params: true,
-            overlay_stack: if interview_active {
-                vec![Overlay::Interview]
-            } else {
-                Vec::new()
-            },
+            overlay_stack: Vec::new(),
             nav_collapsed: false,
             inspector_hidden: false,
             palette_input: cx.new(|cx| InputState::new(window, cx)),
             palette_selected: 0,
-            toast,
-            incidents_seen: incidents_total,
+            toast: None,
+            incidents_seen: 0,
             wish_input: cx.new(|cx| InputState::new(window, cx)),
             wish_status: SharedString::new(""),
             compare_selected: None,
@@ -536,9 +555,21 @@ impl Shell {
             settings_count_input: cx.new(|cx| InputState::new(window, cx)),
             settings_rewrite_input: cx.new(|cx| InputState::new(window, cx)),
             settings_status: SharedString::new(""),
-            docs_list,
-            docs_selected: docs_first,
-            docs_text: SharedString::from(docs_text),
+            storage_step: storage_gate::Step::default(),
+            storage_path_input: cx.new(|cx| InputState::new(window, cx)),
+            storage_message: SharedString::new(""),
+            custom_photo:custom_photo::Form::new(window,cx),
+            photo_kit: None,
+            photo_source_input: cx.new(|cx| InputState::new(window, cx)),
+            photo_catalog: None,
+            photo_catalog_error: SharedString::new(""),
+            photo_plan: None,
+            photo_phase: photo_install::Phase::default(),
+            photo_status: SharedString::new(""),
+            photo_bytes: 0,
+            docs_list: Vec::new(),
+            docs_selected: None,
+            docs_text: SharedString::new(""),
             docs_status: SharedString::new(""),
             pending_confirm: None,
             tab_focus,
@@ -548,17 +579,46 @@ impl Shell {
             dyn_focus: RefCell::new(BTreeMap::new()),
             focused_key: None,
         };
-        // Восстановленный диалог: поле получает сохранённый ответ текущего
-        // вопроса и фокус (продолжение с места прерванного интервью).
-        if shell.interview_active {
-            let saved = answer_of(&shell.interview_answers, shell.interview_question());
-            shell
-                .interview_input
-                .update(cx, |input, cx| input.set_value(saved, window, cx));
-            let handle = shell.interview_input.read(cx).focus_handle(cx);
+        if !shell.storage_gate_visible() {
+            shell.load_storage_views(window, cx);
+        }
+        // Экран выбора хранилища (ROOT R2.3): при видимом экране фокус на ввод
+        // пути — клавиатурный путь начинается сразу (Enter/Esc с первого кадра).
+        if shell.storage_gate_visible() {
+            let handle = shell.storage_path_input.read(cx).focus_handle(cx);
             handle.focus(window, cx);
         }
         shell
+    }
+
+    /// Загружаем данные только выбранного профиля, включая первое подключение
+    /// в уже открытом окне. Подписки и цикл перерисовки остаются прежними.
+    fn load_storage_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.incidents_seen, self.toast) = incidents_toast(&self.facade);
+        self.harness_skills = self.facade.harness_skills().unwrap_or_default();
+        let (list, first, text) = docs_init(&self.facade);
+        self.docs_list = list;
+        self.docs_selected = first;
+        self.docs_text = text.into();
+        self.refresh_photo_catalog();
+        let state = self.facade.interview_state().unwrap_or_default();
+        self.interview_active = state.open;
+        self.interview_index = state.index;
+        self.interview_answers = state.answers;
+        self.harness_mode = HARNESS_MODES
+            .iter()
+            .position(|(_, kind)| *kind == state.mode)
+            .unwrap_or(0);
+        if self.interview_active {
+            self.overlay_stack.push(Overlay::Interview);
+            let saved = answer_of(&self.interview_answers, self.interview_question());
+            self.interview_input
+                .update(cx, |input, cx| input.set_value(saved, window, cx));
+            self.interview_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        }
     }
 
     /// Текущий раздел.
@@ -957,6 +1017,29 @@ impl Shell {
     #[allow(clippy::too_many_lines)] // диспетчер клавиш: один разбор состояний (палитра, очередь, тема).
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
+        // Экран выбора хранилища (ROOT R2.3): экран один — навигация скрыта;
+        // Esc отменяет/пропускает. Enter привязывает/создаёт папки ТОЛЬКО когда
+        // фокус не на кнопке гейта (`focused_key` = None — фокус на вводе или
+        // ничем): кнопки gpui-kit активируются на key-up (`track_focus` +
+        // `on_click`), и безусловный key-down-обработчик дублировал бы действие
+        // («Пропустить» + Enter создавал папки вопреки пропуску; «Отмена» +
+        // Enter привязывал). При фокусе на кнопке активацию оставляет key-up
+        // самой кнопки. Клавиши ввода обрабатывает поле само; слои окна
+        // (палитра, F5, Ctrl+цифра) пока экран виден — неактивны.
+        if self.storage_gate_visible() {
+            match key {
+                "enter" if self.focused_key.is_none() => {
+                    if self.storage_step == storage_gate::Step::Choose {
+                        self.storage_bind(window, cx);
+                    } else {
+                        self.storage_create_dirs(window, cx);
+                    }
+                }
+                "escape" => self.storage_cancel(window, cx),
+                _ => {}
+            }
+            return;
+        }
         if event.keystroke.modifiers.control {
             if key == "k" {
                 // Ctrl+K - переключатель: открыть или закрыть (P0 UI-аудита).
@@ -1082,6 +1165,16 @@ impl Shell {
         // Esc-стек оверлеев (P0 UI-аудита, пункт 2): закрывается верхний слой.
         if key == "escape" && !self.overlay_stack.is_empty() {
             self.close_top_overlay(window, cx);
+        } else if key == "escape" && self.escape_custom_photo() {
+            // Инлайновые подтверждения своей фото-панели (прецедент Esc —
+            // отмена в storage/interview-диалогах): «Вернуть пару» и
+            // «Подключить» сбрасываются, оверлеи не тронуты. Кнопка
+            // подтверждения исчезает из дерева — фокус на «Проверить»,
+            // иначе клавиши перестают диспатчиться (путь фокуса gpui).
+            self.alloc_focus(cx, "custom-photo-check")
+                .handle
+                .focus(window, cx);
+            cx.notify();
         }
     }
 
@@ -1238,7 +1331,7 @@ const fn row_status(status: &QueueStatus) -> Status {
 fn row_progress_text(row: &QueueRow) -> Option<String> {
     let percent = row.percent?;
     let stage = row.stage.as_deref().unwrap_or("—");
-    Some(format!("{stage} · {:.0}%", percent.round()))
+    Some(format!("Этап «{stage}» · {:.0}%", percent.round()))
 }
 
 /// Деньги строки расхода: микрорубли → «X ₽»; цен в реестре нет — `empty`
@@ -1394,11 +1487,14 @@ fn chip_button(
         .child(label)
 }
 
-/// Чип фильтра по группе (v6): активный — акцентная рамка и текст.
+/// Чип выбора (v6): активный — акцентная рамка и текст. `aria` — полное имя
+/// для скринридера («Группа: …», «Комплект: …», «Лицензия: …» — у одного
+/// label не отражает роль чипа); состояние выбранности — aria-toggled
+/// (прецедент a1230a7: активные элементы несут aria-состояние).
 /// `stop` — Tab-остановка кадра, как у `button`; в фокусе — ринг 2 px.
 fn group_chip(
     id: impl Into<gpui_kit::ElementId>,
-    label: SharedString,
+    (label, aria): (SharedString, SharedString),
     active: bool,
     palette: Palette,
     stop: &FocusStop,
@@ -1410,7 +1506,8 @@ fn group_chip(
         .role(gpui_kit::Role::Button)
         .test_support()
         .track_focus(&stop.handle)
-        .aria_label(format!("Группа: {label}"))
+        .aria_label(aria)
+        .aria_toggled(gpui_kit::Toggled::from(active))
         .px(step(2))
         .py(step(1))
         .text_size(font(0))
@@ -2083,7 +2180,7 @@ impl Shell {
             Tab::Create => self
                 .create_screen(palette, bp, width, cx)
                 .into_any_element(),
-            Tab::Queue => self.queue_screen(palette, bp, cx).into_any_element(),
+            Tab::Queue => self.queue_screen(palette, bp, width, cx).into_any_element(),
             Tab::Results => self.results_screen(palette, bp, cx).into_any_element(),
             Tab::Compare => self.compare_screen(palette, bp, cx).into_any_element(),
             Tab::Wishlist => self.wish_screen(palette, cx).into_any_element(),
@@ -2120,6 +2217,696 @@ impl Shell {
             )
     }
 
+    // ── Экран выбора хранилища (ROOT R2.3) ──
+
+    /// Экран выбора хранилища нужен (ROOT R2.3): хранилище не привязано или
+    /// недоступно, либо показывается предложение раскладки после привязки
+    /// чистого старта. Иначе — основной каркас окна.
+    fn storage_gate_visible(&self) -> bool {
+        self.storage_step == storage_gate::Step::Layout
+            || storage_gate::choose_view(&self.facade.storage_status()).is_some()
+    }
+
+    /// Экран выбора/переподключения хранилища (ROOT R2.3): «что случилось» +
+    /// «что сделать» + ввод пути; после привязки чистого старта — предложение
+    /// раскладки (создание подпапок — только по явному подтверждению). `None` —
+    /// хранилище доступно и раскладка не предлагается: основной каркас.
+    #[allow(clippy::too_many_lines)] // экран целиком: два шага (выбор/раскладка) + статус + подсказка.
+    fn storage_gate_screen(
+        &self,
+        palette: Palette,
+        bp: layout::Breakpoint,
+        cx: &Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let status = self.facade.storage_status();
+        let layout = self.storage_step == storage_gate::Step::Layout;
+        let choose = storage_gate::choose_view(&status);
+        if choose.is_none() && !layout {
+            return None;
+        }
+        let mut col = div()
+            .id("storage-gate")
+            .test_support()
+            .aria_label("Выбор хранилища")
+            .flex()
+            .flex_col()
+            .gap(step(4))
+            .p(px(bp.pad()))
+            .overflow_y_scroll();
+        if let Some(warning) = self.facade.settings().load_warning() {
+            col = col.child(
+                div()
+                    .id("storage-profile-warning")
+                    .test_support()
+                    .aria_label(warning.to_owned())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.text))
+                    .child(warning.to_owned()),
+            );
+        }
+        if layout {
+            // Шаг предложения раскладки: относительные пути — дословно из ядра
+            // (suggest_layout), UI их не выдумывает.
+            let (heading, paths) = storage_gate::layout_view(&self.facade.settings().ai_root);
+            let mut items = div().flex().flex_col().gap(step(1));
+            for (index, relative) in paths.iter().enumerate() {
+                items = items.child(
+                    div()
+                        .id(format!("storage-layout-item-{index}"))
+                        .test_support()
+                        .aria_label(format!("Папка раскладки: {relative}"))
+                        .text_size(font(1))
+                        .child(relative.to_string()),
+                );
+            }
+            col = col
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .child(
+                            div()
+                                .text_size(font(0))
+                                .text_color(gpui_color(palette.muted))
+                                .child("ais / NO. 04"),
+                        )
+                        .child(
+                            div()
+                                .id("storage-gate-title")
+                                .test_support()
+                                .aria_label("предложение раскладки")
+                                .text_size(font(5))
+                                .child("предложение раскладки"),
+                        )
+                        .child(
+                            div()
+                                .id("storage-gate-happened")
+                                .test_support()
+                                .aria_label(heading.clone())
+                                .text_size(font(2))
+                                .text_color(gpui_color(palette.muted))
+                                .child(heading),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("storage-layout")
+                        .test_support()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .child(items),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(step(2))
+                        .child(button(
+                            "storage-create-dirs",
+                            "Создать папки",
+                            palette,
+                            true,
+                            false,
+                            &self.alloc_focus(cx, "storage-create-dirs"),
+                            cx,
+                            Self::storage_create_dirs,
+                        ))
+                        .child(button(
+                            "storage-skip",
+                            "Пропустить",
+                            palette,
+                            false,
+                            false,
+                            &self.alloc_focus(cx, "storage-skip"),
+                            cx,
+                            Self::storage_skip,
+                        )),
+                );
+        } else if let Some(view) = choose {
+            // Шаг выбора/переподключения: состояние хранилища + ввод пути.
+            col = col
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .child(
+                            div()
+                                .text_size(font(0))
+                                .text_color(gpui_color(palette.muted))
+                                .child("ais / NO. 04"),
+                        )
+                        .child(
+                            div()
+                                .id("storage-gate-title")
+                                .test_support()
+                                .aria_label(view.title)
+                                .text_size(font(5))
+                                .child(view.title),
+                        )
+                        .child(
+                            div()
+                                .id("storage-gate-happened")
+                                .test_support()
+                                .aria_label(view.happened.clone())
+                                .text_size(font(2))
+                                .text_color(gpui_color(palette.muted))
+                                .child(view.happened.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("storage-gate-action")
+                        .test_support()
+                        .aria_label(view.action.clone())
+                        .text_size(font(1))
+                        .child(view.action.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .child(div().text_size(font(1)).child("Путь к папке хранилища"))
+                        .child(field(
+                            &self.storage_path_input,
+                            "storage-path-input",
+                            "путь к папке хранилища",
+                            palette,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(step(2))
+                        .child(button(
+                            "storage-bind",
+                            view.bind_label,
+                            palette,
+                            true,
+                            false,
+                            &self.alloc_focus(cx, "storage-bind"),
+                            cx,
+                            Self::storage_bind,
+                        ))
+                        .child(button(
+                            "storage-cancel",
+                            "Отмена",
+                            palette,
+                            false,
+                            false,
+                            &self.alloc_focus(cx, "storage-cancel"),
+                            cx,
+                            Self::storage_cancel,
+                        )),
+                );
+        }
+        // Отказ привязки/создания — дословно из ядра (UI не переписывает
+        // причину); успех не показывает лишнего: результат виден на экране.
+        if !self.storage_message.is_empty() {
+            col = col.child(
+                div()
+                    .id("storage-status")
+                    .role(gpui_kit::Role::Status)
+                    .test_support()
+                    .aria_label(self.storage_message.clone())
+                    .text_size(font(1))
+                    .text_color(gpui_color(palette.text))
+                    .child(self.storage_message.clone()),
+            );
+        }
+        col = col.child(
+            div()
+                .id("storage-hint")
+                .test_support()
+                .text_size(font(0))
+                .text_color(gpui_color(palette.muted))
+                .child(storage_gate::hotkey_hint(self.storage_step)),
+        );
+        Some(col.into_any_element())
+    }
+
+    /// Фокус текущего раздела после закрытия экрана выбора хранилища
+    /// (ROOT R2.4, остаток ревью R2.3).
+    ///
+    /// Тот же приём, что Ctrl+цифра (`on_key`) и закрытие палитры
+    /// (`close_palette`): иначе фокус висит на удалённой кнопке гейта
+    /// (её нет в `tab_stops`), `focus_next` не двигается и Tab-цепочка
+    /// основного каркаса ломается.
+    fn focus_section_after_gate(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.tab_index();
+        self.tab_focus[index].focus(window, cx);
+    }
+
+    /// Привязка/переподключение (ROOT R2.3): ввод пути → фасад
+    /// (`bind_storage_root`). Успех чистого старта — шаг предложения раскладки;
+    /// успех переподключения — основной Shell (раскладка у восстановленного
+    /// хранилища своя). Отказ — дословно в статус-строку, состояние не
+    /// меняется, повтор возможен; введённый путь сохраняется (гайд: «keep the
+    /// user's input»).
+    fn storage_bind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.storage_path_input.read(cx).value().trim().to_owned();
+        let was_unbound = matches!(
+            self.facade.storage_status(),
+            studio_core::settings::StorageStatus::Unbound
+        );
+        match app::connect(&self.facade, std::path::Path::new(&text), self.desktop_api) {
+            Ok(active) => {
+                self.facade = active;
+                self.worker_start = storage_gate::WorkerStart::Deferred;
+                let (project, recipe) = initial_selections(&self.facade);
+                self.selected_project = project.into();
+                self.selected_recipe = recipe.into();
+                self.load_storage_views(window, cx);
+                self.storage_message = SharedString::new("");
+                self.storage_step = if was_unbound {
+                    storage_gate::Step::Layout
+                } else {
+                    storage_gate::Step::Choose
+                };
+                // Переход на шаг раскладки: фокус — на первую кнопку нового
+                // шага. Иначе фокус остаётся «висячим» на удалённом поле/кнопке
+                // (его нет в tab_stops) и focus_next не двигается — Tab-цепочка
+                // шага ломается. Фокус ≠ создание: папки создаёт Enter/клик.
+                if self.storage_step == storage_gate::Step::Layout {
+                    let stop = self.alloc_focus(cx, "storage-create-dirs");
+                    stop.handle.focus(window, cx);
+                } else if !self.storage_gate_visible() {
+                    // Переподключение успешно: гейт закрылся → основной Shell.
+                    // Фокус — на вкладку текущего раздела (R2.4): иначе он
+                    // висит на удалённой кнопке «привязка/переподключение».
+                    self.focus_section_after_gate(window, cx);
+                }
+                cx.notify();
+            }
+            Err(err) => {
+                self.storage_message = SharedString::from(err);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Отмена (ROOT R2.3): шаг выбора — экран остаётся, ввод и ошибка
+    /// очищены, записей нет (Esc и кнопка «Отмена»); шаг раскладки — отказ от
+    /// создания папок без записей → основной Shell.
+    fn storage_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.storage_step == storage_gate::Step::Layout {
+            self.storage_skip(window, cx);
+            return;
+        }
+        self.storage_message = SharedString::new("");
+        self.storage_path_input
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        cx.notify();
+    }
+
+    /// «Создать папки» (ROOT R2.3): явное подтверждение раскладки → фасад
+    /// (`create_layout_dirs`: четыре папки AIS\*, чужие файлы целы); затем
+    /// основной Shell. Отказ — дословно в статус-строку, повтор возможен.
+    fn storage_create_dirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.facade.create_layout_dirs() {
+            Ok(()) => {
+                self.storage_message = SharedString::new("");
+                self.storage_step = storage_gate::Step::Choose;
+                // Гейт закрылся → основной Shell: фокус — на вкладку текущего
+                // раздела (R2.4), иначе он висит на удалённой кнопке гейта.
+                if !self.storage_gate_visible() {
+                    self.focus_section_after_gate(window, cx);
+                }
+                cx.notify();
+            }
+            Err(err) => {
+                self.storage_message = SharedString::from(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// «Пропустить» (ROOT R2.3): папки раскладки не создаются (отмена создания
+    /// — без записей) → основной Shell.
+    fn storage_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.storage_message = SharedString::new("");
+        self.storage_step = storage_gate::Step::Choose;
+        // Гейт закрылся → основной Shell: фокус — на вкладку текущего раздела
+        // (R2.4), иначе он висит на удалённой кнопке «Пропустить».
+        if !self.storage_gate_visible() {
+            self.focus_section_after_gate(window, cx);
+        }
+        cx.notify();
+    }
+
+    // ── Панель установки фото-комплекта (PHOTO.2) ──
+
+    /// Выбор комплекта: состав соответствует комплекту — прежний план и
+    /// статус сбрасываются (честно: план относится к другому комплекту).
+    fn photo_select_kit(&mut self, kit_id: &str, cx: &mut Context<Self>) {
+        if self.photo_kit.as_deref() == Some(kit_id) {
+            return;
+        }
+        self.photo_kit = Some(kit_id.to_owned());
+        self.photo_plan = None;
+        self.photo_phase = photo_install::Phase::Idle;
+        self.photo_status = SharedString::new("");
+        cx.notify();
+    }
+
+    /// «Показать состав» (PHOTO.2): состав и объём из проекции каталога
+    /// ([`studio_installer::plan::plan_for_kit`] — «только зависимости фото»:
+    /// замыкание `requires`/`depends_on`). Ошибки — дословно (каталог/план),
+    /// молчаливой подмены состава нет.
+    fn refresh_photo_catalog(&mut self) {
+        (self.photo_catalog, self.photo_catalog_error) = photo_init(&self.facade);
+        let options = self
+            .photo_catalog
+            .as_ref()
+            .map(photo_install::photo_kits)
+            .unwrap_or_default();
+        if !options
+            .iter()
+            .any(|kit| Some(&kit.id) == self.photo_kit.as_ref())
+        {
+            self.photo_kit = options.first().map(|kit| kit.id.clone());
+        }
+    }
+
+    fn photo_show_plan(&mut self, cx: &mut Context<Self>) {
+        self.refresh_photo_catalog();
+        self.photo_plan = None;
+        let Some(catalog) = self.photo_catalog.clone() else {
+            self.photo_phase = photo_install::Phase::Error;
+            self.photo_status = self.photo_catalog_error.clone();
+            cx.notify();
+            return;
+        };
+        let Some(kit_id) = self.photo_kit.clone() else {
+            self.photo_phase = photo_install::Phase::Error;
+            self.photo_status =
+                SharedString::from("В каталоге нет фото-комплекта (функция «Images»)");
+            cx.notify();
+            return;
+        };
+        match studio_installer::plan::plan_for_kit(&catalog, &kit_id) {
+            Ok(plan) => {
+                self.photo_plan = Some(plan);
+                self.photo_phase = photo_install::Phase::Idle;
+                self.photo_status = SharedString::new("");
+            }
+            Err(err) => {
+                self.photo_plan = None;
+                self.photo_phase = photo_install::Phase::Error;
+                self.photo_status = SharedString::from(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    /// «Установить» (явное подтверждение — без случайного запуска): пайплайн
+    /// [`studio_installer::install::install_kit`] с хуком прогресса `on_chunk`
+    /// (additive PHOTO.2 — решение conductora'а: хук принят именно под UI-прогресс).
+    ///
+    /// Куда: раскладка `AiRoot` (`AIS\models` / `AIS\plugins`) — корни выдаёт
+    /// вызывающая сторона (решение PHOTO.1 (8) в decisions); папка установки
+    /// выбрана на экране хранилища (ROOT R2.3 — до выбора папки записей нет,
+    /// повторный выбор в панели дал бы второй источник истины; панель показывает
+    /// разрешённые пути — решение PHOTO.2). Откуда: папка источника из ввода
+    /// (PHOTO.1: только локальный источник; сеть — куратор 7.x). Результат
+    /// честен: успех / Failed с причиной / «хеш не проверен» / ошибка
+    /// размещения дословно (`PlaceError` в [`studio_installer::InstallError`]) /
+    /// «уже установлен» (повтор без дублей).
+    fn photo_confirm_install(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.photo_plan.clone() else {
+            self.photo_phase = photo_install::Phase::Error;
+            self.photo_status = SharedString::from(
+                "Сначала «Показать состав»: «Установить» ставит показанный состав",
+            );
+            cx.notify();
+            return;
+        };
+        self.refresh_photo_catalog();
+        let current = self
+            .photo_catalog
+            .as_ref()
+            .and_then(|catalog| studio_installer::plan::plan_for_kit(catalog, &plan.kit_id).ok());
+        if current.as_ref() != Some(&plan) {
+            self.photo_phase = photo_install::Phase::Error;
+            self.photo_plan = None;
+            self.photo_status =
+                SharedString::from("Каталог изменился или недоступен. Проверьте состав ещё раз.");
+            cx.notify();
+            return;
+        }
+        let source_dir = self.photo_source_input.read(cx).value().trim().to_owned();
+        if source_dir.is_empty() {
+            self.photo_phase = photo_install::Phase::Error;
+            self.photo_status = SharedString::from("Укажи папку источника (локальный источник)");
+            cx.notify();
+            return;
+        }
+        let settings = self.facade.settings();
+        let ai_root = std::path::Path::new(&settings.ai_root);
+        let dirs = InstallDirs {
+            models: ai_root.join("AIS").join("models"),
+            plugins: ai_root.join("AIS").join("plugins"),
+        };
+        let data_dir = settings.data_dir();
+        let partial_dir = data_dir.join("partial");
+        let source = LocalSource::new(source_dir);
+        let cancel = CancelFlag::new();
+        // Прогресс хука `on_chunk`: смещение текущей выборки (хук вызывается
+        // после записи каждого блока); значение — в состояние панели после
+        // завершения пайплайна (кадр синхронен — live-перерисовка внутри
+        // выборки невозможна; асинхронная очередь — тикет 4.5, решение PHOTO.2).
+        let bytes = std::cell::Cell::new(0_u64);
+        let hook = |offset: u64| bytes.set(offset);
+        let request = InstallRequest {
+            plan: &plan,
+            source: &source,
+            partial_dir: &partial_dir,
+            dirs: &dirs,
+            log_dir: Some(&data_dir),
+            cancel: &cancel,
+            on_chunk: Some(&hook),
+        };
+        self.photo_phase = photo_install::Phase::Downloading;
+        self.photo_bytes = 0;
+        match install_kit(&request) {
+            Ok(outcome) => {
+                self.photo_bytes = bytes.get();
+                self.photo_phase = photo_install::Phase::Done;
+                self.photo_status =
+                    SharedString::from(photo_install::outcome_lines(&outcome).join("\n"));
+            }
+            Err(err) => {
+                // Инфраструктурная ошибка (размещение/каталог/журнал) —
+                // дословно «что случилось + что сделать» из ядра; падение нет
+                // (решение conductora'а: PlaceError UI обрабатывает честно).
+                self.photo_bytes = bytes.get();
+                self.photo_phase = photo_install::Phase::Error;
+                self.photo_status = SharedString::from(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    /// Панель установки фото-комплекта (PHOTO.2): выбор комплекта, папка
+    /// источника, «Показать состав» (состав + объём), «Установить» (явное
+    /// подтверждение), прогресс хука `on_chunk` и результат. Состояния — план
+    /// :837 (доступно / загрузка / ошибка); текст — [`photo_install`].
+    #[allow(clippy::too_many_lines)] // панель целиком: комплект + ввод + состав + прогресс + результат.
+    fn photo_install_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let mut col = div()
+            .id("photo-install-panel")
+            .test_support()
+            .aria_label("Установка фото-комплекта")
+            .flex()
+            .flex_col()
+            .gap(step(2));
+        col = col.child(
+            div()
+                .text_size(font(0))
+                .text_color(gpui_color(palette.muted))
+                .child("PHOTO · установка фото-комплекта"),
+        );
+        if let Some(catalog) = self.photo_catalog.as_ref() {
+            let kits = photo_install::photo_kits(catalog);
+            if kits.is_empty() {
+                col = col.child(
+                    div()
+                        .id("photo-no-kits")
+                        .test_support()
+                        .text_size(font(1))
+                        .child("В каталоге нет фото-комплекта (функция «Images»)"),
+                );
+            } else {
+                let mut chips = div().flex().flex_row().flex_wrap().gap(step(1));
+                for (index, kit) in kits.iter().enumerate() {
+                    let active = self.photo_kit.as_deref() == Some(kit.id.as_str());
+                    let kit_id = kit.id.clone();
+                    chips = chips.child(group_chip(
+                        format!("photo-kit-{index}"),
+                        (
+                            format!("{} · {}", kit.id, kit.version).into(),
+                            format!("Комплект: {} · {}", kit.id, kit.version).into(),
+                        ),
+                        active,
+                        palette,
+                        &self.alloc_focus(cx, &format!("photo-kit-{index}")),
+                        cx,
+                        move |this, _, cx| this.photo_select_kit(&kit_id, cx),
+                    ));
+                }
+                col = col.child(chips);
+            }
+            col = col
+                .child(Self::text_field(
+                    "Папка источника (локальный источник теста)",
+                    "photo-source-input",
+                    &self.photo_source_input,
+                    palette,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap(step(2))
+                        .child(button(
+                            "photo-show-plan",
+                            "Показать состав",
+                            palette,
+                            false,
+                            false,
+                            &self.alloc_focus(cx, "photo-show-plan"),
+                            cx,
+                            |this, _, cx| this.photo_show_plan(cx),
+                        ))
+                        .child(button(
+                            "photo-install",
+                            "Установить",
+                            palette,
+                            true,
+                            false,
+                            &self.alloc_focus(cx, "photo-install"),
+                            cx,
+                            |this, _, cx| this.photo_confirm_install(cx),
+                        )),
+                );
+        } else {
+            // Каталог не найден / не проецируется — ошибка дословно (честное
+            // состояние: состав не показывается, молчаливой подмены нет).
+            col = col.child(
+                div()
+                    .id("photo-catalog-error")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .text_size(font(1))
+                    .child(self.photo_catalog_error.clone()),
+            );
+        }
+        if let Some(plan) = self.photo_plan.as_ref() {
+            let rows = photo_install::plan_rows(plan);
+            let mut list = div().flex().flex_col().gap(step(1));
+            for (index, row) in rows.iter().enumerate() {
+                let text = format!(
+                    "{} · {} · {} · {} · {}",
+                    row.name, row.kind, row.version, row.size, row.hash
+                );
+                list = list.child(
+                    div()
+                        .id(format!("photo-plan-row-{index}"))
+                        .test_support()
+                        .aria_label(text.clone())
+                        .text_size(font(1))
+                        .child(text),
+                );
+            }
+            if let Some(component) = plan.requires_unpack() {
+                let message = format!(
+                    "Только просмотр. Для «{}» нужна распаковка, которая пока недоступна. Файлы не будут скопированы.",
+                    component.name
+                );
+                list = list.child(
+                    div()
+                        .id("photo-unpack-required")
+                        .test_support()
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(message.clone())
+                        .text_size(font(1))
+                        .child(message),
+                );
+            }
+            let total = photo_install::total_text(plan);
+            let settings = self.facade.settings();
+            let ai_root = std::path::Path::new(&settings.ai_root);
+            let targets = format!(
+                "Куда: {} и {} (раскладка AiRoot)",
+                ai_root.join("AIS").join("models").display(),
+                ai_root.join("AIS").join("plugins").display()
+            );
+            col = col
+                .child(
+                    div()
+                        .id("photo-plan")
+                        .test_support()
+                        .aria_label(format!("Состав комплекта «{}»", plan.kit_id))
+                        .flex()
+                        .flex_col()
+                        .gap(step(1))
+                        .child(list)
+                        .child(
+                            div()
+                                .id("photo-plan-total")
+                                .test_support()
+                                .aria_label(total.clone())
+                                .text_size(font(1))
+                                .child(total),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("photo-targets")
+                        .test_support()
+                        .aria_label(targets.clone())
+                        .text_size(font(0))
+                        .text_color(gpui_color(palette.muted))
+                        .child(targets),
+                );
+        }
+        if self.photo_phase == photo_install::Phase::Downloading || self.photo_bytes > 0 {
+            let downloading = self.photo_phase == photo_install::Phase::Downloading;
+            let text = photo_install::progress_text(self.photo_bytes, downloading);
+            col = col.child(
+                div()
+                    .id("photo-progress")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(text.clone())
+                    .text_size(font(1))
+                    .child(text),
+            );
+        }
+        if !self.photo_status.is_empty() {
+            let mut status = div()
+                .id("photo-status")
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(self.photo_status.clone())
+                .flex()
+                .flex_col()
+                .gap(step(1));
+            for (index, line) in self.photo_status.split('\n').enumerate() {
+                status = status.child(
+                    div()
+                        .id(format!("photo-status-line-{index}"))
+                        .test_support()
+                        .text_size(font(1))
+                        .child(line.to_string()),
+                );
+            }
+            col = col.child(status);
+        }
+        col.into_any_element()
+    }
+
     // ── «Создать» ──
 
     /// Экран «Создать» (v6 `.cr-grid`): слева панель рецептов карточками,
@@ -2135,11 +2922,22 @@ impl Shell {
     ) -> impl IntoElement {
         let recipe = self.selected_recipe_info();
         let sub = match &recipe {
+            Some(recipe) if recipe.key == "ad" => "Remotion · 16:9 · 32,27 с · 30 к/с".to_string(),
             Some(recipe) => format!("{} · {}", clean_title(&recipe.title), recipe.eta),
             None => "Выбери рецепт — он определит модель и время".to_string(),
         };
         let title = Self::screen_title(palette, "ais / NO. 04 · RUST GPUI", "Новая задача", sub);
-        let topic = Self::text_field("Тема", "create-topic", &self.topic_input, palette);
+        let ad = *self.selected_recipe == *"ad";
+        let topic = Self::text_field(
+            if ad {
+                "Бренд и папка ролика"
+            } else {
+                "Тема"
+            },
+            "create-topic",
+            &self.topic_input,
+            palette,
+        );
         // Бриф + генератор (A1-UI): кнопка рядом с подписью поля; результат
         // подставляется в бриф (поле остаётся редактируемым); ошибка —
         // дословно в create-status ниже.
@@ -2152,18 +2950,27 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(step(2))
-                    .child(div().text_size(font(1)).child("Текст задачи"))
+                    .child(div().text_size(font(1)).child(if ad {"Сайт или бриф"} else {"Текст задачи"}))
                     .child(div().flex_1())
                     .child(button(
                         "create-generate",
-                        "Сгенерировать промпт",
+                        if ad {"Пример"} else {"Сгенерировать промпт"},
                         palette,
                         false,
                         false,
                         &self.alloc_focus(cx, "create-generate"),
                         cx,
                         |this, window, cx| {
-                            this.generate_prompt(window, cx);
+                            if *this.selected_recipe == *"ad" {
+                                if this.brief_input.read(cx).value().trim().is_empty(){
+                                    this.brief_input.update(cx,|field,cx| field.set_value("Кофе с доставкой\nОбжарка | Сорта | Доставка\nВыбрать кофе",window,cx));
+                                } else {
+                                    this.create_status="Сохранён ваш текст. Для примера очистите бриф.".into();
+                                }
+                                cx.notify();
+                            }else{
+                                this.generate_prompt(window, cx);
+                            }
                         },
                     )),
             )
@@ -2175,7 +2982,11 @@ impl Shell {
                 cx,
             ));
         let recipes = self.recipe_list(palette, cx);
-        let params = self.params_block(palette, cx);
+        let params = if ad {
+            self.film_options(palette, cx).into_any_element()
+        } else {
+            self.params_block(palette, cx).into_any_element()
+        };
         // Постановка: большая кнопка по центру колонки (v6 `.enqueue-sec`),
         // подсказка клавиш под ней.
         let submit = div()
@@ -2185,7 +2996,11 @@ impl Shell {
             .gap(step(2))
             .child(button(
                 "create-submit",
-                "Поставить в очередь",
+                if ad {
+                    "В очередь · MP4"
+                } else {
+                    "Поставить в очередь"
+                },
                 palette,
                 true,
                 true,
@@ -2238,6 +3053,10 @@ impl Shell {
                 .child(submit)
                 .child(status)
                 .child(self.harness_block(palette, cx))
+                // Своя модель и граф — ниже панели харнеса: прежние кнопки
+                // «Собрать»/«Записать» не сдвигаются за границу вьюпорта.
+                .child(self.custom_panel(palette, cx))
+                .child(self.photo_install_block(palette, cx))
                 .into_any_element();
         }
         // Две колонки `.cr-grid`: minmax(15rem,.9fr) / minmax(20rem,1.6fr) —
@@ -2281,6 +3100,16 @@ impl Shell {
             .child(grid)
             // Панель манифеста харнеса — после формы, во всю ширину.
             .child(self.harness_block(palette, cx))
+            // Своя модель и граф — ниже панели харнеса: её кнопки остаются
+            // в прежней границе вьюпорта (прежние тесты не сдвигаются).
+            .child(self.custom_panel(palette, cx))
+            // Панель установки фото-комплекта (PHOTO.2) — под формой и панелью
+            // харнеса, во всю ширину (UIX §4.1: панель «Нужно скачать» на
+            // вкладке «Создать»). Выше нет места: форма, submit и кнопки
+            // харнеса «Собрать»/«Записать» стоят на границе вьюпорта
+            // (прежние тесты целы — вьюпорт secondary-панелей не сдвигаем);
+            // решение PHOTO.2 в decisions.md.
+            .child(self.photo_install_block(palette, cx))
             .into_any_element()
     }
     /// Генерация промпта по текущему брифу через фасад; результат — в бриф
@@ -2614,7 +3443,7 @@ impl Shell {
             .gap(step(3))
             .child(Self::screen_title(
                 palette,
-                "AI STUDIO / NO. 09 · DOCS",
+                "ais / NO. 09 · DOCS",
                 "Документы",
                 "База знаний из docs\\: читается, не правится",
             ))
@@ -2641,13 +3470,21 @@ impl Shell {
         let mut list = div().flex().flex_col().gap(step(1));
         for (i, recipe) in self.facade.recipes().iter().enumerate() {
             let key = recipe.key.clone();
-            let title = clean_title(&recipe.title);
+            let title = if key == "ad" {
+                "Ролик · Remotion".to_string()
+            } else {
+                clean_title(&recipe.title)
+            };
             let selected = recipe.key == *self.selected_recipe;
             let (model, license, license_ok) = recipe.uses.first().map_or_else(
                 || (String::new(), String::new(), false),
                 |use_| (use_.name.clone(), use_.license.clone(), use_.license_ok),
             );
-            let eta = recipe.eta.clone();
+            let eta = if key == "ad" {
+                "Сайт или бриф → MP4".to_string()
+            } else {
+                recipe.eta.clone()
+            };
             let bg = if selected {
                 palette.bg2
             } else {
@@ -2768,6 +3605,99 @@ impl Shell {
 
     /// Параметры рецепта (v6 `.params`): заголовок секции, панель со сводкой
     /// одной строкой и кнопкой «Изменить»; форма — поля на месте.
+    fn film_options(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let brief = self.brief_input.read(cx).value().to_string();
+        let mode = brief.trim();
+        if mode.starts_with("+final") {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(step(2))
+                .text_size(font(1))
+                .child("Выпуск проверенного MP4 · та же тема")
+                .child("Нужны решения по брифу, метрики, геометрия, права и независимый просмотр.")
+                .child(
+                    "Очередь проверит исходную пробу. Без допуска финальный файл не создаётся.",
+                );
+        }
+        if mode == "+ais-local" {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(step(2))
+                .text_size(font(1))
+                .child("AIS · локальная запись · 108 BPM")
+                .child("Диктор Qwen VoiceDesign → песня ACE-Step → проверка звука → проба")
+                .child("При нехватке памяти или отсутствии весов задача остановится.");
+        }
+        if mode == "+ais-song" {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(step(2))
+                .text_size(font(1))
+                .child("AIS · проба с вокалом и диктором · 108 BPM")
+                .child("В output/Videos/Тема нужны song.wav с вокалом и voice.wav с диктором.")
+                .child("Обе дорожки — PCM WAV, 32,27 с. Автоматической замены нет.");
+        }
+        if mode == "+ais" {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(step(2))
+                .text_size(font(1))
+                .child("AIS · черновик с системной речью и инструменталом")
+                .child("Выпуск заблокирован. Для записи с вокалом используйте +ais-song.");
+        }
+        let mut panel=div().flex().flex_col().gap(step(2)).text_size(font(1))
+            .child(div().id("film-guide").test_support().text_color(gpui_color(palette.muted))
+                .child("HTTPS первой строкой или текст. Далее заголовок, тезисы через | и призыв. Сайт читается после запуска."))
+            .child("Бриф → Сцены → Звук → Превью → Проверка")
+            .child("Генерация +ais-local · свои WAV +ais-song · выпуск +final film-<номер>.");
+        for (voice, id, enabled, on, off) in [
+            (
+                true,
+                "film-voice",
+                self.ad_voice,
+                "Диктор · voice.wav",
+                "Диктор · без речи",
+            ),
+            (
+                false,
+                "film-song",
+                self.ad_song,
+                "Песня · song.wav",
+                "Музыка · синтез",
+            ),
+        ] {
+            panel = panel.child(button_with_aria(
+                id,
+                if enabled { on } else { off },
+                palette,
+                enabled,
+                false,
+                &self.alloc_focus(cx, id),
+                cx,
+                move |this, _, cx| {
+                    if voice {
+                        this.ad_voice = !this.ad_voice;
+                    } else {
+                        this.ad_song = !this.ad_song;
+                    }
+                    cx.notify();
+                },
+                Some(&ButtonAria::Toggled(enabled)),
+            ));
+        }
+        panel.child(div().text_color(gpui_color(palette.muted)).child(
+            if self.ad_song || self.ad_voice {
+                "WAV из output/Videos/Тема. Песня 32,27 с, 120 BPM. Подтвердите права до выпуска."
+            } else {
+                "Оригинальная инструментальная тема. Запуск вручную в разделе «Очередь»."
+            },
+        ))
+    }
+
     fn params_block(&self, palette: Palette, cx: &Context<Self>) -> impl IntoElement {
         let heading = self.selected_recipe_info().map_or_else(
             || "ПАРАМЕТРЫ РЕЦЕПТА".to_string(),
@@ -2872,6 +3802,9 @@ impl Shell {
 
     /// Опции выбранного рецепта — форма показывает только их.
     fn selected_recipe_options(&self) -> Vec<String> {
+        if *self.selected_recipe == *"ad" {
+            return Vec::new();
+        }
         self.facade
             .recipes()
             .iter()
@@ -2905,7 +3838,25 @@ impl Shell {
             brief: self.brief_input.read(cx).value().to_string(),
             params,
         };
-        let payload = form.to_payload();
+        let mut payload = form.to_payload();
+        if form.recipe == "ad" {
+            let input = form.brief.trim().to_owned();
+            if input.is_empty() {
+                self.create_status = "Введите ссылку HTTPS или бриф".into();
+                cx.notify();
+                return;
+            }
+            let mut tracks = Vec::new();
+            if self.ad_voice {
+                tracks.push("+voice");
+            }
+            if self.ad_song {
+                tracks.push("+song");
+            }
+            payload.insert("extra".into(), serde_json::Value::String(tracks.join("\n")));
+            payload.insert("text".into(), serde_json::Value::String(input));
+            payload.insert("enqueue".into(), serde_json::Value::Bool(true));
+        }
         if create::is_duplicate_waiting(&payload, &self.facade.queue_snapshot().rows) {
             self.create_status = SharedString::from("Задача уже в очереди — дубль не поставлен");
             cx.notify();
@@ -2925,8 +3876,10 @@ impl Shell {
         &self,
         palette: Palette,
         bp: layout::Breakpoint,
+        width: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let stacked = bp.queue_stacks(width, self.nav_collapsed, self.inspector_hidden);
         let snapshot = self.facade.queue_snapshot();
         let counts = snapshot.counts;
         let counts_aria = format!(
@@ -2985,6 +3938,7 @@ impl Shell {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap(step(2))
                         .child(button(
                             "queue-start-all",
@@ -3081,6 +4035,37 @@ impl Shell {
             .iter()
             .filter(|row| queue::row_matches_group(row, self.queue_group.as_deref()))
             .collect();
+        // Показываем фактическую работающую задачу даже при закрытом инспекторе.
+        // Отфильтрованные группы не должны влиять на лоадер текущей группы.
+        let mut col = col;
+        if let Some(row) = visible
+            .iter()
+            .find(|row| row.status == QueueStatus::Known(KnownQueueStatus::Running))
+        {
+            let stage = row
+                .stage
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Выполняется");
+            let progress =
+                loader::Progress::from_snapshot(row.total, row.expected_sec, row.left_sec);
+            let title = format!("#{} · {}", row.position, row.topic);
+            col = col.child(
+                div()
+                    .id("queue-conveyor")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(format!("{title} · {stage} · {}", progress.readout().1))
+                    .child(loader::conveyor(
+                        palette,
+                        &title,
+                        stage,
+                        progress,
+                        !self.facade.animations_enabled(),
+                    )),
+            );
+        }
         let selected_id = self
             .selected_row
             .clone()
@@ -3094,7 +4079,10 @@ impl Shell {
             .gap(step(1));
         chips = chips.child(group_chip(
             "queue-group-all",
-            SharedString::from("Все"),
+            (
+                SharedString::from("Все"),
+                SharedString::from("Фильтр группы: Все"),
+            ),
             self.queue_group.is_none(),
             palette,
             &self.alloc_focus(cx, "queue-group-all"),
@@ -3115,7 +4103,7 @@ impl Shell {
             };
             chips = chips.child(group_chip(
                 format!("queue-group-{i}"),
-                label,
+                (label, format!("Фильтр группы: {group_name}").into()),
                 self.queue_group.as_deref() == Some(group_name.as_str()),
                 palette,
                 &self.alloc_focus(cx, &format!("queue-group:{group_name}")),
@@ -3162,8 +4150,10 @@ impl Shell {
             .test_support()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w(px(280.))
+            .when(stacked, gpui_kit::Styled::w_full)
+            .when(!stacked, |panel| {
+                panel.flex_1().min_w(px(layout::QUEUE_PANEL_MIN_PX))
+            })
             .bg(gpui_color(palette.bg))
             .border_1()
             .border_color(gpui_color(palette.line_strong))
@@ -3228,12 +4218,12 @@ impl Shell {
             .border_1()
             .border_color(gpui_color(palette.line_strong))
             .child(detail);
-        detail_panel = if bp == layout::Breakpoint::Narrow {
+        detail_panel = if stacked {
             detail_panel.w_full()
         } else {
-            detail_panel.flex_1().min_w(px(280.))
+            detail_panel.flex_1().min_w(px(layout::QUEUE_PANEL_MIN_PX))
         };
-        let body = if bp == layout::Breakpoint::Narrow {
+        let body = if stacked {
             div()
                 .flex()
                 .flex_col()
@@ -3387,6 +4377,8 @@ impl Shell {
                     )
                     .child(
                         div()
+                            .min_w(px(0.))
+                            .max_w(px(112.))
                             .text_size(font(1))
                             .text_color(gpui_color(palette.muted))
                             .text_ellipsis()
@@ -3879,9 +4871,30 @@ impl Shell {
         self.bulk_row(id, studio_api::BulkOp::Pause, cx);
     }
 
+    /// При старте через экран выбора папки обработчик ещё не запущен.
+    /// Только действия владельца на запуск или возобновление могут его запросить.
+    fn ensure_queue_worker(&mut self, cx: &mut Context<Self>) -> bool {
+        let start = || {
+            self.facade
+                .settings()
+                .ensure_dirs()
+                .map_err(std::io::Error::other)?;
+            studio_api::worker::spawn_loop(Arc::clone(&self.facade)).map(drop)
+        };
+        if let Err(err) = self.worker_start.ensure(start) {
+            self.queue_status = SharedString::from(err.to_string());
+            cx.notify();
+            return false;
+        }
+        true
+    }
+
     /// Возобновление строки ▶ у карточки (`ResumeItem` Queue.cs:259: Auto=true,
     /// стартует без ▶ группы) — не bulk-Unpause (`SetHold`: ждёт группу).
     fn unpause_row(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.ensure_queue_worker(cx) {
+            return;
+        }
         self.queue_status = match self.facade.resume_item(id) {
             Ok(()) => SharedString::new(""),
             Err(err) => SharedString::from(err.to_string()),
@@ -3891,6 +4904,9 @@ impl Shell {
 
     /// ▶ всё/группа из шапки очереди (Queue.cs `Start`) — действие владельца в окне.
     fn start_all(&mut self, cx: &mut Context<Self>) {
+        if !self.ensure_queue_worker(cx) {
+            return;
+        }
         self.queue_status = match self.facade.start_queue(None) {
             Ok(()) => SharedString::new(""),
             Err(err) => SharedString::from(err.to_string()),
@@ -6050,20 +7066,13 @@ impl Shell {
                                 row.eta.clone().unwrap_or_else(|| "—".to_string()),
                             ))
                             .child(Self::kv(palette, "добавлено", row.added.clone()));
-                        // Идущая задача: лоадер конвейера по доле expected (leftSec из снимка).
-                        if let (Some(expected), Some(left)) = (row.expected_sec, row.left_sec) {
-                            if expected > 0 {
-                                let progress = (1.0
-                                    - f64::from(i32::try_from(left).unwrap_or(i32::MAX))
-                                        / f64::from(i32::try_from(expected).unwrap_or(i32::MAX)))
-                                .clamp(0.0, 1.0);
-                                col = col.child(loader::loader(
-                                    palette,
-                                    "Генерация",
-                                    Some(progress),
-                                    !self.facade.animations_enabled(),
-                                ));
-                            }
+                        if row.status == QueueStatus::Known(KnownQueueStatus::Running) {
+                            let progress = loader::Progress::from_snapshot(
+                                row.total,
+                                row.expected_sec,
+                                row.left_sec,
+                            );
+                            col = col.child(Self::kv(palette, "прогресс", progress.readout().1));
                         }
                     }
                     None => {
@@ -6788,8 +7797,15 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|_, _: &FocusPrevField, window, cx| {
                 window.focus_prev(cx);
-            }))
-            .child(self.header(palette, bp, cx));
+            }));
+        // Экран выбора хранилища (ROOT R2.3): пока хранилище не привязано или
+        // недоступно (или показывается предложение раскладки после привязки) —
+        // экран ЗАМЕНЯЕТ основной каркас (шапка/навигация/статус скрыты): до
+        // выбора папки в хранилище записей нет, и делать в окне нечего.
+        if let Some(gate) = self.storage_gate_screen(palette, bp, cx) {
+            return root.child(gate);
+        }
+        root = root.child(self.header(palette, bp, cx));
         let mut body = div().flex().flex_1().min_h(px(0.));
         if bp.shows_sidebar() {
             // Ручное сворачивание на Wide = рейл Compact (v6 200→56).
@@ -6840,6 +7856,18 @@ fn docs_init(facade: &ReadFacade) -> (Vec<String>, Option<String>, String) {
         facade.docs_read(name).unwrap_or_default()
     });
     (list, first, text)
+}
+
+/// Читает локальный каталог или рекомендации поставки при подключении,
+/// просмотре состава и подтверждении. Отрисовка не обращается к диску.
+fn photo_init(facade: &ReadFacade) -> (Option<CatalogData>, SharedString) {
+    match facade.catalog_json() {
+        Err(err) => (None, SharedString::from(err.to_string())),
+        Ok(text) => match CatalogData::parse(&text) {
+            Ok(catalog) => (Some(catalog), SharedString::new("")),
+            Err(err) => (None, SharedString::from(err.to_string())),
+        },
+    }
 }
 
 /// Стартовый тост об инцидентах прошлых запусков: (сколько учтено, тост).

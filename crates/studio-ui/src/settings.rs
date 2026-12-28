@@ -3,7 +3,7 @@
 //! Правила (план восстановления `D:\AI\docs\TODO_PATH.md`, 6.4;
 //! `crates/studio-ui/AGENTS.md`):
 //! - все числа и пути — ТОЛЬКО из конфига ([`SettingsView`] — модель фасада); UI их не
-//!   вычисляет и не дублирует (числа — только из config, studio-rs/AGENTS.md);
+//!   вычисляет и не дублирует (числа — только из config, AGENTS.md);
 //! - правка (6.4b): только `default_count` и `rewrite_mode` — через фасад
 //!   (`update_default_count`/`update_rewrite_mode`): валидация ядра → атомарная
 //!   запись → замена в памяти; отказ дословно в статус-строку. Остальные поля
@@ -203,7 +203,7 @@ mod tests {
         let facade = studio_api::read::open_app(&settings_path);
         let view = facade.settings_view();
         let warning = load_warning(&view).expect("битый файл — причина есть");
-        assert!(!warning.is_empty());
+        assert!(!warning.is_empty(), "битый файл: предупреждение не пустое");
         // Причина — не пустая и не «здоровый» текст: она объясняет фолбэк.
         assert!(
             warning.contains("settings.json"),

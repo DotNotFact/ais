@@ -16,6 +16,9 @@ pub const INSPECTOR_PX: f32 = 320.0;
 /// Минимум рабочей области (UIX §2).
 pub const WORK_MIN_PX: f32 = 320.0;
 
+/// Минимальная ширина списка или деталей задачи.
+pub const QUEUE_PANEL_MIN_PX: f32 = 280.0;
+
 /// Высота шапки окна.
 pub const HEADER_PX: f32 = 48.0;
 
@@ -67,6 +70,27 @@ impl Breakpoint {
         matches!(self, Self::Wide)
     }
 
+    /// Учитываем реальную ширину после раскрытия боковых панелей. На границе
+    /// Wide рабочая область может быть уже, чем у окна Compact.
+    #[must_use]
+    pub fn queue_stacks(self, width: f32, collapsed: bool, hidden: bool) -> bool {
+        if !self.shows_sidebar() {
+            return true;
+        }
+        let nav = if collapsed {
+            NAV_RAIL_PX
+        } else {
+            self.nav_width()
+        };
+        let inspector = if self.shows_inspector() && !hidden {
+            INSPECTOR_PX
+        } else {
+            0.0
+        };
+        let gap = f32::from(studio_theme::tokens::SPACING_STEPS_PX[3]);
+        width - nav - inspector - 2.0 * self.pad() < 2.0 * QUEUE_PANEL_MIN_PX + gap
+    }
+
     /// Ширина навигации в этом брейкпоинте.
     #[must_use]
     pub const fn nav_width(self) -> f32 {
@@ -109,6 +133,18 @@ impl Breakpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_stacks_when_sidebar_and_inspector_consume_panel_space() {
+        let stacked = |width| Breakpoint::from_width(width).queue_stacks(width, false, false);
+        assert!(stacked(375.0));
+        assert!(stacked(520.0));
+        assert!(!stacked(768.0));
+        assert!(stacked(1025.0));
+        assert!(!Breakpoint::Wide.queue_stacks(1025.0, true, false));
+        assert!(!Breakpoint::Wide.queue_stacks(1025.0, false, true));
+        assert!(!stacked(1280.0));
+    }
 
     #[test]
     fn breakpoints_match_the_three_target_widths() {

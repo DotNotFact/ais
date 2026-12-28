@@ -122,7 +122,7 @@ mod tests {
             group_names(&rows),
             vec!["Project".to_owned(), "House".to_owned()]
         );
-        assert!(group_names(&[]).is_empty());
+        assert!(group_names(&[]).is_empty(), "пустых строк: групп нет");
         // Фильтр: None — все; Some — только своя группа.
         assert!(rows.iter().all(|r| row_matches_group(r, None)));
         assert_eq!(

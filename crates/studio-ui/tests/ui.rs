@@ -781,6 +781,77 @@ fn create_form_renders_in_both_themes(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn ad_screen_uses_real_queue_and_waits_for_owner(cx: &mut TestAppContext) {
+    for width in [375_u16, 768, 1280] {
+        let root = fixture_root("remotion-ui");
+        std::fs::write(root.join("data/recipes.json"),r#"[{"key":"ad","title":"Ролик","engine":"film","kind":"Videos","options":["aspect","takes"],"batch":true}]"#).expect("recipe");
+        let facade = studio_api::read::open_app(&root.join("settings.json"));
+        cx.update(gpui_kit::init);
+        let handle = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        gpui_kit::Point::default(),
+                        size(px(f32::from(width)), px(1000.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
+            )
+            .expect("window")
+            .0
+        });
+        cx.update_window(handle, |_, window, cx| {
+            for theme in ["dark", "light"] {
+                window.render_frame(cx);
+                for id in [
+                    "create-topic",
+                    "create-brief",
+                    "film-guide",
+                    "film-voice",
+                    "film-song",
+                    "create-submit",
+                    "create-status",
+                ] {
+                    let bounds = window.find(id).bounds();
+                    println!("{width} {theme} {id} {bounds:?}");
+                    assert!(bounds.size.width > px(0.));
+                }
+                window.click("theme-toggle", cx);
+            }
+            window.click("create-topic", cx);
+            window.input("Мастерская", cx);
+            window.click("create-brief", cx);
+            window.input("https://example.org", cx);
+            window.click("film-song", cx);
+            window.click("film-voice", cx);
+            window.render_frame(cx);
+            // На 375 форма выше окна: рабочая область скроллится (overflow_y_scroll),
+            // и без прокрутки центр кнопки попадает в нижнюю навигацию.
+            if width == 375 {
+                window.scroll(
+                    "work",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-600.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            window.click("create-submit", cx);
+            window.render_frame(cx);
+        })
+        .expect("interaction");
+        let items = queue_items(&root);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["status"], "waiting");
+        assert_eq!(items[0]["payload"]["recipe"], "ad");
+        assert_eq!(items[0]["payload"]["text"], "https://example.org");
+        assert_eq!(items[0]["payload"]["extra"], "+voice\n+song");
+        assert_eq!(items[0]["payload"]["enqueue"], true);
+    }
+}
+
 /// Некорректный бриф (MINOR-2 ревью 09.12.2026): непустой, но < 4 букв/цифр →
 /// `IdeaTooShort` дословно (`Program.cs:311–312`; `build_job.rs:500–501`) — второй
 /// вариант отказа `BuildJob` после `IdeaMissing`.
@@ -847,6 +918,48 @@ fn queue_tab_empty_state(cx: &mut TestAppContext) {
             "▶ нажимает владелец (правило 4)"
         );
     });
+}
+
+/// На временной очереди меняем только статусы фикстуры. Движков и старта нет.
+#[gpui_kit::test]
+fn queue_conveyor_tracks_live_total_and_disappears_on_finish(cx: &mut TestAppContext) {
+    let facade = fixture_facade("queue-conveyor");
+    enqueue_job(&facade, "Рассвет");
+    let id = facade.queue_snapshot().rows[0].id.clone();
+    let queue = facade.queue_arc();
+    let live = facade.live_progress_arc();
+    let handle = open_shell_with(cx, facade);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-queue", cx);
+        window.render_frame(cx);
+        assert!(window.find_all("queue-conveyor").is_empty());
+        queue.mark_running(&id).expect("fixture running");
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("queue-conveyor")
+                .label()
+                .is_some_and(|s| s.contains("Выполняется"))
+        );
+        {
+            let mut progress = live.lock().expect("fixture progress");
+            progress.item_id = Some(id.clone());
+            progress.stage_index = 3;
+            "Рендер кадра".clone_into(&mut progress.stage_text);
+            progress.percent = 80.0;
+        }
+        window.render_frame(cx);
+        // Процент шага 80, всей задачи 10 + 0.9 × 80 = 82.
+        assert_eq!(
+            window.find("queue-conveyor").label(),
+            Some("#1 · Рассвет · Рендер кадра · 82%")
+        );
+        queue.mark_done(&id).expect("fixture complete");
+        window.render_frame(cx);
+        assert!(window.find_all("queue-conveyor").is_empty());
+    })
+    .expect("window");
 }
 
 /// Строки и сортировка: позиции 1..3 в порядке очереди, сводка счётчиков из снимка.
@@ -1782,6 +1895,18 @@ fn settings_tab_load_warning_verbatim(cx: &mut TestAppContext) {
         .expect("битый файл — причина есть");
     let handle = open_shell_with(cx, facade);
     let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Восстановление дефолтов не является выбором папки. Причина
+        // видна до привязки и сохраняется на исходной вкладке после неё.
+        assert_eq!(
+            window.find("storage-profile-warning").label(),
+            Some(expected.as_str())
+        );
+        window.click("storage-path-input", cx);
+        window.input(root.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        window.click("storage-skip", cx);
         window.render_frame(cx);
         window.click("tab-settings", cx);
         window.render_frame(cx);
@@ -3370,7 +3495,16 @@ fn pending_ask_banner_visible_and_deny_resolves(cx: &mut TestAppContext) {
 /// панель harness (кнопка «Интервью») стоит после формы, клики дотягиваются
 /// без скролла (образец `harness_panel_builds_and_applies`).
 fn open_interview_shell(cx: &TestAppContext, root: &std::path::Path) -> gpui_kit::AnyWindowHandle {
+    // У фикстуры свой реальный каталог. Иначе поиск от exe забирает изменчивый
+    // список скиллов разработчика, и положение кнопок зависит от его машины.
+    let skill = root.join("ais/.agents/skills/interview-example");
+    std::fs::create_dir_all(&skill).expect("каталог скилла фикстуры");
+    std::fs::write(skill.join("SKILL.md"), "# Interview example\n").expect("описание скилла");
     let facade = studio_api::read::open_app(&root.join("settings.json"));
+    assert_eq!(
+        facade.harness_skills().expect("локальный канон фикстуры"),
+        ["interview-example"]
+    );
     cx.update(gpui_kit::init);
     cx.update(|cx| {
         gpui_kit::open_window(
@@ -3601,4 +3735,936 @@ fn interview_restores_interrupted_dialog(cx: &mut TestAppContext) {
             "восстановлен на своём вопросе (режим фича, индекс 1)"
         );
     });
+}
+
+// ── Экран выбора хранилища (ROOT R2.3): Unbound/Unavailable → выбор папки,
+// привязка через фасад, предложение раскладки, переподключение. Реальный ФС,
+// временные каталоги, моков нет (идиома фикстур этого файла). ──
+
+/// Непривязанная фикстура (ROOT R2.3, раунд 1): временный каталог БЕЗ
+/// settings.json — чистый старт; `open_app` ничего не пишет,
+/// `storage_status()` = Unbound.
+fn unbound_dir(tag: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("studio-ui-23-{nanos}-{tag}"));
+    std::fs::create_dir_all(&dir).expect("временный каталог создаётся");
+    dir
+}
+
+/// Непривязанный фасад: settings.json отсутствует.
+fn unbound_facade(dir: &std::path::Path) -> Arc<ReadFacade> {
+    studio_api::read::open_app(&dir.join("settings.json"))
+}
+
+/// Фикстура Unavailable (ROOT R2.2/R2.3): settings.json ЕСТЬ (профиль
+/// привязан), но `AiRoot` — путь ПОД ФАЙЛОМ (`blocker`): корень не существует
+/// и создан быть не может — детерминированный аналог пропавшего диска.
+/// Старт-операции `open_app` на таком диске падают и глотаются —
+/// Unavailable сохраняется.
+fn unavailable_facade(dir: &std::path::Path) -> Arc<ReadFacade> {
+    std::fs::write(dir.join("blocker"), "не каталог".as_bytes()).expect("blocker");
+    let lost = dir.join("blocker").join("sub");
+    let settings_path = dir.join("settings.json");
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string(&serde_json::json!({ "AiRoot": lost.to_string_lossy() }))
+            .expect("json"),
+    )
+    .expect("settings.json");
+    studio_api::read::open_app(&settings_path)
+}
+
+/// Окно с готовым фасадом и заданной геометрией + захват сущности Shell
+/// (для темы: переключатель в шапке, которую экран выбора скрывает).
+fn open_storage_window(
+    cx: &TestAppContext,
+    facade: Arc<ReadFacade>,
+    width: f32,
+    height: f32,
+    shell_out: &mut Option<gpui_kit::Entity<Shell>>,
+) -> gpui_kit::AnyWindowHandle {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    gpui_kit::Point::default(),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let shell = cx.new(|cx| Shell::new(facade, window, cx));
+                *shell_out = Some(shell.clone());
+                shell
+            },
+        )
+        .expect("окно оболочки")
+        .0
+    })
+}
+
+/// Содержимое каталога (негативный пин: записей нет).
+fn dir_entries(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .expect("read_dir")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Непривязанное окно: экран выбора папки «вместо» основного — «что случилось»
+/// + «что сделать» + ввод пути; основной каркас (шапка/навигация/рабочая
+/// область/статус-строка) скрыт. До выбора — НИКАКИХ записей (пункт 1).
+#[gpui_kit::test]
+fn storage_gate_unbound_replaces_main_frame(cx: &mut TestAppContext) {
+    let dir = unbound_dir("unbound-frame");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "экран выбора на месте"
+        );
+        assert_eq!(
+            window.find("storage-gate-title").label(),
+            Some("хранилище не привязано"),
+            "«что случилось»: состояние"
+        );
+        assert!(
+            window
+                .find("storage-gate-happened")
+                .label()
+                .is_some_and(|l| l.contains("settings.json")),
+            "«что случилось»: причина"
+        );
+        assert!(
+            window
+                .find("storage-gate-action")
+                .label()
+                .is_some_and(|l| !l.is_empty()),
+            "«что сделать» есть"
+        );
+        assert!(
+            !window.find_all("storage-path-input").is_empty(),
+            "ввод пути"
+        );
+        assert!(
+            !window.find_all("storage-bind").is_empty(),
+            "кнопка привязки"
+        );
+        assert!(
+            !window.find_all("storage-cancel").is_empty(),
+            "кнопка отмены"
+        );
+        // Основной каркас скрыт: экран «вместо», а не поверх.
+        for hidden in ["header", "tab-create", "work", "status"] {
+            assert!(
+                window.find_all(hidden).is_empty(),
+                "элемент основного каркаса {hidden} скрыт экраном выбора"
+            );
+        }
+    });
+    // До выбора папки записей нет: каталог пуст (чистый старт, раунд 1).
+    let entries = dir_entries(&dir);
+    assert!(
+        entries.is_empty(),
+        "до выбора папки не записано ничего: {entries:?}"
+    );
+}
+
+/// Отмена (Esc и кнопка «Отмена»): экран остаётся, ввод очищен, записей нет
+/// (пункт 1). Проверка очищения — поведенческая: привязка пустого поля даёт
+/// отказ «путь не абсолютный» (если бы ввод остался — привязка прошла бы).
+#[gpui_kit::test]
+fn storage_gate_cancel_keeps_screen_and_writes_nothing(cx: &mut TestAppContext) {
+    let dir = unbound_dir("cancel");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // candidate — путь ВНУТРИ временного каталога: тест не пишет мимо ФС.
+        let candidate = dir.join("candidate");
+        // Esc: экран остаётся, ввод очищен.
+        window.click("storage-path-input", cx);
+        window.input(candidate.to_string_lossy().as_ref(), cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "Esc — экран выбора остаётся"
+        );
+        // Пустое поле → отказ «путь не абсолютный»: ввод очищен отменой.
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        let status = window
+            .find("storage-status")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            status.contains("путь не абсолютный"),
+            "отмена очистила ввод (иначе привязка прошла бы): {status}"
+        );
+        // Кнопка «Отмена»: экран остаётся.
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "после отказа экран на месте"
+        );
+        window.click("storage-path-input", cx);
+        window.input(candidate.to_string_lossy().as_ref(), cx);
+        window.click("storage-cancel", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "«Отмена» — экран выбора остаётся"
+        );
+    });
+    // Записей нет: каталог пуст (ни settings.json, ни candidate).
+    let entries = dir_entries(&dir);
+    assert!(
+        entries.is_empty(),
+        "отмена не записывает ничего: {entries:?}"
+    );
+}
+
+/// Ошибка привязки — текст дословно в UI, состояние не меняется, повтор
+/// возможен (пункт 2): пустой путь → отказ ядра; затем верный путь → успех.
+#[gpui_kit::test]
+fn storage_gate_bind_error_verbatim_and_retry(cx: &mut TestAppContext) {
+    let dir = unbound_dir("bind-error");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Пустый путь: отказ валидации абсолютности — дословно из ядра (R2.1).
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        let status = window
+            .find("storage-status")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            status.contains("путь не абсолютный"),
+            "причина дословно: {status}"
+        );
+        assert!(
+            status.contains("выбери папку хранилища"),
+            "подсказка «что сделать» дословно: {status}"
+        );
+        // Состояние не изменилось: экран тот же, записей нет.
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "отказ не закрывает экран"
+        );
+        // Повтор возможен: верный путь (ввод пуст — отказ не заблокировал ввод).
+        let target = dir.join("storage");
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "повторная привязка успешна — предложение раскладки"
+        );
+    });
+    let entries = dir_entries(&dir);
+    assert!(
+        entries.contains(&"settings.json".to_string()) && entries.contains(&"storage".to_string()),
+        "успех записал профиль и корень: {entries:?}"
+    );
+}
+
+/// Занятый файлом путь: отказ «путь занят файлом» дословно, состояние не
+/// меняется (пункт 2: ошибка `BindRoot` видна владельцу).
+#[gpui_kit::test]
+fn storage_gate_bind_file_occupied_verbatim(cx: &mut TestAppContext) {
+    let dir = unbound_dir("bind-file-occupied");
+    std::fs::write(dir.join("not-a-dir.txt"), "файл").expect("файл-препятствие");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let occupied = dir.join("not-a-dir.txt");
+        window.click("storage-path-input", cx);
+        window.input(occupied.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        let status = window
+            .find("storage-status")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            status.contains("путь занят файлом"),
+            "причина дословно: {status}"
+        );
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "отказ не закрывает экран, повтор возможен"
+        );
+    });
+    // Состояние не изменилось: профиля нет.
+    let entries = dir_entries(&dir);
+    assert!(
+        !entries.contains(&"settings.json".to_string()),
+        "отказ не пишет профиль: {entries:?}"
+    );
+}
+
+/// Успех привязки чистого старта → предложение раскладки: четыре относительных
+/// пути дословно из ядра; «Пропустить» — без создания папок → основной Shell
+/// (пункты 2/4: создание — только по явному подтверждению).
+#[gpui_kit::test]
+fn storage_gate_bind_success_layout_offer_then_skip(cx: &mut TestAppContext) {
+    let dir = unbound_dir("layout-skip");
+    let target = dir.join("storage");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !target.exists(),
+            "до привязки корень не создан (записей нет)"
+        );
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        // Предложение раскладки: четыре относительных пути (контракт ROOT).
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "предложение раскладки после привязки"
+        );
+        for (index, expected) in [
+            r"AIS\modules",
+            r"AIS\models",
+            r"AIS\workflows",
+            r"AIS\cache",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let label = window
+                .find(format!("storage-layout-item-{index}"))
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                label.contains(expected),
+                "пункт {index}: {expected} дословно, получено: {label}"
+            );
+        }
+        // «Пропустить»: папки НЕ созданы, основной Shell доступен.
+        window.click("storage-skip", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "успех закрывает экран выбора"
+        );
+        assert!(
+            !window.find_all("tab-create").is_empty(),
+            "основной Shell доступен"
+        );
+    });
+    // Корень создан актом привязки; подпапки раскладки — НЕ созданы (пропуск).
+    assert!(target.is_dir(), "корень создан привязкой");
+    for rel in studio_core::settings::AIS_LAYOUT_DIRS {
+        assert!(
+            !target.join(rel).exists(),
+            "пропуск раскладки не создаёт папки: {rel}"
+        );
+    }
+    // Профиль записан выбранным корнем.
+    let text = std::fs::read_to_string(dir.join("settings.json")).expect("settings.json");
+    assert!(text.contains("storage"), "AiRoot в профиле: {text}");
+}
+
+/// «Создать папки» — явное подтверждение раскладки: четыре папки AIS\* созданы,
+/// ЧУЖИЕ файлы в корне целы (пункт 4: создание только после подтверждения).
+#[gpui_kit::test]
+fn storage_gate_create_dirs_explicit_and_foreign_intact(cx: &mut TestAppContext) {
+    let dir = unbound_dir("create-dirs");
+    let target = dir.join("storage");
+    std::fs::create_dir_all(&target).expect("корень");
+    std::fs::write(target.join("чужой.txt"), "владелец").expect("чужой файл");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "предложение раскладки"
+        );
+        // До подтверждения — папок нет (предложение = чистый лист без I/O).
+        for rel in studio_core::settings::AIS_LAYOUT_DIRS {
+            assert!(
+                !target.join(rel).exists(),
+                "до подтверждения папки нет: {rel}"
+            );
+        }
+        window.click("storage-create-dirs", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "создание закрывает экран выбора"
+        );
+        assert!(
+            !window.find_all("tab-create").is_empty(),
+            "основной Shell доступен"
+        );
+    });
+    for rel in studio_core::settings::AIS_LAYOUT_DIRS {
+        assert!(target.join(rel).is_dir(), "папка создана: {rel}");
+    }
+    assert!(
+        target.join("чужой.txt").is_file(),
+        "чужие файлы в корне целы (контракт ROOT)"
+    );
+}
+
+/// Unavailable (смена буквы диска): экран «хранилище недоступно» с reason и
+/// hint ДОСЛОВО из `StorageStatus` → «Переподключить» → ввод нового пути →
+/// привязка → восстановление (пункт 5). До подтверждения — никаких записей.
+#[gpui_kit::test]
+fn storage_gate_unavailable_shows_reason_and_reconnects(cx: &mut TestAppContext) {
+    let dir = unbound_dir("unavailable");
+    let facade = unavailable_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-gate-title").label(),
+            Some("хранилище недоступно"),
+            "состояние Unavailable"
+        );
+        let happened = window
+            .find("storage-gate-happened")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            happened.contains("не найдена"),
+            "reason дословно из StorageStatus: {happened}"
+        );
+        let action = window
+            .find("storage-gate-action")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            action.contains("переподключи хранилище"),
+            "hint дословно из StorageStatus: {action}"
+        );
+        // Кнопка переподключения на месте (подпись состояния — «Переподключить»;
+        // действие проверяется кликом ниже).
+        assert!(
+            !window.find_all("storage-bind").is_empty(),
+            "кнопка привязки/переподключения на месте"
+        );
+        // До подтверждения — никаких записей: новый корень не создан.
+        let fresh = dir.join("reconnected");
+        assert!(!fresh.exists(), "до переподключения корень не создан");
+        // Переподключение: ввод нового пути → привязка → восстановление.
+        window.click("storage-path-input", cx);
+        window.input(fresh.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "восстановление закрывает экран выбора"
+        );
+        assert!(
+            !window.find_all("tab-create").is_empty(),
+            "основной Shell доступен после переподключения"
+        );
+    });
+    assert!(
+        dir.join("reconnected").is_dir(),
+        "корень переподключения создан"
+    );
+    let text = std::fs::read_to_string(dir.join("settings.json")).expect("settings.json");
+    assert!(
+        text.contains("reconnected"),
+        "AiRoot обновлён переподключением: {text}"
+    );
+}
+
+/// Геометрия и темы: экран выбора на 375 / 768 / 1280 px и в обеих темах —
+/// контролы видимы, геометрия ненулевая (пункт 6).
+#[gpui_kit::test]
+fn storage_gate_widths_and_themes(cx: &mut TestAppContext) {
+    for width in [375_f32, 768., 1280.] {
+        let dir = unbound_dir(&format!("width-{width}"));
+        let facade = unbound_facade(&dir);
+        let mut shell_entity: Option<gpui_kit::Entity<Shell>> = None;
+        let handle = open_storage_window(cx, facade, width, 800., &mut shell_entity);
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                !window.find_all("storage-gate").is_empty(),
+                "экран выбора на {width} px"
+            );
+            for id in [
+                "storage-gate-title",
+                "storage-path-input",
+                "storage-bind",
+                "storage-cancel",
+            ] {
+                let bounds = window.find(id).bounds();
+                assert!(
+                    bounds.size.width > px(0.),
+                    "{id} на {width} px имеет геометрию: {bounds:?}"
+                );
+            }
+        });
+        // Обе темы: тёмная (дефолт) и светлая — экран на месте.
+        let shell = shell_entity.expect("Shell создан");
+        cx.update(|cx| shell.update(cx, |shell, _| shell.set_theme(studio_theme::Theme::Light)));
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                !window.find_all("storage-gate").is_empty(),
+                "экран выбора на {width} px, светлая тема"
+            );
+            assert!(
+                !window.find_all("storage-path-input").is_empty(),
+                "ввод пути в светлой теме на {width} px"
+            );
+        });
+    }
+}
+
+/// Клавиатура (пункт 6): фокус на ввод с первого кадра; Tab-цепочка
+/// ввод → «Привязать» → «Отмена»; Enter в поле привязывает.
+#[gpui_kit::test]
+fn storage_gate_keyboard_tab_chain_and_enter(cx: &mut TestAppContext) {
+    let dir = unbound_dir("keyboard");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Фокус на ввод пути с первого кадра (клавиатурный путь сразу).
+        assert_eq!(
+            window.find("storage-path-input").focused(),
+            Some(true),
+            "стартовый фокус на вводе пути"
+        );
+        // Tab-цепочка: ввод → «Привязать» → «Отмена».
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-bind").focused(),
+            Some(true),
+            "первый Tab — кнопка привязки"
+        );
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-cancel").focused(),
+            Some(true),
+            "второй Tab — кнопка отмены"
+        );
+        // Enter в поле привязывает (клавиатурный путь выбора).
+        let target = dir.join("storage");
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "Enter привязал и показал предложение раскладки"
+        );
+    });
+    assert!(
+        dir.join("storage").is_dir(),
+        "Enter-привязка создала корень"
+    );
+}
+
+// ── Регрессия находки 1 (ревью R2.3): двойной Enter на экранах storage_gate.
+// Кнопки gpui-kit активируются на key-up (`track_focus` + `on_click`); корневой
+// key-down-обработчик не должен дублировать активацию кнопки под фокусом.
+// Идиома нажатия — как `tab_activates_with_enter_key`. ──
+
+/// (а) Фокус «Пропустить» (шаг Layout) + Enter → папки НЕ созданы, шаг =
+/// пропуск. unfixed: key-down выполнил бы `storage_create_dirs` вопреки
+/// намерению пропуска (запись без явного подтверждения). Переход на шаг
+/// раскладки фокусит первую кнопку («Создать папки») — Tab доводит до
+/// «Пропустить» (иначе висячий фокус удалённого поля ломает Tab-цепочку).
+#[gpui_kit::test]
+fn storage_gate_enter_on_skip_button_does_not_create_dirs(cx: &mut TestAppContext) {
+    let dir = unbound_dir("enter-skip");
+    let target = dir.join("storage");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Привязка через Enter в поле → шаг раскладки.
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "шаг предложения раскладки показан"
+        );
+        // Фокус-перехода — на первой кнопке («Создать папки»).
+        assert_eq!(
+            window.find("storage-create-dirs").focused(),
+            Some(true),
+            "переход на шаг раскладки фокусит первую кнопку"
+        );
+        // Tab → «Пропустить».
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-skip").focused(),
+            Some(true),
+            "Tab доводит фокус до «Пропустить»"
+        );
+        // Enter: key-up активирует «Пропустить», а НЕ «Создать папки».
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "пропуск закрыл экран выбора"
+        );
+        assert!(
+            !window.find_all("tab-create").is_empty(),
+            "основной Shell доступен"
+        );
+    });
+    // Папки НЕ созданы: пропуск — без записей.
+    for rel in studio_core::settings::AIS_LAYOUT_DIRS {
+        assert!(
+            !target.join(rel).exists(),
+            "Enter на «Пропустить» не создаёт папки: {rel}"
+        );
+    }
+}
+
+/// (б) Фокус «Отмена» (шаг Choose) + Enter → привязки нет, экран на месте,
+/// записей нет. unfixed: key-down выполнил бы `storage_bind` (запись
+/// settings.json + корень), затем key-up очистил ввод.
+#[gpui_kit::test]
+fn storage_gate_enter_on_cancel_button_does_not_bind(cx: &mut TestAppContext) {
+    let dir = unbound_dir("enter-cancel");
+    let candidate = dir.join("candidate");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("storage-path-input", cx);
+        window.input(candidate.to_string_lossy().as_ref(), cx);
+        // Tab-цепочка: ввод → «Привязать» → «Отмена».
+        window.press("tab", cx);
+        window.render_frame(cx);
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-cancel").focused(),
+            Some(true),
+            "фокус на «Отмена»"
+        );
+        // Enter: key-up активирует «Отмена», а НЕ «Привязать».
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-gate").is_empty(),
+            "экран выбора на месте (отмена не закрыла его)"
+        );
+    });
+    // Привязки нет: ни settings.json, ни корень.
+    let entries = dir_entries(&dir);
+    assert!(
+        !entries.contains(&"settings.json".to_string()),
+        "Enter на «Отмена» не пишет профиль: {entries:?}"
+    );
+    assert!(!candidate.exists(), "Enter на «Отмена» не создаёт корень");
+}
+
+/// (в) Фокус «Привязать» (шаг Choose) + Enter → ОДИНАРНАЯ привязка, шаг
+/// предложения раскладки ПОКАЗАН. Поведенческий guard фикса: `on_key` не
+/// дублирует key-down при фокусе на кнопке — кнопка активируется key-up сама.
+/// (Двойная привязка на «Привязать» не манифестирует: key-up подавляется после
+/// обработки key-down в `on_key` — тест проверяет целевое итоговое состояние,
+/// не различитель бага; различители — тесты (а) и (б).)
+#[gpui_kit::test]
+fn storage_gate_enter_on_bind_button_binds_once_and_shows_layout(cx: &mut TestAppContext) {
+    let dir = unbound_dir("enter-bind");
+    let target = dir.join("storage");
+    let facade = unbound_facade(&dir);
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        // Tab: ввод → «Привязать».
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-bind").focused(),
+            Some(true),
+            "фокус на «Привязать»"
+        );
+        // Enter: key-up активирует «Привязать» ОДИН раз (фикс: on_key не
+        // дублирует key_down при фокусе на кнопке) — шаг раскладки не пропущен.
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "предложение раскладки показано (одинарная привязка, шаг не пропущен)"
+        );
+    });
+    assert!(target.is_dir(), "корень создан привязкой");
+    let text = std::fs::read_to_string(dir.join("settings.json")).expect("settings.json");
+    assert!(text.contains("storage"), "AiRoot в профиле: {text}");
+}
+
+/// (г) Enter при фокусе на вводе — прежний сценарий (работает как раньше):
+/// хендл ввода НЕ в пуле `dyn_focus` → `focused_key` = None → корневой
+/// обработчик привязывает. Пин precondition: `focused_control_key()` = None.
+#[gpui_kit::test]
+fn storage_gate_enter_on_input_binds(cx: &mut TestAppContext) {
+    let dir = unbound_dir("enter-input");
+    let target = dir.join("storage");
+    let facade = unbound_facade(&dir);
+    let mut shell_entity: Option<gpui_kit::Entity<Shell>> = None;
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut shell_entity);
+    let shell = shell_entity.expect("Shell создан");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Фокус на ввод пути (стартовый).
+        assert_eq!(
+            window.find("storage-path-input").focused(),
+            Some(true),
+            "стартовый фокус на вводе пути"
+        );
+        // Precondition: хендл ввода не в пуле dyn_focus → ключа фокуса нет.
+        let focused_key = cx.read_entity(&shell, |shell, _| shell.focused_control_key());
+        assert_eq!(focused_key, None, "фокус на вводе — ключа в пуле нет");
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "Enter на вводе привязал и показал предложение раскладки"
+        );
+    });
+    assert!(target.is_dir(), "Enter-привязка на вводе создала корень");
+}
+
+// ── ROOT R2.4: микрофикс фокуса (остаток ревью R2.3): при закрытии гейта
+// фокус не висит на удалённой кнопке — он уходит на вкладку текущего раздела
+// (тот же приём, что Ctrl+цифра: `tab_focus[index].focus`), и Tab-цепочка
+// основного каркаса работает. Различитель: unfixed фокус оставался бы на
+// удалённой кнопке гейта («storage-skip» / «storage-create-dirs» /
+// «storage-bind») — ключа вкладки основного каркаса нет, Tab не двигается. ──
+
+/// «Пропустить» → основной Shell: фокус — на вкладку текущего раздела
+/// (дефолт — «Создать»), Tab двигает фокус на следующую вкладку (цепочка
+/// не сломана висячим фокусом удалённой кнопки гейта).
+#[gpui_kit::test]
+fn storage_gate_skip_focuses_frame_tab_and_tab_chain_works(cx: &mut TestAppContext) {
+    let dir = unbound_dir("focus-skip");
+    let target = dir.join("storage");
+    let facade = unbound_facade(&dir);
+    let mut shell_entity: Option<gpui_kit::Entity<Shell>> = None;
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut shell_entity);
+    let shell = shell_entity.expect("Shell создан");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "шаг предложения раскладки"
+        );
+        window.click("storage-skip", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "пропуск закрыл экран выбора"
+        );
+        // Фокус — на вкладку текущего раздела, не на гейт.
+        assert_eq!(
+            window.find("tab-create").focused(),
+            Some(true),
+            "после закрытия гейта фокус — на вкладку раздела"
+        );
+        let focused_key = cx.read_entity(&shell, |shell, _| shell.focused_control_key());
+        assert_eq!(
+            focused_key.as_deref(),
+            Some("tab:0"),
+            "ключ фокуса — вкладка раздела"
+        );
+        // Tab-цепочка работает: Tab двигает фокус на следующую вкладку.
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-queue").focused(),
+            Some(true),
+            "Tab двигает фокус на следующий раздел"
+        );
+        let moved = cx.read_entity(&shell, |shell, _| shell.focused_control_key());
+        assert_eq!(moved.as_deref(), Some("tab:1"), "следующая остановка");
+    });
+}
+
+/// «Создать папки» (после подтверждения создания) → основной Shell: то же —
+/// фокус на вкладку раздела, Tab-цепочка работает.
+#[gpui_kit::test]
+fn storage_gate_create_dirs_focuses_frame_tab(cx: &mut TestAppContext) {
+    let dir = unbound_dir("focus-create-dirs");
+    let target = dir.join("storage");
+    let facade = unbound_facade(&dir);
+    let mut shell_entity: Option<gpui_kit::Entity<Shell>> = None;
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut shell_entity);
+    let shell = shell_entity.expect("Shell создан");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("storage-path-input", cx);
+        window.input(target.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all("storage-layout").is_empty(),
+            "шаг предложения раскладки"
+        );
+        window.click("storage-create-dirs", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "создание закрыло экран выбора"
+        );
+        assert_eq!(
+            window.find("tab-create").focused(),
+            Some(true),
+            "после закрытия гейта фокус — на вкладку раздела"
+        );
+        let focused_key = cx.read_entity(&shell, |shell, _| shell.focused_control_key());
+        assert_eq!(focused_key.as_deref(), Some("tab:0"));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-queue").focused(),
+            Some(true),
+            "Tab двигает фокус на следующий раздел"
+        );
+    });
+    // Создание подтверждено: четыре папки раскладки на месте.
+    for rel in studio_core::settings::AIS_LAYOUT_DIRS {
+        assert!(target.join(rel).is_dir(), "папка создана: {rel}");
+    }
+}
+
+/// Переподключение (Unavailable → `bind_root` нового корня): гейт закрывается
+/// СРАЗУ (шаг раскладки не показывается) — фокус не висит на удалённой кнопке
+/// «Переподключить», а уходит на вкладку раздела; Tab-цепочка работает.
+#[gpui_kit::test]
+fn storage_gate_reconnect_focuses_frame_tab(cx: &mut TestAppContext) {
+    let dir = unbound_dir("focus-reconnect");
+    let fresh = dir.join("reconnected");
+    let facade = unavailable_facade(&dir);
+    let mut shell_entity: Option<gpui_kit::Entity<Shell>> = None;
+    let handle = open_storage_window(cx, facade, 1280., 800., &mut shell_entity);
+    let shell = shell_entity.expect("Shell создан");
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("storage-gate-title").label(),
+            Some("хранилище недоступно"),
+            "состояние Unavailable"
+        );
+        window.click("storage-path-input", cx);
+        window.input(fresh.to_string_lossy().as_ref(), cx);
+        window.click("storage-bind", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find_all("storage-gate").is_empty(),
+            "переподключение закрыло экран выбора"
+        );
+        assert_eq!(
+            window.find("tab-create").focused(),
+            Some(true),
+            "после закрытия гейта фокус — на вкладку раздела, а не на удалённую кнопку"
+        );
+        let focused_key = cx.read_entity(&shell, |shell, _| shell.focused_control_key());
+        assert_eq!(focused_key.as_deref(), Some("tab:0"));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("tab-queue").focused(),
+            Some(true),
+            "Tab двигает фокус на следующий раздел"
+        );
+    });
+    assert!(
+        fresh.is_dir(),
+        "корень переподключения создан (фикс не меняет семантику привязки)"
+    );
+}
+
+#[gpui_kit::test]
+fn create_sections_hide_unrelated_controls_and_keep_draft(cx: &mut TestAppContext) {
+    let handle = open_shell_sized(cx, "sections", 1280., 1050.);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find_all("harness-build").is_empty());
+        window.click("create-topic", cx);
+        window.input("Морской берег", cx);
+        window.click("create-models", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("custom-photo-toggle").is_empty());
+        assert!(window.find_all("create-submit").is_empty());
+        window.click("create-tools", cx);
+        window.render_frame(cx);
+        assert!(window.find_all("custom-photo-toggle").is_empty());
+        assert!(!window.find_all("harness-build").is_empty());
+        window.click("create-editor", cx);
+        window.render_frame(cx);
+        assert!(!window.find_all("create-topic").is_empty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn external_job_shows_live_progress_on_create(cx: &mut TestAppContext) {
+    let facade = fixture_facade("external");
+    let handle = open_shell_with(cx, facade.clone());
+    enqueue_job(&facade, "Студия");
+    let id = facade.queue_snapshot().rows[0].id.clone();
+    facade.queue_arc().mark_running(&id).unwrap();
+    let live = facade.live_progress_arc();
+    {
+        let mut p = live.lock().unwrap();
+        p.item_id = Some(id);
+        p.percent = 60.;
+        p.stage_index = 2;
+        "Сэмплинг".clone_into(&mut p.stage_text);
+    }
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("workspace-progress")
+                .label()
+                .is_some_and(|s| s.contains("Сэмплинг") && s.contains("60"))
+        );
+        assert!(!window.find_all("create-topic").is_empty());
+    })
+    .unwrap();
 }

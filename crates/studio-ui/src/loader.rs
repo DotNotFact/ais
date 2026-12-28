@@ -1,9 +1,9 @@
-//! Лоадер конвейера: стадии задачи, пиксель-куб по треку, пилюли этапов.
+//! Лоадер конвейера: движение по треку и подтверждённая стадия из снимка.
 //!
 //! Анимация привязана к состоянию (прогресс задачи), не «ради красоты»
 //! (скилл pixel-motion, slop-checklist п.1-2): рендер — функция прогресса,
-//! перерисовка — от опросов снапшота. При reduced-motion куб квантуется
-//! на границы стадий (статичные шаги), дизер-«рассвет» без нарастания.
+//! перерисовка — от опросов снапшота. При reduced-motion у шкалы нет
+//! движущейся головки и шлейфа, но сохраняется точная доля заполнения.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{div, px};
@@ -37,7 +37,7 @@ pub const fn repaint_delay(
     }
 }
 
-/// Стадии конвейера задачи (пилюли сверху вниз по референсу владельца).
+/// Словарь этапов. Номер четверти прогресса не определяет состояние задачи.
 pub const STAGES: [&str; 4] = ["Очередь", "Генерация", "Проверка", "Готово"];
 
 /// Число клеток трека.
@@ -70,7 +70,7 @@ pub const fn track_cell_kind(cell: usize, cube: usize, trail: usize) -> CellKind
     }
 }
 
-/// Индекс стадии по прогрессу 0..1 (1.0 — последняя, «Готово»).
+/// Индекс четверти трека. Не использовать как статус задачи.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -97,7 +97,7 @@ pub fn cube_cell(progress: f64, reduced: bool, track_cells: usize) -> usize {
     if track_cells == 0 {
         return 0;
     }
-    if reduced {
+    if reduced && progress < 1.0 {
         let stage = stage_for(progress);
         return (stage * track_cells / STAGES.len()).min(track_cells - 1);
     }
@@ -105,10 +105,9 @@ pub fn cube_cell(progress: f64, reduced: bool, track_cells: usize) -> usize {
     cell.min(track_cells - 1)
 }
 
-/// Пиксель-куб (маска 8×7): T — верхняя грань (акцент), L — левая (линия),
-/// R — правая (bg2). Заглушка GLB без превью в библиотеке.
+/// Пиксель-куб (маска 8×7). Светлая грань сверху, две боковые грани в цветах темы.
 pub const CUBE_MASK: [&str; 7] = [
-    "...TT...", "..TTTT..", ".LTTTTR.", "LLLTTRRR", ".LLTTRR.", "..LTTR..", "...RR...",
+    "...TT...", ".TTTTTT.", "LLTTTTRR", "LLLLRRRR", "LLLLRRRR", ".LLLRRR.", "...LR...",
 ];
 
 /// Пиксель-куб по маске `CUBE_MASK` клетками `cell_px`.
@@ -119,9 +118,9 @@ pub fn cube_glyph(palette: Palette, cell_px: f32) -> impl IntoElement {
         let mut line = div().flex();
         for cell in row.chars() {
             let color = match cell {
-                'T' => palette.accent,
-                'L' => palette.line,
-                'R' => palette.bg2,
+                'T' => palette.text,
+                'L' => palette.accent,
+                'R' => palette.accent_deep,
                 _ => palette.bg,
             };
             line = line.child(div().w(px(cell_px)).h(px(cell_px)).bg(gpui_color(color)));
@@ -131,128 +130,127 @@ pub fn cube_glyph(palette: Palette, cell_px: f32) -> impl IntoElement {
     col
 }
 
-/// Панель лоадера: заголовок + процент, трек с кубом, пилюли стадий.
-/// progress=None — неопределённая загрузка (дизер-трек, куб в середине).
+/// Общий прогресс. Процент этапа не является общим процентом.
+/// При отсутствии live-данных оставляем явную пометку об оценке по времени.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    Live(f64),
+    Estimate(f64),
+    Unknown,
+}
+
+impl Progress {
+    #[must_use]
+    pub fn from_snapshot(total: Option<f64>, expected: Option<i64>, left: Option<i64>) -> Self {
+        if let Some(value) = total.filter(|n| n.is_finite() && (0.0..=100.0).contains(n)) {
+            return Self::Live(value / 100.0);
+        }
+        let seconds = |n: Option<i64>| n.and_then(|v| u32::try_from(v).ok()).map(f64::from);
+        match (seconds(expected), seconds(left)) {
+            (Some(duration), Some(remaining)) if duration > 0.0 && remaining > 0.0 => {
+                Self::Estimate((1.0 - remaining / duration).max(0.0))
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    pub(super) fn readout(self) -> (Option<f64>, String) {
+        match self {
+            Self::Live(v) => (Some(v), format!("{:.0}%", (v * 100.0).round())),
+            Self::Estimate(v) => (Some(v), format!("≈{:.0}%", (v * 100.0).round().min(99.0))),
+            Self::Unknown => (None, "Без оценки".to_owned()),
+        }
+    }
+}
+
+/// Результат загрузки библиотеки и других операций без очереди.
 #[must_use]
-#[allow(clippy::too_many_lines)] // Панель: заголовок+трек+пилюли собираются последовательно.
 pub fn loader(
     palette: Palette,
     title: &str,
     progress: Option<f64>,
     reduced: bool,
 ) -> impl IntoElement {
-    let (stage, cube, percent) = match progress {
-        Some(value) => (
-            stage_for(value),
-            cube_cell(value, reduced, TRACK_CELLS),
-            Some(value.clamp(0.0, 1.0)),
-        ),
-        None => (0, TRACK_CELLS / 2, None),
-    };
-    let mut track = div().flex().items_center().gap(px(1.));
-    let stage_cells = TRACK_CELLS / STAGES.len();
+    let source = progress
+        .filter(|n| n.is_finite())
+        .map_or(Progress::Unknown, |v| Progress::Live(v.clamp(0.0, 1.0)));
+    conveyor(palette, title, "", source, reduced)
+}
+
+/// Конвейер очереди. Этап предоставляет движок. Завершение определяет только статус.
+/// Трек заполняет доступную ширину, в неизвестном состоянии не указывает позицию.
+#[must_use]
+pub fn conveyor(
+    p: Palette,
+    title: &str,
+    stage: &str,
+    source: Progress,
+    reduced: bool,
+) -> impl IntoElement {
+    let (progress, readout) = source.readout();
+    let cube = progress.map(|v| cube_cell(v, false, TRACK_CELLS));
+    let trail = if reduced { 0 } else { TRAIL_CELLS };
+    let mut track = div().flex().w_full().h(px(16.)).items_center().gap(px(2.));
     for cell in 0..TRACK_CELLS {
-        // Границы стадий: короткая засечка каждые stage_cells клеток.
-        if cell > 0 && cell % stage_cells == 0 {
-            track = track.child(
-                div()
-                    .w(px(2.))
-                    .h(px(10.))
-                    .flex_shrink_0()
-                    .bg(gpui_color(palette.line)),
-            );
-        }
-        let kind = track_cell_kind(cell, cube, TRAIL_CELLS);
-        let filled = match progress {
-            Some(_) => kind != CellKind::Ahead,
-            None => studio_theme::dither::filled(cell, 0, 0.5),
-        };
+        let kind = cube.map(|i| track_cell_kind(cell, i, trail));
         let color = match kind {
-            CellKind::Cube => palette.accent,
-            CellKind::Trail => palette.muted,
-            CellKind::Done | CellKind::Ahead if filled => palette.accent,
-            CellKind::Done | CellKind::Ahead => palette.bg2,
+            Some(CellKind::Cube) if progress == Some(0.0) => p.line,
+            Some(CellKind::Cube | CellKind::Done) => p.accent,
+            Some(CellKind::Trail) => p.accent_deep,
+            None if studio_theme::dither::filled(cell, 0, 0.5) => p.line_strong,
+            _ => p.line,
         };
-        let cell_el = div()
-            .w(px(4.))
-            .h(px(6.))
-            .flex_shrink_0()
-            .border_1()
-            .border_color(gpui_color(palette.line))
-            .bg(gpui_color(color))
-            .flex()
-            .items_center()
-            .justify_center();
-        track = if kind == CellKind::Cube {
-            track.child(cell_el.child(div().w(px(2.)).h(px(2.)).bg(gpui_color(palette.bg))))
+        let height = if !reduced && kind == Some(CellKind::Cube) {
+            16.
+        } else if cell % (TRACK_CELLS / 4) == 0 {
+            12.
         } else {
-            track.child(cell_el)
+            8.
         };
+        track = track.child(div().flex_1().h(px(height)).bg(gpui_color(color)));
     }
-    let mut pills = div().flex().gap(step(1));
-    for (index, label) in STAGES.iter().enumerate() {
-        let pill_kind = if index < stage || percent == Some(1.0) {
-            2 // пройдена (или всё готово)
-        } else {
-            i32::from(index == stage) // 1 — текущая, 0 — впереди
-        };
-        let (border, bg, fg) = match pill_kind {
-            2 => (palette.accent, palette.accent, palette.bg),
-            1 => (palette.accent, palette.bg2, palette.accent),
-            _ => (palette.line, palette.bg2, palette.muted),
-        };
-        pills = pills.child(
-            div()
-                .px(step(2))
-                .py(step(0))
-                .border_1()
-                .border_color(gpui_color(border))
-                .bg(gpui_color(bg))
-                .text_size(font(0))
-                .text_color(gpui_color(fg))
-                .child((*label).to_string()),
-        );
-    }
+    let stage = stage.trim();
     div()
         .flex()
         .flex_col()
         .gap(step(2))
-        .p(step(2))
+        .p(step(3))
+        .min_w(px(0.))
         .border_1()
-        .border_color(gpui_color(palette.line))
-        .bg(gpui_color(palette.bg2))
+        .border_color(gpui_color(p.line))
+        .bg(gpui_color(p.bg))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(step(2))
-                .child(
-                    div()
-                        .w(px(8.))
-                        .h(px(8.))
-                        .flex_shrink_0()
-                        .bg(gpui_color(palette.accent)),
-                )
+                .child(cube_glyph(p, 3.))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .text_size(font(1))
+                        .text_size(font(2))
                         .text_ellipsis()
-                        .child(title.to_string()),
+                        .child(title.to_owned()),
                 )
                 .child(
                     div()
-                        .text_size(font(0))
-                        .text_color(gpui_color(palette.muted))
-                        .child(match percent {
-                            Some(value) => format!("{:.0}%", value * 100.0),
-                            None => String::new(),
-                        }),
+                        .flex_shrink_0()
+                        .text_size(font(1))
+                        .text_color(gpui_color(p.text))
+                        .child(readout),
                 ),
         )
         .child(track)
-        .child(pills)
+        .when(!stage.is_empty(), |panel| {
+            panel.child(
+                div()
+                    .text_size(font(1))
+                    .text_color(gpui_color(p.muted))
+                    .text_ellipsis()
+                    .child(stage.to_owned()),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -278,6 +276,21 @@ mod tests {
         assert_eq!(cube_cell(0.3, true, TRACK_CELLS), TRACK_CELLS / 4);
         assert_eq!(cube_cell(0.9, true, TRACK_CELLS), 3 * TRACK_CELLS / 4);
         assert_eq!(cube_cell(0.9, true, 0), 0);
+        // Старый reduced-трек останавливался на 75 % даже после завершения.
+        assert_eq!(cube_cell(1.0, true, TRACK_CELLS), TRACK_CELLS - 1);
+    }
+
+    #[test]
+    fn live_progress_beats_eta_and_silence_is_explicit() {
+        let from = Progress::from_snapshot;
+        assert_eq!(from(Some(81.0), Some(60), Some(30)), Progress::Live(0.81));
+        assert_eq!(from(Some(0.0), None, None), Progress::Live(0.0));
+        assert_eq!(from(None, Some(60), Some(30)), Progress::Estimate(0.5));
+        assert_eq!(from(None, None, None), Progress::Unknown);
+        assert_eq!(from(None, Some(60), Some(0)), Progress::Unknown);
+        assert_eq!(from(Some(f64::NAN), Some(0), Some(30)), Progress::Unknown);
+        assert_eq!(from(Some(101.0), None, None), Progress::Unknown);
+        assert_eq!(from(None, Some(1000), Some(1)).readout().1, "≈99%");
     }
 
     #[test]

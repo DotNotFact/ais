@@ -5,10 +5,10 @@
 //! `src/bin/ais-ui.rs`) и субкоманда `ais ui` (studio-cli, D-P6-5). Окно и
 //! поведение у них одни — второго кода окна нет.
 //!
-//! Библиотека не паникует (studio-rs/AGENTS.md): [`run`] возвращает типизированный [`RunError`];
+//! Библиотека не паникует (AGENTS.md): [`run`] возвращает типизированный [`RunError`];
 //! преобразование в пользовательское сообщение происходит только в бинарнике/CLI. Начальная
 //! геометрия окна — формально утверждённое исключение из правила «числа — только из config»
-//! (studio-rs/docs/decisions.md 09.12.2026): это не визуальный токен и не бизнес-константа,
+//! (docs/decisions.md 09.12.2026): это не визуальный токен и не бизнес-константа,
 //! значение закреплено тестом. Шаг сетки, кегли и все цвета по-прежнему только из `studio-theme`.
 
 use std::sync::Arc;
@@ -18,6 +18,73 @@ use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, si
 use studio_api::read;
 
 use crate::Shell;
+
+// Сначала занимаем порт. При ошибке сохранения профиля отправитель
+// уничтожается и слушатель закрывается, не приняв ни одного запроса.
+struct PendingApi {
+    gate: std::sync::mpsc::Sender<()>,
+    #[cfg(test)]
+    port: u16,
+}
+impl PendingApi {
+    fn start(self) {
+        let _ = self.gate.send(());
+    }
+}
+
+fn prepare_api(facade: &Arc<studio_api::ReadFacade>) -> Result<PendingApi, RunError> {
+    let settings = facade.settings();
+    let server = studio_api::http::HttpServer::bind(
+        settings.daemon_port,
+        studio_api::endpoints::router(facade),
+        &settings,
+    )
+    .map_err(|err| RunError::WindowOpen(err.to_string()))?;
+    #[cfg(test)]
+    let port = server.local_addr().port();
+    let (gate, ready) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("ais-desktop-http".into())
+        .spawn(move || {
+            if ready.recv().is_ok()
+                && let Err(err) = server.serve()
+            {
+                eprintln!("API окна недоступен: {err}");
+            }
+        })
+        .map_err(|err| RunError::WindowOpen(err.to_string()))?;
+    Ok(PendingApi {
+        gate,
+        #[cfg(test)]
+        port,
+    })
+}
+
+pub fn connect(
+    facade: &studio_api::ReadFacade,
+    root: &std::path::Path,
+    desktop: bool,
+) -> Result<Arc<studio_api::ReadFacade>, String> {
+    let mut pending = None;
+    let active = facade
+        .connect_storage_checked(root, |active| {
+            if desktop {
+                pending = Some(prepare_api(active).map_err(|err| {
+                    studio_core::SettingsError::BindRoot {
+                        path: root.display().to_string(),
+                        reason: err.to_string(),
+                        hint: "Проверьте порт API и закройте второй экземпляр AIS".into(),
+                    }
+                })?);
+            }
+            Ok(())
+        })
+        .map_err(|err| err.to_string())?;
+    if let Some(api) = pending {
+        api.start();
+    }
+    Ok(active)
+}
 
 /// Гарнитура Fira Code (OFL-1.1, `assets/fonts/OFL.txt`) — встраивается в exe:
 /// на машине пользователя шрифт может отсутствовать, а дизайн требует mono везде
@@ -83,6 +150,22 @@ pub fn run() -> Result<(), RunError> {
 ///
 /// Те же, что у [`run`].
 pub fn run_with_facade(facade: Arc<studio_api::ReadFacade>) -> Result<(), RunError> {
+    // Both desktop entry points use this facade. Do not leave an inert Start button.
+    // ROOT (26.12.2026, docs/decisions.md): непривязанный профиль — без воркер-цикла:
+    // claim_queue создаёт data\queue и queue.json.worker.lock (запись в хранилище).
+    // Окно открывается без записей; воркер поднимется после привязки (выбор папки — раунд 2).
+    let _worker = if matches!(
+        facade.storage_status(),
+        studio_core::settings::StorageStatus::Available
+    ) {
+        let api = prepare_api(&facade)?;
+        let worker = studio_api::worker::spawn_loop(Arc::clone(&facade))
+            .map_err(|e| RunError::WindowOpen(e.to_string()))?;
+        api.start();
+        Some(worker)
+    } else {
+        None
+    };
     let outcome = std::sync::Arc::new(std::sync::OnceLock::new());
     let outcome_for_app = std::sync::Arc::clone(&outcome);
     gpui_kit::application().run(move |cx: &mut App| {
@@ -92,7 +175,7 @@ pub fn run_with_facade(facade: Arc<studio_api::ReadFacade>) -> Result<(), RunErr
         match gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                // Проект называется «ais» (аббревиатура AI Studio): заголовок окна.
+                // Заголовок окна AIS.
                 titlebar: Some(TitlebarOptions {
                     title: Some("ais".into()),
                     ..TitlebarOptions::default()
@@ -100,7 +183,13 @@ pub fn run_with_facade(facade: Arc<studio_api::ReadFacade>) -> Result<(), RunErr
                 ..WindowOptions::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new(Arc::clone(&facade), window, cx)),
+            |window, cx| {
+                cx.new(|cx| {
+                    let mut shell = Shell::new(Arc::clone(&facade), window, cx);
+                    shell.desktop_api = true;
+                    shell
+                })
+            },
         ) {
             Ok(_) => {
                 // set() после первой записи возвращает ошибку — её намеренно нет:
@@ -119,5 +208,94 @@ pub fn run_with_facade(facade: Arc<studio_api::ReadFacade>) -> Result<(), RunErr
         Some(Err(err)) => Err(err.clone()),
         // Защитная ветка: цикл платформы завершился, не выполнив замыкание запуска.
         None => Err(RunError::WindowNotOpened),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+    use studio_api::{KnownQueueStatus, QueueStatus, http::Client};
+
+    fn temp() -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ais-desktop-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::write(
+            root.join("data/recipes.json"),
+            r#"[{"key":"photo","engine":"comfy","kind":"Images"}]"#,
+        )
+        .unwrap();
+        root
+    }
+
+    #[test]
+    fn desktop_http_shared_queue_on_start_and_after_binding() {
+        for bound in [true, false] {
+            let root = temp();
+            let path = root.join("settings.json");
+            let mut profile = serde_json::json!({"ToolPolicy":"never","DaemonPort":0});
+            if bound {
+                profile["AiRoot"] = serde_json::json!(root);
+            }
+            fs::write(&path, profile.to_string()).unwrap();
+            let facade = read::open_app(&path);
+            let mut listener = None;
+            let facade = if bound {
+                listener = Some(prepare_api(&facade).unwrap());
+                facade
+            } else {
+                assert!(!facade.settings().is_bound());
+                facade
+                    .connect_storage_checked(&root, |new| {
+                        listener = Some(prepare_api(new).unwrap());
+                        Ok(())
+                    })
+                    .unwrap()
+            };
+            let listener = listener.unwrap();
+            let mut settings = facade.settings();
+            settings.daemon_port = listener.port;
+            listener.start();
+            let cli = Client::new(&settings);
+            let (code, body) = cli
+                .post_json(
+                    "/api/run",
+                    &serde_json::json!({"recipe":"photo","topic":"Коты","text":"Тихий двор"}),
+                )
+                .unwrap();
+            assert_eq!(code, 200, "{body}");
+            let snap = facade.queue_snapshot();
+            assert!(!snap.running);
+            assert_eq!(snap.rows.len(), 1);
+            assert_eq!(snap.rows[0].id, body["id"].as_str().unwrap());
+            assert_eq!(
+                snap.rows[0].status,
+                QueueStatus::Known(KnownQueueStatus::Waiting)
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn desktop_http_occupied_port_keeps_profile_unchanged() {
+        let root = temp();
+        let path = root.join("settings.json");
+        let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let original =
+            serde_json::json!({"DaemonPort":taken.local_addr().unwrap().port()}).to_string();
+        fs::write(&path, &original).unwrap();
+        let facade = read::open_app(&path);
+        let reason = connect(&facade, &root, true).err().unwrap();
+        assert!(
+            reason.contains(&taken.local_addr().unwrap().port().to_string()),
+            "{reason}"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert!(!facade.settings().is_bound());
+        fs::remove_dir_all(root).unwrap();
     }
 }

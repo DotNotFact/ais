@@ -203,7 +203,10 @@ mod tests {
         assert_eq!(found[0].action, Action::Go(Tab::Queue));
         // Подстрока в пояснении тоже находит команду.
         assert_eq!(filter("идеи")[0].action, Action::Go(Tab::Wishlist));
-        assert!(filter("нет-такого").is_empty());
+        assert!(
+            filter("нет-такого").is_empty(),
+            "нет совпадений: список пуст"
+        );
     }
 
     #[test]
@@ -226,13 +229,25 @@ mod tests {
     fn matched_indices_mark_substring_and_subsequence() {
         assert_eq!(matched_indices("Очередь", "черед"), vec![1, 2, 3, 4, 5]);
         assert_eq!(matched_indices("Очередь", "очр"), vec![0, 1, 3]);
-        assert!(matched_indices("Очередь", "").is_empty());
-        assert!(matched_indices("Очередь", "zzz").is_empty());
+        assert!(
+            matched_indices("Очередь", "").is_empty(),
+            "пустой запрос: подсветки нет"
+        );
+        assert!(
+            matched_indices("Очередь", "zzz").is_empty(),
+            "нет букв запроса: подсветки нет"
+        );
         // «задч» в подписи нет (з) — подсветки нет, команду находит подсказка.
-        assert!(matched_indices("Очередь", "задч").is_empty());
+        assert!(
+            matched_indices("Очередь", "задч").is_empty(),
+            "в подписи нет: подсветки нет"
+        );
         // lowercase расширяет İ в i̇ — индексы разъедутся с оригиналом,
         // честно без подсветки (не кривая проекция на чужие символы).
-        assert!(matched_indices("İstanbul", "s").is_empty());
+        assert!(
+            matched_indices("İstanbul", "s").is_empty(),
+            "проекция разъезжается: подсветки нет"
+        );
     }
 
     #[test]
