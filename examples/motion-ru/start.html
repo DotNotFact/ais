@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIS · Монтажная</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10121b;color:#f8f8fc;font:16px/1.5 system-ui,sans-serif}main{width:min(94%,1060px);margin:3vh auto}header,.bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}b{letter-spacing:.14em;color:#acafff}h1{font-size:clamp(22px,3vw,34px);margin:.35em 0}canvas{width:100%;aspect-ratio:16/9;display:block;border-radius:12px;background:#1a2030}button,select{background:#272c41;color:white;border:1px solid #474e70;border-radius:9px;font:inherit;padding:9px 14px;cursor:pointer}button{background:#c1fc91;color:#17220d;font-weight:650;min-width:120px}input{flex:1;min-width:135px;accent-color:#c1fc91}output{font-variant-numeric:tabular-nums}p,small{color:#c1c6dc}.bar,details{margin:16px 0}summary{cursor:pointer;color:#c1fc91}code{overflow-wrap:anywhere}
+</style><main><header><b>AIS / MOTION</b><small>Пробный просмотр · без звука</small></header>
+<h1 id="title">От идеи до кадра</h1>
+<canvas aria-label="Предпросмотр ролика"></canvas>
+<div class="bar"><button id="play">Смотреть</button><input id="seek" type="range" min="0" value="0" aria-label="Кадр"><output id="time"></output><select id="scene" aria-label="Перейти к сцене"></select></div>
+<details><summary>Как сделать свой ролик с ИИ?</summary><p>Откройте папку проекта в ИИ-редакторе. Скопируйте запрос и добавьте тему.</p><p>«Спроси меня о продукте и действии зрителя. По образцу sample.json в examples/motion-ru составь свой бриф. Согласуй текст со мной. Установи зависимости командой npm ci в этой папке, запусти node demo.mjs с путём к новому JSON и покажи my-film.html. Ничего не публикуй».</p><p>Это анимированный черновик. Для озвучки и MP4 понадобится очередь AIS. Подробности в BRIEF.md.</p></details>
+<p id="error" role="alert"></p></main>
+<script src="geometry.js"></script><script src="staging.js"></script><script src="scenes.js"></script><script src="demo-data.js"></script>
+<script>
+const get=id=>document.getElementById(id);
+try{
+ const {board,direction,client}=globalThis.aisDemo;
+ const painter=createFilmPainter(document.querySelector("canvas"),board,direction,1280,false,client);
+ const names=["Идея","Вопрос","Связи","Диафрагма","Запрос","Сборка","Проверка","Дерево","Финал"];
+ const seek=get("seek"),play=get("play"),scene=get("scene");
+ if(!client.studio)get("title").textContent=client.product;
+ direction.scenes.forEach(({start},i)=>scene.add(new Option((i+1)+" · "+names[i],start)));
+ seek.max=board.frames-1;
+ let raf=null,origin;
+ function show(f){
+   painter.draw(f);seek.value=f;
+   scene.selectedIndex=direction.scenes.findIndex(s=>f<s.end);
+   get("time").textContent=(f/board.fps).toFixed(1)+" / "+(board.frames/board.fps).toFixed(1)+" с";
+ }
+ function pause(){cancelAnimationFrame(raf);raf=null;play.textContent="Смотреть"}
+ function tick(t){
+   const f=Math.min(+seek.max,Math.max(0,Math.floor((t-origin)*board.fps/1000)));
+   show(f);if(f===+seek.max)pause();else raf=requestAnimationFrame(tick);
+ }
+ play.onclick=()=>{if(raf!==null)return pause();if(+seek.value===+seek.max)show(0);
+ origin=performance.now()-1000*seek.value/board.fps;play.textContent="Пауза";raf=requestAnimationFrame(tick)};
+ seek.oninput=()=>{pause();show(+seek.value)};
+ scene.onchange=()=>{pause();show(+scene.value)};
+ document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
+ show(0);
+}catch(e){get("error").textContent="Не удалось показать сцену. Распакуйте всю папку и откройте в актуальном Chrome или Edge. "+e.message}
+</script></html>
