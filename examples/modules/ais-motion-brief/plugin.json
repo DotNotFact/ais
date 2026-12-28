@@ -1,0 +1,11 @@
+{
+  "key": "ais-motion-brief",
+  "version": "1.0.0",
+  "title": "План короткого ролика",
+  "label": "План ролика",
+  "short": "Бриф",
+  "kind": "Text",
+  "engine": "none",
+  "prompt": "outline.md",
+  "note": "Откройте prompts/outline.md и передайте его своему ИИ-редактору вместе с темой."
+}

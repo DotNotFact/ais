@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "modules": [
+    {
+      "id": "ais-motion-brief",
+      "version": "1.0.0",
+      "title": "План короткого ролика",
+      "license": "MIT",
+      "files": {
+        "plugin.json": {
+          "bytes": 375,
+          "sha256": "742580a0a92116df020bfe023f681af22b3ce888d48b70605338d13d810fa71a"
+        },
+        "prompts/outline.md": {
+          "bytes": 1401,
+          "sha256": "8e9329e96c72de2ec16b7308efa86007df3eae90c1ec5f05b61752100098afd3"
+        }
+      }
+    }
+  ]
+}
