@@ -69,6 +69,19 @@ jobs:
       - name: Test (workspace)
         run: cargo test --workspace
 
+      # ROOT (26.12.2026, docs/decisions.md): чистый старт больше не создаёт settings.json
+      # и каталоги хранилища автоматически — selftest на чистом runner'у нужен явный профиль:
+      # target\settings.json (default_settings_path) с временным AiRoot. Раньше профиль
+      # создавалась первым запуском и тянул за собой D:\AI на runner'е; теперь песочница
+      # выдаётся явно, в RUNNER_TEMP.
+      - name: Selftest profile (temp AiRoot)
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'ais-selftest-root'
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'data') | Out-Null
+          (@{ AiRoot = $root } | ConvertTo-Json -Compress) |
+            Set-Content -Path 'target\settings.json' -Encoding utf8NoBOM
+
       # Selftest порта (секции 0–5): без живых движков — SKIP по отсутствующему
       # окружению допустим, FAIL — нет (как локальный гейт selftest в verify.ps1).
       - name: Selftest

@@ -32,6 +32,16 @@ jobs:
       - name: Build (release)
         run: cargo build --release
 
+      # ROOT (26.12.2026, docs/decisions.md): чистый старт не создаёт settings.json и
+      # каталоги хранилища — smoke-selftest'у нужен явный профиль с временным AiRoot.
+      - name: Smoke profile (temp AiRoot)
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'ais-selftest-root'
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'data') | Out-Null
+          (@{ AiRoot = $root } | ConvertTo-Json -Compress) |
+            Set-Content -Path 'target\settings.json' -Encoding utf8NoBOM
+
       - name: Smoke (selftest без движков)
         run: cargo run --release -q -p studio-cli -- selftest
 
