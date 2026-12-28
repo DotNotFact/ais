@@ -5,6 +5,12 @@ target/
 data/
 # исключение: тест-снапшот recipes.json (фикстура include_str!, не рантайм-данные)
 !crates/studio-core/tests/data/
+# исключение: встроенные правила целостности crypto-gate (версионируются; тикеты 0.12/8.1)
+!crates/studio-crypto/data/
+# исключение: встроенный каталог комплектов — версионируемые данные репозитория
+# (PACK.1; без этого исключения `data/` ниже молча пропускал бы catalog.json при
+# `git add -A`, и тесты data-payload падали бы на чистом клоне/CI)
+!crates/studio-market/data/
 
 # логи (verify пишет logs\verify.log, red_streak.json)
 logs/
@@ -25,8 +31,7 @@ harness/repo_snapshot.md
 # .claude/skills — junction на .agents/skills (одна физическая копия скиллов; ссылки не версионируются)
 /.claude/skills/
 
-# .agents/skills/rust-testing — junction на personal-wiki (домашний канон); ссылки не версионируются
-/.agents/skills/rust-testing/
+# .agents/skills/rust-testing — часть канона скиллов AIS (версионируется, как и остальные скиллы)
 
 # зависимости Node.js
 node_modules/
