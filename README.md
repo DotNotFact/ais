@@ -1,3 +1,9 @@
+# AIS · Первый ролик
+
+После скачивания распакуйте проект и откройте [examples/motion-ru/start.html](examples/motion-ru/start.html) в браузере. Нажмите «Смотреть». Под плеером есть запрос для ИИ, который поможет создать свой черновик.
+
+[Форк, задачи, метрики и отправка изменений](docs/CONTRIBUTING-AIS.md) · [GitHub Issues](https://github.com/DotNotFact/ais/issues)
+
 # studio-rs — AI Studio на Rust + GPUI
 
 Портативный exe-оркестратор локальной генерации (текст → фото / видео / голос / 3D / урок) —
