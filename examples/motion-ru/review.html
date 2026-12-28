@@ -1,0 +1,126 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIS · Монтажный стол</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1512px;padding:clamp(12px,3vw,40px);font:16px/1.45 'Segoe UI',sans-serif;color:#f2f2ef;background:#111417}
+header,nav,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:16px}
+h1{font-size:clamp(20px,3vw,32px);font-weight:550;letter-spacing:-.03em;margin:0}b,output,small{font:14px Consolas,monospace;color:#c5f7ad}
+main{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}figure{margin:0;min-width:0}video{display:block;width:100%;aspect-ratio:16/9;background:black}
+figcaption,p{font-size:14px;color:#bfc7cc;margin:8px 0}main.mix{position:relative;display:block}.mix figure+figure{position:absolute;inset:0;opacity:.5}.mix figcaption{visibility:hidden}
+button,textarea{font:inherit;border:1px solid #48515a;border-radius:4px;background:#1f2429;color:inherit;padding:8px 13px}button{cursor:pointer}button.active,button:hover{background:#c5f7ad;color:#101812}button.bad{border-bottom:2px solid #fb9871}button:focus-visible,input:focus-visible{outline:2px solid #fff}
+input,canvas,textarea{display:block;width:100%;accent-color:#c5f7ad;margin:12px 0}canvas{height:74px;background:#1a1e22}textarea{height:68px}section{border-top:1px solid #46494d;padding-top:12px;margin-top:16px}#report{color:#ffb598}#pos{margin-left:auto}#notes{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:740px){main{grid-template-columns:1fr}button{font-size:14px}nav{flex-wrap:nowrap;overflow-x:auto}nav button{white-space:nowrap}#pos{margin-left:0}}
+</style>
+<header><h1>AIS / Монтажный стол</h1><b id="verdict"></b></header>
+<nav aria-label="Сцены"></nav>
+<main><figure><video id="source" playsinline muted preload="auto" src="source.mp4"></video><figcaption>01 · Референс</figcaption></figure>
+<figure><div style="position:relative"><video id="render" playsinline muted preload="auto" src="render.mp4"></video><canvas style="position:absolute;inset:0;height:100%;margin:0;pointer-events:none;background:transparent" width="1920" height="1080" id="trail" aria-label="След выбранного слоя"></canvas></div><figcaption>02 · Remotion</figcaption></figure></main>
+<div class="tools"><button id="back">← Кадр</button><button id="play">Смотреть</button><button id="next">Кадр →</button><button id="mix">Наложить</button><button id="worst">К расхождению</button><button id="slow">×1</button><button id="sound" hidden aria-pressed="false">Включить звук AIS</button><output id="pos"></output></div>
+<input type="range" min="0" value="0" id="seek" aria-label="Номер кадра">
+<canvas width="1120" height="100" id="plot" aria-label="Интенсивность движения по кадрам"></canvas>
+<p>Зелёный график — референс, голубой — результат, вертикальная линия — текущий кадр. Пробел запускает просмотр, стрелки двигают на один кадр. Референс без звука. Стрелка ↓ отмечает ухудшение относительно предыдущего монтажа по порогам проверки.</p>
+<section><strong id="report"></strong><p id="detail"></p>
+<div class="tools" id="spans"></div>
+<details id="layers" hidden><summary>Движение слоёв AIS</summary>
+<label>След за 9 кадров <select id="target"><option value="">Выключен</option></select></label>
+<p>Положение центра или опорной точки в пикселях, масштаб и угол. Локальные координаты отсчитываются от родителя. Окружности измерены по радиусу. Данные холста до перекрытий и обрезки.</p>
+<div style="overflow:auto"><table style="width:100%;text-align:left;white-space:nowrap;font:14px/1.8 Consolas,monospace">
+<thead><tr><th>Слой</th><th>Экран</th><th>Родитель</th><th>Локально</th><th>Радиус</th><th>Альфа</th></tr></thead>
+<tbody id="poses"></tbody></table></div></details>
+<textarea id="comment" aria-label="Задача на исправление" placeholder="Какой объект сместить, в какую сторону и где должна закончиться анимация?"></textarea>
+<div class="tools"><button id="record">Записать правку</button><button id="save">Скачать задания JSON</button></div><p id="notes"></p></section>
+<script>
+const data=/*DATA*/null;
+const q=x=>document.getElementById(x),a=q('source'),b=q('render'),slider=q('seek'),nav=document.querySelector('nav'),notes=[];
+let f=0,scene,playing=false;
+const fmt=['Завязка','Вопрос','Связи','Кольцо','Веер','Сборка','Свет','Дерево','Финал'];
+function trail(){
+ const ctx=q("trail").getContext("2d"),id=q("target").value;
+ ctx.clearRect(0,0,1920,1080);
+ if(!id||!q("layers").open||q("layers").hidden)return;
+ let last;
+ ctx.lineWidth=5;ctx.strokeStyle="#58ffcb";ctx.shadowColor="#000";ctx.shadowBlur=6;
+ for(let i=Math.max(scene.start,f-8);i<=f;i++){
+  const layer=data.layers[i][id];
+  if(!layer||layer.alpha<.02){last=null;continue}
+  const [x,y,scale,degrees]=layer.screen;
+  ctx.globalAlpha=1-(f-i)/10;
+  if(last){ctx.beginPath();ctx.moveTo(...last);ctx.lineTo(x,y);ctx.stroke()}
+  ctx.beginPath();ctx.arc(x,y,layer.radius||8,0,Math.PI*2);ctx.stroke();
+  if(i===f){
+   const a=degrees*Math.PI/180;
+   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+65*scale*Math.cos(a),y+65*scale*Math.sin(a));ctx.stroke()
+  }
+  last=[x,y]
+ }
+}
+q("target").onchange=trail;q("layers").ontoggle=trail;
+function show(n){
+ f=Math.max(data.skip,Math.min(data.frames.length-1,Math.round(n)));slider.value=f;
+ const previous=scene;
+ scene=data.scenes.find(s=>s.start<=f&&f<s.end);
+ const samples=Object.entries(data.layers?.[f]??{});
+ q("layers").hidden=!samples.length;
+ if(previous!==scene){
+  const ids=new Set((data.layers??[]).slice(scene.start,scene.end).flatMap(row=>Object.keys(row)));
+  q("target").replaceChildren(new Option("Выключен",""),...[...ids].map(id=>new Option(id,id)))
+ }
+ trail();
+ const pose=([x,y,s,a])=>Math.round(x)+', '+Math.round(y)+' · ×'+s+' · '+Math.round(a)+'°';
+ q("poses").replaceChildren(...samples.map(([name,m])=>{
+  const tr=document.createElement("tr");
+  for(const value of [name,pose(m.screen),m.parent??'—',m.parent?pose(m.local):'—',m.radius||'—',m.alpha]){
+   const td=document.createElement("td");td.textContent=value;tr.append(td)
+  }
+  return tr
+ }));
+ if(previous!==scene){
+  const bar=q('spans');bar.replaceChildren();
+  if(scene.spans?.length)bar.append('Расхождение движения · сетка 4 × 3 от левого верхнего угла');
+  for(const s of scene.spans??[]){
+   const btn=document.createElement('button');
+   btn.textContent='Кадры '+s.start+'–'+(s.end-1)+' · столбец '+s.column+', ряд '+s.row;
+   btn.onclick=()=>go(s.start);bar.append(btn);
+  }
+ }
+ q('pos').textContent='Кадр '+f+' / '+(data.frames.length-1)+'  ·  '+(f/data.fps).toFixed(3)+' с';
+ [...nav.children].forEach((el,i)=>el.classList.toggle('active',data.scenes[i]===scene));
+ q('report').textContent=(scene.flags.join(' · ')||'Нужен просмотр')+' — пик движения '+scene.ref+' → '+scene.film+' ('+(scene.lag>0?'+':'')+scene.lag+' кадр.)';
+ if(scene.previous){
+  const prev=scene.previous;
+  q('report').textContent+=' | Было → стало. Сдвиг '+prev.lag+' → '+scene.lag+' кадр., разница яркости по сетке '+prev.blocks+' → '+scene.blocks+', пропуски '+prev.missing+' → '+scene.missing+', направление '+prev.drift+' → '+scene.drift;
+  if(scene.regressions.length)q('report').textContent+=' | Ухудшение по метрикам — '+scene.regressions.join(', ');
+ }
+ q('detail').textContent='Средняя разница яркости блоков '+scene.blocks+' из 255 · расхождение направлений '+scene.drift+' · пропуски '+scene.missing+'. Это сигналы для проверки, не процент сходства.';
+ const c=q('plot').getContext('2d');c.clearRect(0,0,1120,100);
+ for(let j=0;j<2;j++){c.beginPath();c.strokeStyle=j?'#75caff':'#c5f7ad';c.lineWidth=1.6;
+ data.frames.forEach((v,i)=>c.lineTo(i*1120/data.frames.length,96-18*Math.log1p(v[j])));c.stroke()}
+ c.fillStyle='white';c.fillRect(f*1120/data.frames.length,0,2,100)
+}
+function pause(){playing=false;a.pause();b.pause();q('play').textContent='Смотреть'}
+function go(n){pause();show(n);a.currentTime=b.currentTime=(f+.25)/data.fps}
+function sync(){if(!playing)return;show(Math.floor(a.currentTime*data.fps));if(a.ended||b.ended){go(data.skip);return}
+ if(Math.abs(a.currentTime-b.currentTime)>.04)b.currentTime=a.currentTime;requestAnimationFrame(sync)}
+if(data){
+ q('verdict').textContent=data.status==='REWORK'?'НА ДОРАБОТКУ':'НА ПРОСМОТР';
+ slider.min=data.skip;slider.max=data.frames.length-1;
+ if(data.sound){
+  const sound=q('sound');sound.hidden=false;b.volume=.55;
+  sound.onclick=()=>{b.muted=!b.muted;sound.setAttribute('aria-pressed',String(!b.muted));sound.textContent=b.muted?'Включить звук AIS':'Выключить звук AIS'};
+ }
+ for(const v of [a,b])v.onerror=()=>{pause();q('report').textContent='Ошибка видео. Оставьте index.html, source.mp4 и render.mp4 в одной папке. Откройте страницу в Chrome или Edge.'};
+ data.scenes.forEach((s,i)=>{const btn=document.createElement('button');btn.textContent=(i+1)+' '+fmt[i]+(s.regressions?.length?' ↓':'');btn.className=s.flags.length||s.regressions?.length?'bad':'';btn.onclick=()=>go(s.start);nav.append(btn)});
+ slider.oninput=()=>go(+slider.value);q('back').onclick=()=>go(f-1);q('next').onclick=()=>go(f+1);q('worst').onclick=()=>go(scene.worst);
+ q('plot').onclick=e=>go(e.offsetX/q('plot').clientWidth*data.frames.length);
+ q('mix').onclick=()=>{const on=document.querySelector('main').classList.toggle('mix');q('mix').textContent=on?'Рядом':'Наложить'};
+ q('slow').onclick=()=>{a.playbackRate=b.playbackRate=a.playbackRate===1?.25:1;q('slow').textContent='×'+a.playbackRate};
+ q('play').onclick=async()=>{if(playing)return pause();try{await Promise.all([a.play(),b.play()]);playing=true;q('play').textContent='Пауза';sync()}catch{pause();q('report').textContent='Проверьте оба MP4 в папке отчёта'}};
+ document.onkeydown=e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName)||e.target.tagName==='BUTTON'&&e.code==='Space')return;
+ const id={Space:'play',ArrowRight:'next',ArrowLeft:'back'}[e.code];if(id){e.preventDefault();q(id).click()}};
+ q('record').onclick=()=>{const task=q('comment').value.trim();if(!task)return;
+ notes.push({scene:scene.id,frame:f,task,flags:scene.flags,measurements:data.frames[f],target:q("target").value,layers:data.layers?.[f],span:scene.spans?.find(s=>s.start<=f&&f<s.end)});q('comment').value='';
+ q('notes').textContent=notes.map(n=>n.scene+' / '+n.frame+' · '+n.task).join('\n')};
+ q('save').onclick=()=>{const link=document.createElement('a');link.download='repairs.json';link.href=URL.createObjectURL(new Blob([JSON.stringify(notes,null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+ function initialSeek(){if(a.readyState&&b.readyState)go(data.skip)}
+ a.onloadedmetadata=initialSeek;b.onloadedmetadata=initialSeek;
+ go(data.skip)
+}
+</script></html>

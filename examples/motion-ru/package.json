@@ -1,0 +1,16 @@
+{
+  "name": "ais-motion",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests.mjs film.test.mjs brief.test.mjs geometry.test.mjs director.test.mjs release.test.mjs media-brief.test.mjs"
+  },
+  "dependencies": {
+    "remotion": "4.0.550",
+    "@remotion/bundler": "4.0.550",
+    "@remotion/renderer": "4.0.550",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "cheerio": "1.2.0"
+  }
+}
