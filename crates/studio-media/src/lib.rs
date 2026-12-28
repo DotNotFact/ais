@@ -30,6 +30,7 @@
 pub mod claude;
 pub mod comfy;
 pub mod config;
+pub mod film;
 pub mod http;
 pub mod llm;
 pub mod plan;

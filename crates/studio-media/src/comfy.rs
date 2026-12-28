@@ -286,7 +286,7 @@ impl ComfyClient {
         Ok(name)
     }
 
-    /// Чужие задачи в очереди `ComfyUI` (не от AI Studio). `None` — `ComfyUI` не отвечает
+    /// Чужие задачи в очереди `ComfyUI` (не от AIS). `None` — `ComfyUI` не отвечает
     /// (C# `ForeignQueuedAsync`, Comfy.cs:113–128: GET `/queue` 1500 мс; элемент —
     /// `[номер, prompt_id, промпт, extra_data, outputs]`, `client_id` в `a[3]`; не `starts_with`
     /// «aistudio-» (или нет) — чужая).

@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "status": "awaiting_owner",
+  "format": "saas-motion",
+  "fps": 30,
+  "frames": 968,
+  "canvas": [
+    1080,
+    1920
+  ],
+  "composition": [
+    1920,
+    1080
+  ],
+  "layers": [
+    "backplate",
+    "product-ui",
+    "vector-graphics",
+    "captions",
+    "sound-cues"
+  ],
+  "shots": [
+    {
+      "end": 77,
+      "field": 0,
+      "layer": "logo",
+      "motion": "cursor reveal",
+      "audio": "tap"
+    },
+    {
+      "end": 130,
+      "field": 1,
+      "layer": "workspace",
+      "motion": "push in",
+      "audio": "rise"
+    },
+    {
+      "end": 271,
+      "field": 1,
+      "layer": "connections",
+      "motion": "draw bezier paths",
+      "audio": "pulse"
+    },
+    {
+      "end": 357,
+      "field": 0,
+      "layer": "product mark",
+      "motion": "orbit to aperture",
+      "audio": "sweep"
+    },
+    {
+      "end": 506,
+      "field": 1,
+      "layer": "prompt to gallery",
+      "motion": "type then fan out",
+      "audio": "ticks"
+    },
+    {
+      "end": 560,
+      "field": 2,
+      "layer": "result",
+      "motion": "match cut",
+      "audio": "impact"
+    },
+    {
+      "end": 668,
+      "field": 2,
+      "layer": "workflow",
+      "motion": "track highlighted steps",
+      "audio": "steps"
+    },
+    {
+      "end": 841,
+      "field": 2,
+      "layer": "ecosystem",
+      "motion": "branch and reveal",
+      "audio": "bloom"
+    },
+    {
+      "end": 968,
+      "field": 3,
+      "layer": "end card",
+      "motion": "settle and hold",
+      "audio": "resolve"
+    }
+  ]
+}
