@@ -88,6 +88,41 @@ class MotionTest(unittest.TestCase):
         self.assertEqual(now["status"], "REWORK")
         self.assertEqual(now["scenes"][0]["regressions"], ["ритм"])
 
+    def test_short_regression_hidden_by_scene_average(self):
+        before = measure(self.x, self.x, self.scenes, 0)
+        now = measure(self.x, self.x, self.scenes, 0)
+        # A burst in the middle of an otherwise improved scene.
+        for row in before["frames"]:
+            row[3] = .04
+        before["scenes"][0]["drift"] = .04
+        for row in now["frames"][21:30]:
+            row[3] = .2
+        now["scenes"][0]["drift"] = .03
+        guard_versions(now, before)
+        self.assertEqual(now["status"], "REWORK")
+        self.assertEqual(now["scenes"][0]["localRegression"],
+                         dict(start=21, end=30, drift=.2, previous=.04))
+
+    def test_local_guard_respects_limit_and_margin(self):
+        for old, new in [(.04, .055), (.06, .065), (.09, .08)]:
+            with self.subTest(old=old, new=new):
+                before = measure(self.x, self.x, self.scenes, 0)
+                now = measure(self.x, self.x, self.scenes, 0)
+                for report, drift in [(before, old), (now, new)]:
+                    for row in report["frames"][-9:]:
+                        row[3] = drift
+                guard_versions(now, before)
+                self.assertEqual(now["scenes"][0]["regressions"], [])
+
+    def test_local_guard_never_combines_two_cuts(self):
+        cuts = [dict(id="a", start=0, end=30), dict(id="b", start=30, end=60)]
+        before = measure(self.x, self.x, cuts, 0)
+        now = measure(self.x, self.x, cuts, 0)
+        for row in now["frames"][26:34]:
+            row[3] = .1
+        guard_versions(now, before)
+        self.assertEqual(now["status"], "VISUAL_REVIEW")
+
     def test_matching_version_and_different_cuts(self):
         before = measure(self.x, self.x, self.scenes, 0)
         now = measure(self.x, self.x, self.scenes, 0)

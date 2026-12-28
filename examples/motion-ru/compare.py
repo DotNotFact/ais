@@ -7,6 +7,8 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 W, H = 128, 72
+DRIFT_LIMIT, DRIFT_MARGIN = .055, .005
+SPAN_FRAMES = 9
 
 
 def run(*args):
@@ -58,13 +60,13 @@ def layer_tracks(geometry, digest, count):
 
 def motion_spans(distance, start, end):
     """Rank distinct 300 ms intervals by local directional error, never across cuts."""
-    width = min(9, end-start)
+    width = min(SPAN_FRAMES, end-start)
     scores = np.convolve(distance[start:end].mean(axis=(1, 2)), np.ones(width)/width, "valid")
     spans = []
     for offset in np.argsort(-scores, kind="stable"):
         lo = start+int(offset)
         hi = lo+width
-        if scores[offset] <= .055:
+        if scores[offset] <= DRIFT_LIMIT:
             break
         if any(lo < s["end"] and hi > s["start"] for s in spans):
             continue
@@ -102,7 +104,7 @@ def measure(ref, film, scenes, skip):
             flags.append("ритм")
         if blocks > 32:
             flags.append("композиция")
-        if drift > .055:
+        if drift > DRIFT_LIMIT:
             flags.append("направление")
         if miss > 2:
             flags.append("пропуск")
@@ -115,6 +117,25 @@ def measure(ref, film, scenes, skip):
                 scenes=report, frames=frames, fps=30, skip=skip)
 
 
+def local_regression(current, previous, start, end):
+    """Compare every aligned window, including those outside the top three."""
+    width = min(SPAN_FRAMES, end-start)
+    def averages(report):
+        # Frame column 3 stores drift rounded to four decimal places.
+        values = [round(row[3]*10000) for row in report["frames"][start:end]]
+        return np.convolve(values, np.ones(width, dtype=int), "valid")
+    now, old = averages(current), averages(previous)
+    scale = width*10000
+    change = now-old
+    candidates = np.flatnonzero((now > round(DRIFT_LIMIT*scale)) &
+                                (change > round(DRIFT_MARGIN*scale)))
+    if candidates.size:
+        i = int(candidates[change[candidates].argmax()])
+        return dict(start=start+i, end=start+i+width,
+                    drift=round(float(now[i])/scale, 4),
+                    previous=round(float(old[i])/scale, 4))
+
+
 def guard_versions(current, previous):
     """Compare both encodes against the same source, crop and scene cuts."""
     for now, old in zip(current["scenes"], previous["scenes"], strict=True):
@@ -123,9 +144,13 @@ def guard_versions(current, previous):
         now["previous"] = {k: old[k] for k in ("lag", "blocks", "missing", "drift")}
         regressions = []
         for key, name, margin in (("lag", "ритм", 2), ("blocks", "композиция", 1),
-                                  ("missing", "пропуск", 2), ("drift", "направление", .005)):
+                                  ("missing", "пропуск", 2), ("drift", "направление", DRIFT_MARGIN)):
             if abs(now[key]) > abs(old[key]) + margin or (name in now["flags"] and name not in old["flags"]):
                 regressions.append(name)
+        local = local_regression(current, previous, now["start"], now["end"])
+        if local:
+            now["localRegression"] = local
+            regressions.append(f"направление на кадрах {local['start']}–{local['end']-1}")
         now["regressions"] = regressions
         if regressions:
             current["status"] = "REWORK"
