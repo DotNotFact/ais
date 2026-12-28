@@ -30,6 +30,16 @@
 - **Кто**: Qwen (OpenCode), раунд 1 ROOT — запись по правилу эскалации; подтверждение/
   отмена — за тимлидом/владельцем.
 - **Дата записи**: 26.12.2026.
+- **Подтверждение 28.12 (волна 2)**: verify.ps1 после merge бандла (3636926) и патча queue-28 (6a4a6ad) снова красный по этому же selftest (окружение: tts-venv отсутствует, Test-Path False 28.12; «ПРОБЛЕМ: 5» в отчёте D:\AI\data\logs\selftest.md — состав тот же, проблема существовала до wave-2). RED-BLOCK streak=4 (полный прогон 22.1x + точечный -Only selftest). Кодовые гейты wave-2 ЗЕЛЁНЫЕ: fmt/clippy --all-targets/build/test (lib 77/0, ui 111/0, desktop_sync 1/1, photo_ui 15/0), node --test, demo --check, e2e-phase7, hex/size/skills/paths/status/routes/manifest/vendor/crypto/calc — PASS; B1 adversarial-ревью (f4bef06/3636926/6a4a6ad) — вердикт «готово». Триггер возврата не изменился (решение владельца: модели в tts-venv либо исключение engine-секций).
+
+## Гейт deny-gate: advisory-db fetch — сетевой сбой (внешнее)
+
+- **Задача**: гейт `deny-gate` (cargo-deny) красный на update advisory-db: `failed to fetch advisory database https://github.com/rustsec/advisory-db: schannel: failed to receive handshake, SSL/TLS connection failed` (git fetch --depth=1 в D:\dev-cache\cargo-home\advisory-dbs\advisory-db-3157b0e...). Зафиксировано 28.12 ~22:1x (прогон wave-2, streak 3→4). gh/git к DotNotFact/ais в тот же период работали (issues #3/#4 созданы и прокомментированы) — сбой выборочный/транзиентный, НЕ блокировка GitHub.
+- **Статус**: ЭСКАЛАЦИЯ 28.12 (AGENTS.md:44-45 — 3-й красный прогонов подряд = эскалация, не кружение на красном; повторных прогонов не делалось).
+- **Основание отсрочки**: среда (сеть/прокси к github.com для cargo-deny), не код; advisory-db закеширована локально (D:\dev-cache\cargo-home\advisory-dbs\) — update не блокирует проверку лицензий.
+- **Триггер возврата**: повторный прогон verify.ps1 при здоровой сети (advisory-db update пройдёт) ЛИБО решение владельца: offline-режим cargo-deny (freeze/commit advisory-db) в гейте.
+- **Кто**: запись по правилу эскалации (сессия 28.12, волна 2); подтверждение/отмена — владельцем.
+- **Дата записи**: 28.12.2026.
 
 ## Гейт cargo-deny в verify.ps1 (инж. стандарт 4)
 
