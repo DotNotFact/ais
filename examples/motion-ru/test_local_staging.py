@@ -8,6 +8,46 @@ director = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(director)
 
 
+class BriefPatterns(unittest.TestCase):
+    recipe = dict(product="Рождение вазы",cta="Посмотреть",
+                  roles=dict(result="Ваза",finish="Обжиг",detail="Узор",
+                             shape="Форма",tool="Круг",material="Глина"))
+
+    def test_one_repair_and_no_duplicate_keys(self):
+        calls = []
+        def generate(prompt):
+            calls.append(prompt)
+            return json.dumps(self.recipe if len(calls)>1 else {**self.recipe,"roles":{"tool":"Круг"}})
+        result = director.draft("Как делают вазу",generate)
+        self.assertEqual(len(calls),2)
+        self.assertIn("material",calls[-1].split("Ошибка предыдущего ответа:")[-1])
+        self.assertEqual(result["labels"],["Глина","Круг","Форма","Узор","Обжиг","Ваза"])
+        self.assertEqual(result["stage"],"craft")
+        calls.clear()
+        with self.assertRaisesRegex(ValueError,"Duplicate key"):
+            director.draft("Ваза",lambda p:calls.append(p) or '{"tool":"a","tool":"b"}')
+        self.assertEqual(len(calls),2)
+
+    def test_offline_idea_to_queue(self):
+        import tempfile, subprocess, sys
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"answer.json"
+            out = Path(tmp)/"brief.txt"
+            args = [sys.executable,"-B",director.__file__,str(out),"--idea","Как делают вазу",
+                    "--response",str(source),"--queue-brief","--prefer","prompt=interface"]
+            source.write_text("{}",encoding="utf8")
+            self.assertNotEqual(subprocess.run(args,capture_output=True,timeout=30).returncode,0)
+            self.assertFalse(out.exists())
+            source.write_text(json.dumps(self.recipe),encoding="utf8")
+            subprocess.run(args,check=True,timeout=30)
+            command,body = out.read_text("utf8").splitlines()
+            self.assertEqual(command,"+recipe")
+            data = json.loads(body)
+            self.assertEqual(data["staging"]["prompt"],"interface")
+            self.assertEqual(list(data["staging"].values()).count("craft"),8)
+            self.assertEqual(len(director.sections(data)),9)
+
+
 class DirectorTests(unittest.TestCase):
     def test_one_correction_and_no_third_call(self):
         calls = []

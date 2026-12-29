@@ -4,6 +4,7 @@ import {get} from "node:https";
 import {isIP,BlockList} from "node:net";
 import {load} from "cheerio";
 import {createHash} from "node:crypto";
+import {expandRoles} from "./patterns.mjs";
 
 const denied=new BlockList();
 for(const cidr of ["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.88.99.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/3"]){
@@ -63,6 +64,7 @@ export async function planFilm({topic,brief},read=page){
   const raw=brief.trim().slice(7).trim();
   let recipe;
   try{recipe=JSON.parse(raw)}catch{throw Error("recipe: ожидается один объект JSON")}
+  recipe=expandRoles(recipe);
   if(!recipe||!["cta,labels,product","cta,labels,product,stage","cta,labels,product,staging"].includes(Object.keys(recipe).sort().join(",")))
    throw Error("recipe: только product, labels, cta, stage или staging");
   if("stage" in recipe&&(typeof recipe.stage!=="string"||!AISStage.ids.includes(recipe.stage)))

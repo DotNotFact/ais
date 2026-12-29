@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from pattern_brief import draft, unique
 
 HERE = Path(__file__).resolve().parent
 STYLES = ("story", "craft", "interface")
@@ -85,13 +86,6 @@ def ask(model, port, prompt):
     return result["choices"][0]["message"]["content"]
 
 
-def unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Duplicate key")
-    return result
-
-
 def direct(shots, reference, generate, locked=None):
     prompt = ("Для каждой секции выбери постановку по цели, длительности и соседям. "
               "story — плавная камера и орбита, craft — пружина и каскад, "
@@ -120,7 +114,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out",type=Path)
     parser.add_argument("--queue-brief",action="store_true",help="Save the full idea for the queue instead of JSON")
-    parser.add_argument("--recipe",type=Path,help="Validated product, labels and cta without staging")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--recipe",type=Path,help="Validated product, labels and cta without staging")
+    source.add_argument("--idea",help="Free text for a pattern-based campaign brief")
     parser.add_argument("--response",type=Path,help="Offline response, no HTTP")
     parser.add_argument("--prefer",action="append",default=[],metavar="SECTION=STYLE",
                         help="Fix a compatible style, e.g. prompt=маска")
@@ -136,6 +132,24 @@ def main():
         recipe = json.loads(args.recipe.read_text("utf-8-sig"),object_pairs_hook=unique)
         if not isinstance(recipe,dict) or set(recipe)!={"product","labels","cta"}:
             parser.error("Expected product, labels, cta. Explicit staging must not be overwritten.")
+    if args.idea is not None:
+        try:
+            if args.prefer:
+                # Check conflicts against a non-reference plan before inference.
+                locked = preferences(sections(dict(product="Бриф",labels=list("АБВГДЕ"),cta="Далее")),args.prefer)
+            generate = (lambda _:args.response.read_text("utf-8-sig")) if args.response else (
+                lambda prompt:ask(args.model,args.port,prompt))
+            result = draft(args.idea,generate,offline=bool(args.response))
+            shots = sections(result)
+            if args.prefer:
+                style = result.pop("stage")
+                result["staging"] = {s["id"]:locked.get(s["id"],style) for s in shots}
+                sections(result)
+        except ValueError as exc:
+            parser.error(str(exc))
+        with args.out.open("x", encoding="utf8") as file:
+            file.write(queue_brief(result,True) if args.queue_brief else json.dumps(result,ensure_ascii=False,indent=2))
+        return
     shots = sections(recipe)
     try:
         locked = preferences(shots,args.prefer)

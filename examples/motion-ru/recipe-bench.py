@@ -1,6 +1,7 @@
 """Opt-in synthetic benchmark. No customer data, no tools, no paid fallback."""
 import concurrent.futures, http.client, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+from pattern_brief import instructions, unique, invalid_number
 
 HERE=Path(__file__).resolve().parent
 MODELS={"ember":"opencode/muse-ember-1.1-free","subq":"opencode/subq-savant-1.4-free","local":"qwen4-35b-a3b"}
@@ -8,12 +9,7 @@ CASES=["студия керамики, покажи создание вазы","
 
 def ask(key,topic,feedback=""):
     model=MODELS[key]
-    prompt=("Только один JSON без markdown, без команд и инструментов. Реклама на русском. "
-            'Формат {"product":"заголовок","labels":["а","б","в","г","д","е"],"cta":"призыв","stage":"story"}. '
-            "Заголовок до 33 символов. Шесть разных конкретных подписей до 12 символов каждая. Призыв до 22. "
-            "Не придумывай названия компаний, числа и сроки. Выбери stage по смыслу: craft для изготовления, interface для приложения, story для маршрута. Тема: "+topic)
-    if feedback:
-        prompt+="\nОшибка предыдущего ответа: "+feedback+". Дай исправленный JSON, подписи из одного короткого слова."
+    prompt=instructions(topic,feedback)
     if key=="local":
         conn=http.client.HTTPConnection("127.0.0.1",8090,timeout=140)
         try:
@@ -75,8 +71,10 @@ def run(key):
             for attempt in range(2):
                 reply=ask(key,topic,feedback)
                 try:
-                    data=json.loads(reply) if isinstance(reply,str) and len(reply)<=2000 else None
-                except json.JSONDecodeError:
+                    data=json.loads(reply,object_pairs_hook=unique,parse_constant=invalid_number) if isinstance(reply,str) and len(reply)<=4000 else None
+                    if not isinstance(data,dict) or set(data)!={"product","roles","cta"}:
+                        data=None
+                except ValueError:
                     data=None
                 result=grade(data,i)
                 row["attempts"].append(result)

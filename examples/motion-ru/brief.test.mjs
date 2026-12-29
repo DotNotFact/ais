@@ -5,6 +5,32 @@ import {plan,issues} from "./brief.mjs";
 import {checkEvidence,evidenceHash} from "./release.mjs";
 const studio=await prepare({topic:"AIS",brief:"+ais"});
 const ad=plan(studio);
+const fromModel=recipe=>prepare({topic:"Демо",brief:"+recipe\n"+JSON.stringify(recipe)});
+test("named roles determine the order and staging regardless of model key order",async()=>{
+ for(const [stage,roles] of Object.entries({
+  craft:{material:"Глина",tool:"Круг",shape:"Форма",detail:"Роспись",finish:"Обжиг",result:"Ваза"},
+  interface:{open:"Плеер",find:"Поиск",select:"Эпизод",action:"Старт",control:"Пауза",result:"Прослушано"},
+  story:{start:"Вход",path:"Аллея",focus:"Фонтан",turn:"Мост",view:"Пруд",arrival:"Выход"}
+ })){
+  const copy={product:"Знакомство",cta:"Посмотреть"};
+  const props=await fromModel({...copy,roles:Object.fromEntries(Object.entries(roles).reverse())});
+  const explicit=await fromModel({...copy,stage,labels:Object.values(roles)});
+  assert.deepEqual(props.client,explicit.client);
+  const spec=plan(props);
+  assert.equal(spec.revision,plan(explicit).revision);
+  assert.equal(spec.pages.length,9);
+  assert.equal(spec.pages.flatMap(p=>p.items.filter(x=>x.kind==="join")).length,8);
+  assert.ok(spec.pages.every(p=>p.staging===stage));
+ }
+});
+test("model roles cannot omit a step, mix patterns or inject a directive",async()=>{
+ const roles={material:"Глина",tool:"Круг",shape:"Форма",detail:"Роспись",finish:"Обжиг",result:"Ваза"};
+ const base={product:"Ваза",cta:"Выбрать",roles};
+ for(const change of [{tool:undefined},{tool:undefined,path:"Путь"},{extra:"Текст"},{result:"+voice"},{result:"Глина"},{tool:"https://x.ru"}])
+  await assert.rejects(fromModel({...base,roles:{...roles,...change}}),/recipe:/);
+ for(const extra of [{stage:"interface"},{voice:true},{staging:{}},{labels:[]}])
+  await assert.rejects(fromModel({...base,...extra}),/recipe:/);
+});
 test("compact copy cannot silently drop or duplicate labels",async()=>{
  for(const list of ["А, Б, В","А, Б, В, Г, Д, Е, Ж","А, Б, В, Г, Д, а","А, Б, В, Г, Д, Очень длинная подпись"])
   await assert.rejects(prepare({topic:"Клуб",brief:"Выбор: "+list+" → Войти"}),/шесть разных/);
