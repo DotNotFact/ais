@@ -12,9 +12,7 @@
 //! подключён на уровне workspace — структуры plain (ASSUMPTION в отчёте).
 
 use crate::color::Color;
-use crate::tokens::{
-    DitherUse, OUTLINE_PX, Palette, RADIUS_MAX_PX, SHADOW_INNER_TOP, Status, Theme,
-};
+use crate::tokens::{DitherUse, OUTLINE_PX, Palette, Radius, SHADOW_INNER_TOP, Status, Theme};
 
 // ---------------------------------------------------------------------------
 // Ключи шаблонов
@@ -312,8 +310,16 @@ impl Template {
             text: palette.text,
             border: palette.line,
             border_px: OUTLINE_PX,
-            radius_px: 0, // ≤ RADIUS_MAX_PX; конкретный радиус — решение phase 6
-            pill: false,
+            radius: match self.key() {
+                TemplateKey::PillSwitch => Radius::Pill,
+                TemplateKey::ProgressBar => Radius::Xs,
+                TemplateKey::Readout
+                | TemplateKey::QueueReadout
+                | TemplateKey::Tooltip
+                | TemplateKey::Skeleton => Radius::Sm,
+                TemplateKey::DialogList | TemplateKey::DestructiveConfirm => Radius::Lg,
+                _ => Radius::Md,
+            },
             inner_top_shadow: false,
             shadow: false, // тени — только всплывающие слои (ПРОМПТ:180)
             accent: None,
@@ -328,7 +334,6 @@ impl Template {
             // Котик.txt:3). Пилюля — исключение из радиус-бана (docs/DESIGN.md
             // правило 5 текущей студии).
             Self::PillSwitch(_) => {
-                block.pill = true;
                 block.inner_top_shadow = SHADOW_INNER_TOP;
             }
             // Ридаут и ридаут очереди: цифры tabular-nums (ПРОМПТ:181, :188).
@@ -384,7 +389,7 @@ impl Template {
 /// `<design_system>` §7, `RUST-STUDIO-ПРОМПТ.md:223`).
 ///
 /// Четыре bool-флага независимы и каждый закреплён отдельным правилом
-/// спецификации (`pill` — `Котик.txt:3`; `inner_top_shadow` — `ПРОМПТ:180`;
+/// спецификации (`Radius::Pill` — `Котик.txt:3`; `inner_top_shadow` — `ПРОМПТ:180`;
 /// `shadow` — `ПРОМПТ:180, :188`; `tabular_nums` — `ПРОМПТ:181`): enum или
 /// bitflags скрыл бы независимость, поэтому allow с обоснованием.
 #[allow(clippy::struct_excessive_bools)]
@@ -400,11 +405,8 @@ pub struct ResolvedBlock {
     pub border: Color,
     /// Толщина границы — `OUTLINE_PX` (1 px).
     pub border_px: u8,
-    /// Радиус: 0 для всех, кроме pill-switch (конкретный радиус ≤ 4 —
-    /// решение phase 6 из шагов сетки).
-    pub radius_px: u8,
-    /// Пилюля — только pill-switch (`Котик.txt:3`).
-    pub pill: bool,
+    /// Радиус D1. Размер элемента и DPI известны при отрисовке.
+    pub radius: Radius,
     /// Внутренняя тень по верхней границе — bezel/pill-switch
     /// (`RUST-STUDIO-ПРОМПТ.md:180`; `Котик.txt:3`).
     pub inner_top_shadow: bool,
@@ -418,15 +420,6 @@ pub struct ResolvedBlock {
     pub dither: Option<DitherUse>,
     /// Цифры tabular-nums (`RUST-STUDIO-ПРОМПТ.md:181`).
     pub tabular_nums: bool,
-}
-
-impl ResolvedBlock {
-    /// Радиус в допустимом диапазоне (≤ `RADIUS_MAX_PX` = 4,
-    /// `RUST-STUDIO-ПРОМПТ.md:179`, `:578`).
-    #[must_use]
-    pub const fn radius_within_ban(&self) -> bool {
-        self.radius_px <= RADIUS_MAX_PX
-    }
 }
 
 #[cfg(test)]
@@ -497,7 +490,10 @@ mod tests {
                 );
                 assert!(legal.contains(&block.text), "text {:?}", block.text);
                 assert!(legal.contains(&block.border), "border {:?}", block.border);
-                assert!(block.radius_within_ban());
+                for scale in crate::tokens::UiScale::ALL {
+                    let radius = block.radius.device_px(scale, 1.25, 31);
+                    assert!(matches!(radius, Some(1..=15)));
+                }
                 assert_eq!(block.border_px, 1);
                 if let Some(accent) = block.accent {
                     assert!(legal.contains(&accent), "accent {accent:?}");
@@ -509,7 +505,7 @@ mod tests {
                 // Тень — только у тоста (всплывающий слой, ПРОМПТ:180).
                 assert_eq!(block.shadow, key == TemplateKey::Toast);
                 // Пилюля — только у pill-switch (Котик.txt:3).
-                assert_eq!(block.pill, key == TemplateKey::PillSwitch);
+                assert_eq!(block.radius == Radius::Pill, key == TemplateKey::PillSwitch);
                 // Внутренняя тень — только bezel/pill-switch (ПРОМПТ:180).
                 let inner = matches!(key, TemplateKey::PanelBezel | TemplateKey::PillSwitch);
                 assert_eq!(block.inner_top_shadow, inner);
