@@ -345,3 +345,20 @@ test("title fragments land on the moving first row and then clear it",()=>{
   }
  }
 });
+import {boundary} from "./boundary.mjs";
+test("boundary probe distinguishes a persistent cut from a one-frame flash",()=>{
+ const pixels=new Uint8Array(100*12).fill(20);
+ pixels.fill(200,600);
+ assert.deepEqual(boundary(pixels,100,6),{max:180,flash:0,at:null,blank:null});
+ pixels.fill(230,500,505);
+ pixels.fill(20,700,705);
+ assert.equal(boundary(pixels,100,6).blank,6);
+ for(const f of [3,5,6,7,9]){
+  pixels.fill(20);
+  pixels.fill(200,f*100,f*100+15);
+  const result=boundary(pixels,100,6);
+  assert.equal(result.at,f);
+  assert.equal(result.flash,.15);
+  assert.ok(result.max<52);
+ }
+});

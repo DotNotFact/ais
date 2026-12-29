@@ -1,6 +1,7 @@
 // Usage: node verify.mjs checks/score-proof.mp4
 import {readFileSync} from "node:fs";
 import {validate} from "./contract.mjs";
+import {boundary} from "./boundary.mjs";
 const spec=JSON.parse(readFileSync(new URL("./direction.json",import.meta.url)));
 const {frames}=validate(spec);
 const {fps,width,height}=spec.project;
@@ -46,15 +47,12 @@ for(const {id,end,transition,cue} of spec.scenes){
     assert(entrance>=10,"Frozen entrance "+id);
     assert(contact>=4,"No visual response around marker "+id);
     if(transition.kind!=="hold")assert(outgoing>=10,"Frozen exit "+id);
-    if(end<spec.project.frames && transition.kind!=="cut"){
-        let max=0;
-        for(let f=Math.max(1,end-3);f<=Math.min(frames-1,end+3);f++){
-            let diff=0;
-            for(let j=f*step;j<(f+1)*step;j++)diff+=Math.abs(bytes[j]-bytes[j-step]);
-            max=Math.max(max,diff/step);
-        }
-        console.log("Boundary",end,"max luma change",max.toFixed(2));
-        assert(max<52,"Check abrupt transition at "+end);
+    if(end<spec.project.frames){
+        const {max,flash,at,blank}=boundary(bytes,step,end);
+        assert.equal(blank,null,"Check isolated blank frame "+blank+" near "+end);
+        console.log("Boundary",end,"max luma change",max.toFixed(2),"return",flash.toFixed(4));
+        assert(flash<0.10,"Check single-frame flash at "+at+" near "+end);
+        if(transition.kind!=="cut")assert(max<52,"Check abrupt transition at "+end);
     }
     const first=bytes.subarray(start*step,(start+1)*step);
     const mid=Math.floor((start+end)/2);
