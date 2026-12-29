@@ -5,6 +5,35 @@ import {plan,issues} from "./brief.mjs";
 import {checkEvidence,evidenceHash} from "./release.mjs";
 const studio=await prepare({topic:"AIS",brief:"+ais"});
 const ad=plan(studio);
+test("compact copy cannot silently drop or duplicate labels",async()=>{
+ for(const list of ["А, Б, В","А, Б, В, Г, Д, Е, Ж","А, Б, В, Г, Д, а","А, Б, В, Г, Д, Очень длинная подпись"])
+  await assert.rejects(prepare({topic:"Клуб",brief:"Выбор: "+list+" → Войти"}),/шесть разных/);
+});
+test("one-line campaign carries its list and call to action into the storyboard",async()=>{
+ const labels=["Кофе","Чай","Какао","Соки","Вода","Молоко"];
+ const brief="Меню на утро: "+labels.join(", ")+" → Выбрать напиток";
+ const props=await prepare({topic:"Утро",brief});
+ const {client,board,direction}=props;
+ const pages=plan(props).pages;
+ assert.equal(pages.length,9);
+ for(const [i,page] of pages.slice(0,-1).entries()){
+  const next=pages[i+1];
+  assert.equal(page.end,next.start);
+  const join=page.items.find(item=>item.kind==="join");
+  assert.deepEqual([join.start,join.end,join.to],[page.end-1,next.start+1,next.id]);
+ }
+ assert.deepEqual(client.nodes,labels);
+ assert.equal(direction.scenes[2].focus,labels.join(", "));
+ assert.deepEqual([4,5,8].map(i=>board.shots[i].caption),["Меню на утро","Выбрать напиток","Утро"]);
+ assert.deepEqual((await prepare({topic:"Утро",brief:"Меню на утро\n"+labels.join("|")+"\nВыбрать напиток"})).board,board);
+});
+test("ordinary titles and explicit multiline overrides retain their meaning",async()=>{
+ const title="Встреча в 12:30, зал 2";
+ assert.equal((await prepare({topic:"Клуб",brief:title})).client.product,title);
+ const {client}=await prepare({topic:"Клуб",brief:"План: утро, день, вечер\nЗал|Парк\nВойти"});
+ assert.deepEqual(client.labels,["Зал","Парк"]);
+ assert.equal(client.product,"План: утро, день, вечер");
+});
 test("queue and offline review agree, each item has one stable id",()=>{
  assert.equal(plan(compile(structuredClone(studio.client))).revision,ad.revision);
  for(const p of ad.pages)assert.equal(new Set(p.items.map(i=>i.id)).size,p.items.length);

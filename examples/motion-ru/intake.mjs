@@ -91,6 +91,19 @@ export async function planFilm({topic,brief},read=page){
   if(!web.product&&!content.length)throw Error("Не найден заголовок. Добавьте описание после ссылки");
  }
  if(!content.length&&!web.product)throw Error("Нужно сообщение или ссылка");
+ // Expand the compact form only after URL and audio directives have been read.
+ if(!host&&content.length===1){
+  const compact=/^(.+?):\s+([^→]+?)\s+→\s+([^→]+)$/u.exec(content[0]);
+  if(compact){
+   const [,title,list,call]=compact;
+   const items=list.split(/[,|]/u).map(clean);
+   if(items.length!==6||items.some(x=>!x||x.length>12)||new Set(items.map(x=>x.toLowerCase())).size!==6)
+    throw Error("Для короткого брифа нужны шесть разных подписей до 12 знаков через запятую");
+   if(title.trim().length>33||call.length>22)
+    throw Error("Для короткого брифа сократите заголовок до 33 знаков и призыв до 22");
+   content.splice(0,1,title,items.join("|"),call);
+  }
+ }
  const brand=fit(web.brand||clean(topic).split(/[\\/]/).at(-1),19);
  const product=fit(content[0]||web.product,33);
  const labels=(content[1]?.split("|")||web.labels||[]).map(t=>fit(t,18)).filter(Boolean).slice(0,6);
