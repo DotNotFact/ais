@@ -1,11 +1,13 @@
 """Opt-in synthetic benchmark. No customer data, no tools, no paid fallback."""
 import concurrent.futures, http.client, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
-from pattern_brief import instructions, unique, invalid_number
+from pattern_brief import instructions, decode_answer
 
 HERE=Path(__file__).resolve().parent
 MODELS={"ember":"opencode/muse-ember-1.1-free","subq":"opencode/subq-savant-1.4-free","local":"qwen4-35b-a3b"}
-CASES=["студия керамики, покажи создание вазы","плеер подкастов, покажи управление","городской парк, покажи маршрут"]
+CASES={"craft":"студия керамики, покажи создание вазы","interface":"плеер подкастов, покажи управление",
+       "story":"городской парк, покажи маршрут","lesson":"урок рисования тушью","event":"анонс фестиваля джаза",
+       "menu":"меню кафе, тыквенный суп","comparison":"сравни два велосипеда","service":"услуга ремонта часов"}
 
 def ask(key,topic,feedback=""):
     model=MODELS[key]
@@ -57,12 +59,13 @@ def ask(key,topic,feedback=""):
     return text
 
 def grade(recipe,i):
-    payload=json.dumps(dict(recipe=recipe,expected=["craft","interface","story"][i]))
+    pattern=list(CASES)[i]
+    payload=json.dumps(dict(recipe=recipe,expected=pattern,topic=CASES[pattern]))
     return json.loads(subprocess.run(["node",HERE/"recipe-grade.mjs"],input=payload,
         encoding="utf8",capture_output=True,check=True,timeout=20).stdout)
 
 def run(key):
-    for i,topic in enumerate(CASES):
+    for i,topic in enumerate(CASES.values()):
         start=time.monotonic()
         row=dict(model=MODELS[key],case=i)
         try:
@@ -71,9 +74,7 @@ def run(key):
             for attempt in range(2):
                 reply=ask(key,topic,feedback)
                 try:
-                    data=json.loads(reply,object_pairs_hook=unique,parse_constant=invalid_number) if isinstance(reply,str) and len(reply)<=4000 else None
-                    if not isinstance(data,dict) or set(data)!={"product","roles","cta"}:
-                        data=None
+                    data=decode_answer(reply)
                 except ValueError:
                     data=None
                 result=grade(data,i)

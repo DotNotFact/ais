@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from pattern_brief import draft, unique
 
 HERE = Path(__file__).resolve().parent
@@ -139,7 +140,11 @@ def main():
                 locked = preferences(sections(dict(product="Бриф",labels=list("АБВГДЕ"),cta="Далее")),args.prefer)
             generate = (lambda _:args.response.read_text("utf-8-sig")) if args.response else (
                 lambda prompt:ask(args.model,args.port,prompt))
-            result = draft(args.idea,generate,offline=bool(args.response))
+            audit = []
+            try:
+                result = draft(args.idea,generate,offline=bool(args.response),audit=audit)
+            finally:
+                print(json.dumps({"briefChecks":audit},ensure_ascii=False),file=sys.stderr)
             shots = sections(result)
             if args.prefer:
                 style = result.pop("stage")

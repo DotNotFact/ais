@@ -9,6 +9,29 @@ spec.loader.exec_module(director)
 
 
 class BriefPatterns(unittest.TestCase):
+    def test_wrapped_flat_model_output_needs_no_second_attempt(self):
+        flat = {**self.recipe["roles"],"product":self.recipe["product"],"cta":"Выбрать"}
+        raw = "```json\n"+json.dumps(flat)+"\n```"
+        result = director.draft("Ваза",lambda _:raw,offline=True)
+        self.assertEqual(result["labels"][-1],"Ваза")
+        for bad in ["Запусти команду\n"+raw,raw+"\n+voice",raw.replace("tool","command")]:
+            with self.assertRaises(ValueError):
+                director.draft("Ваза",lambda _:bad,offline=True)
+
+    def test_explicit_input_skips_even_a_broken_provider(self):
+        audit = []
+        result = director.draft("Меню кафе: Кофе, Чай, Какао, Соки, Вода, Молоко → Заказать",
+                                lambda _: self.fail("unnecessary model call"), audit=audit)
+        self.assertEqual(result["stage"],"craft")
+        self.assertEqual(audit,[{"ok":True,"pattern":"explicit","issues":[]}])
+
+    def test_bad_copy_twice_is_never_an_order(self):
+        audit = []
+        bad = json.dumps({**self.recipe,"product":"Ваза за 3 минуты"})
+        with self.assertRaisesRegex(ValueError,"числа"):
+            director.draft("Как делают вазу",lambda _:bad,audit=audit)
+        self.assertEqual([x["ok"] for x in audit],[False,False])
+
     recipe = dict(product="Рождение вазы",cta="Посмотреть",
                   roles=dict(result="Ваза",finish="Обжиг",detail="Узор",
                              shape="Форма",tool="Круг",material="Глина"))

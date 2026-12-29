@@ -4,7 +4,7 @@ import {get} from "node:https";
 import {isIP,BlockList} from "node:net";
 import {load} from "cheerio";
 import {createHash} from "node:crypto";
-import {expandRoles} from "./patterns.mjs";
+import {expandRoles,explicitBrief} from "./patterns.mjs";
 
 const denied=new BlockList();
 for(const cidr of ["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.88.99.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/3"]){
@@ -95,10 +95,9 @@ export async function planFilm({topic,brief},read=page){
  if(!content.length&&!web.product)throw Error("Нужно сообщение или ссылка");
  // Expand the compact form only after URL and audio directives have been read.
  if(!host&&content.length===1){
-  const compact=/^(.+?):\s+([^→]+?)\s+→\s+([^→]+)$/u.exec(content[0]);
+  const compact=explicitBrief(content[0]);
   if(compact){
-   const [,title,list,call]=compact;
-   const items=list.split(/[,|]/u).map(clean);
+   const {product:title,labels:items,cta:call}=compact;
    if(items.length!==6||items.some(x=>!x||x.length>12)||new Set(items.map(x=>x.toLowerCase())).size!==6)
     throw Error("Для короткого брифа нужны шесть разных подписей до 12 знаков через запятую");
    if(title.trim().length>33||call.length>22)

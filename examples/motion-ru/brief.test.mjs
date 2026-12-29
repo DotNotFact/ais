@@ -5,6 +5,45 @@ import {plan,issues} from "./brief.mjs";
 import {checkEvidence,evidenceHash} from "./release.mjs";
 const studio=await prepare({topic:"AIS",brief:"+ais"});
 const ad=plan(studio);
+import {assess,patternPrompt,detectPattern} from "./patterns.mjs";
+test("five additional narratives fit the three supported layouts and all cuts",async()=>{
+ for(const [id,stage,topic,roles] of [
+  ["lesson","story","Урок рисунка",{subject:"Линия",concept:"Объём",example:"Куб",practice:"Штрих",check:"Свет",skill:"Эскиз"}],
+  ["event","story","Анонс джаза",{occasion:"Концерт",venue:"Сцена",opening:"Соло",highlight:"Дуэт",finale:"Джем",access:"Билеты"}],
+  ["menu","craft","Меню кафе",{base:"Тыква",flavor:"Имбирь",texture:"Крем",accent:"Семечки",serving:"Чаша",dish:"Суп"}],
+  ["comparison","interface","Сравни велосипеды",{first:"Городской",second:"Горный",criterion:"Колёса",contrast:"Покрышки",tradeoff:"Вес",choice:"Трасса"}],
+  ["service","interface","Услуга ремонта часов",{need:"Поломка",request:"Запись",consult:"Диагностика",work:"Ремонт",review:"Проверка",delivery:"Выдача"}]
+ ]){
+  assert.equal(detectPattern(topic),id);
+  assert.equal(patternPrompt(topic).split(" — {").length,2);
+  const props=await fromModel({product:topic,cta:"Посмотреть",roles});
+  assert.deepEqual(assess(topic,roles,props.client),{ok:true,pattern:id,issues:[]});
+  assert.deepEqual(props.client.labels,Object.values(roles));
+  const pages=plan(props).pages;
+  assert.equal(pages.length,9);
+  assert.ok(pages.every(p=>p.staging===stage));
+  for(const [i,page] of pages.slice(0,-1).entries()){
+   assert.equal(page.end,pages[i+1].start);
+   assert.ok(page.items.some(x=>x.kind==="join"&&x.to===pages[i+1].id&&x.start===page.end-1&&x.end===page.end+1));
+  }
+ }
+ assert.equal(detectPattern("Урок керамики"),null);
+});
+test("structurally correct but weak copy fails independent quality checks",()=>{
+ const roles={material:"Глина",tool:"Круг",shape:"Форма",detail:"Роспись",finish:"Обжиг",result:"Ваза"};
+ const good={product:"Глиняная ваза",labels:Object.values(roles),cta:"Посмотреть"};
+ for(const [topic,delta,reason] of [
+  ["Ваза",{cta:"Красиво"},/глагола/],["Ваза",{product:"!!!"},/заголовок/],
+  ["Ваза",{product:"Ваза за 5 минут"},/числа/],["Ваза",{cta:"Забрать бесплатно"},/обещания/],
+  ["Полет на Луну",{},/предмет/],["Меню кафе",{},/схема/],
+  ["Ваза",{labels:["Глина","Глина!","Круг","Форма","Узор","Ваза"]},/повторы/],
+  ["Ваза",{labels:["материал","инструмент","формирование","деталь","обработка","предмет"]},/описания/]
+ ]){
+  const report=assess(topic,roles,{...good,...delta});
+  assert.equal(report.ok,false);
+  assert.match(report.issues.join(" "),reason);
+ }
+});
 const fromModel=recipe=>prepare({topic:"Демо",brief:"+recipe\n"+JSON.stringify(recipe)});
 test("named roles determine the order and staging regardless of model key order",async()=>{
  for(const [stage,roles] of Object.entries({
