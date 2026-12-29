@@ -184,11 +184,12 @@ function title(f){
  function flareLight(t){return Math.exp(-((t/2.5)**2))}
  glow(x,y,740,"38,89,255",.25*flareLight(displayFrame-group));
  const elapsed=displayFrame-(displayFrame<cutB-2?cutA:cutB);
- if(elapsed>=0&&elapsed<3){
-  const veil=elapsed===0?c.createRadialGradient(640,350,0,640,350,1250):c.createLinearGradient(0,0,265,1050);
-  const tones=elapsed===0?["#ffefe9","#e9d3d5","#a494a9"]:["#504261","#b49f95","#fff2b9"];
-  place(0,0,1,0,()=>block(0,0,1920,1080,stops(veil,tones)),[.86,.615,.01][elapsed]);
-  if(elapsed<2){
+ const exposure=AISStage.lightEnvelope(elapsed);
+ if(exposure){
+  const veil=elapsed<=0?c.createRadialGradient(640,350,0,640,350,1250):c.createLinearGradient(0,0,265,1050);
+  const tones=elapsed<=0?["#fff5f1","#e9d3d5","#a494a9"]:["#070919","#96837e","#fff7dc"];
+  place(0,0,1,0,()=>block(0,0,1920,1080,elapsed<0?"#cac9d8":stops(veil,tones)),exposure);
+  if(elapsed===0||elapsed===1){
    const edge=displayFrame<cutB?104:62;
    const shade=c.createLinearGradient(0,edge-55,0,edge);
    block(0,0,1920,edge,stops(shade,["#070919","#07091900"]))

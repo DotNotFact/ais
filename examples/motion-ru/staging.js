@@ -174,5 +174,9 @@ globalThis.AISStage=(()=>{
   }
   return events;
  }
- return Object.freeze({describe,letters,fragments,transfer,pairFocus,ring,keyboard,typed,repair,cardBounds,cardWindow,card,camera,resolve,ramp,score,direct,scenes,ids:Object.freeze(Object.keys(presets))})
+ // Keep the peak on the requested frame. Spread exposure across adjacent frames.
+ function lightEnvelope(elapsed){
+  return [.22,.44,.68,.55,.245,.04][elapsed+2]??0
+ }
+ return Object.freeze({describe,letters,fragments,transfer,pairFocus,ring,keyboard,typed,repair,lightEnvelope,cardBounds,cardWindow,card,camera,resolve,ramp,score,direct,scenes,ids:Object.freeze(Object.keys(presets))})
 })();

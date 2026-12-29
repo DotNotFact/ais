@@ -10,6 +10,18 @@ const brief=plan(studio);
 const scene=id=>brief.pages.find(p=>p.id===id);
 const label=text=>({text,alpha:1});
 
+test("light hits stay on the beat without a one-frame exposure jump",()=>{
+ const values=Array.from({length:8},(_,i)=>AISStage.lightEnvelope(i-3));
+ assert.equal(values[0],0);
+ assert.equal(values.at(-1),0);
+ assert.equal(values.indexOf(Math.max(...values)),3);
+ assert.ok(values[3]>.5);
+ for(let i=1;i<values.length;i++){
+  const delta=values[i]-values[i-1];
+  assert.ok(i<=3?delta>0&&delta<=.25:delta<0&&delta>=-.32);
+ }
+});
+
 test("small model gets one bounded window per failed scene and both cuts",()=>{
  const iris=scene("iris"),rows=[];
  const metric={id:"iris",start:iris.start,end:iris.end,flags:["direction"],
