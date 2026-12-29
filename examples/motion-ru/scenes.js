@@ -183,19 +183,20 @@ function title(f){
  function flareLight(t){return Math.exp(-((t/2.5)**2))}
  glow(x,y,740,"38,89,255",.25*flareLight(displayFrame-group));
  const elapsed=displayFrame-(displayFrame<cutB-2?cutA:cutB);
- if(elapsed===-2||elapsed===-1)place(0,0,1,0,()=>block(0,0,1920,1080,"#a994ab"),elapsed===-2?.17:.42);
- if(elapsed>=0&&elapsed<5){
-  const veil=elapsed===0?c.createRadialGradient(710,465,0,710,465,1210):c.createLinearGradient(0,0,188,965);
-  const tones=elapsed===0?["#fff4ec","#e5c6c6","#6e6578"]:["#11152b","#948380","#fff2b9"];
-  place(0,0,1,0,()=>block(0,0,1920,1080,stops(veil,tones)),[displayFrame===cutB?.74:.64,.47,.165,.05,.01][elapsed]);
-  if(elapsed===0){
-   const shade=c.createLinearGradient(0,680,0,1080);
-   block(0,680,1920,400,stops(shade,["#11152b00","#11152b62"]))
+ if(elapsed>=0&&elapsed<3){
+  const veil=elapsed===0?c.createRadialGradient(640,350,0,640,350,1250):c.createLinearGradient(0,0,265,1050);
+  const tones=elapsed===0?["#ffefe9","#e9d3d5","#a494a9"]:["#504261","#b49f95","#fff2b9"];
+  place(0,0,1,0,()=>block(0,0,1920,1080,stops(veil,tones)),[.86,.615,.01][elapsed]);
+  if(elapsed<2){
+   const edge=displayFrame<cutB?104:62;
+   const shade=c.createLinearGradient(0,edge-55,0,edge);
+   block(0,0,1920,edge,stops(shade,["#070919","#07091900"]))
   }
-  if(elapsed>=2&&displayFrame>cutB)glow(1040,540,545,"255,212,190",.49*(5-elapsed)/3)
  }
+ if(displayFrame===cutB+2||displayFrame===cutB+3)
+  glow(1040,540,545,"255,212,190",displayFrame===cutB+2?.49:.18);
  if(displayFrame>=cutB+4&&displayFrame<=cutB+15)
-  glow(1000,540,555,"235,46,99",.32*flareLight(displayFrame-cutB-9));
+  glow(1000,540,555,"235,46,99",.8*flare(cutB+10,1.25));
  glow(x,y,540,"32,45,165",.04+.04*expand);
  // The recording starts on a computer desktop. Recreate just the slit in the composition.
  place(x,y,1+.11*accent,0,()=>{
