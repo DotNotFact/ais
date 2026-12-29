@@ -19,6 +19,7 @@
 //! `AGENTS.md` рядом.
 
 pub mod catalog;
+pub mod goals;
 pub mod selection;
 
 pub use catalog::{

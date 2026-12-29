@@ -1,0 +1,8 @@
+[
+  {"goal":"Фото","kits":["ais.photo.flux2-klein","ais.photo.z-image-turbo"]},
+  {"goal":"SVG","kits":[]},
+  {"goal":"Видео","kits":["ais.video.ltx25"]},
+  {"goal":"Моушен","kits":[]},
+  {"goal":"3D","kits":["ais.threed.pixal3d"]},
+  {"goal":"Голос","kits":["ais.voice.qwen3-tts","ais.voice.chatterbox"]}
+]
