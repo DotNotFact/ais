@@ -7,10 +7,11 @@ import "./scenes.js";
 import {actionList} from "./actions.mjs";
 import {vocalMap} from "./audio-check.mjs";
 import {directScenes} from "./director.mjs";
+import {requirements} from "./performance.mjs";
 
 const directionNotes={
- "text-between-lines":"Текст по центру. Верхняя и нижняя линии раскрываются от центра. Проверить зазор над и под глифами в максимальном масштабе.",
- "vertical-pair":"Две вертикали одним ударом. Задать разбег, перелёт и возврат каждой. После посадки опоры неподвижны.",
+ "text-between-lines":"Две горизонтали и две засечки в центре. Засечки расходятся с разгоном и торможением. Слова не опережают остановку.",
+ "vertical-pair":"Ввести слова по очереди со свечением. Левую направляющую закрепить у начала фразы, правую провести от первого слова к последнему.",
  chevrons:"Левый и правый знаки входят навстречу. Сравнить оптические поля и проверить, что при отскоке знаки не режут текст.",
  "word-group-one":"Первая группа по доле. Развести слова по глубине и оставить свободным центр.",
  "word-group-two":"Ответ первой группе в другом секторе. Проверить пересечения с ещё видимой первой группой.",
@@ -29,7 +30,8 @@ const directionNotes={
  editor:"Сверить настоящие обозначения продукта, код и регистр сокращений. Не переводить идентификаторы.",
  trunk:"Рост от основания вдоль касательной. Сужение, изменение кривизны и задержка боковых побегов.",
  branches:"У каждой ветви своя точка роста на уже видимом родителе, толщина, изгиб и задержка.",
- "leaves-and-labels":"Метки открываются после роста кончиков. Проверить столкновения с соседними ветвями.",
+ "tree-labels":"После орбиты показать пять групп по шесть подписей. Все слова должны занять места до начала роста ствола.",
+ "leaves-and-labels":"Ветки приходят к видимым меткам. Удержать связь слов, цветов и листьев с кроной во время покачивания.",
  signature:"Оставить читаемую выдержку знака и разрешение музыкальной фразы."
 };
 const techniques={
@@ -44,10 +46,10 @@ const read=name=>JSON.parse(readFileSync(new URL(name,import.meta.url),"utf8"));
 const hash=value=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function opening(client,board){
  const clock=board.sourceClock??board.clock;
- const {lead,terms,vocabulary}=globalThis.filmCopy(client);
- const rows=[[0,120,lead],[0,76,terms[0]],[76,96,terms[1]],[96,120,terms[2]]];
+ const {lead,terms,particle}=globalThis.filmCopy(client);
+ const rows=[[15,120,lead],[20,76,terms[0]],[76,96,terms[1]],[96,120,terms[2]]];
  for(let i=0;i<36;i++)if(i%7!==0)
-  rows.push([clock["word-group-"+["one","two","three","four"][i%4]].begin,111,i%6===5?["/","‹","›","/"][i%4]:vocabulary[i%vocabulary.length]]);
+  rows.push([clock["word-group-"+["one","two","three","four"][i%4]].begin,111,particle(i)]);
  return rows.map(([a,b,label])=>[board.outputFrame?.[a]??a,board.outputFrame?.[b]??b,label]);
 }
 // The model selects a known id. Explanations and numeric values come from the painter.
@@ -128,7 +130,8 @@ export function plan({client,direction,board}){
    const first=keys[0][0],last=keys.at(-1)[0];
    add("track."+name,"camera","Проверить ключевые позы, направление, читаемость и инерцию между ними.",first,last+1,{keys,samples:keys.map(k=>k[0])});
   }
-  return {id:s.id,start:s.start,end:s.end,intent:s.intent,focus:s.focus,geometry:s.geometry,cue:s.cue,motion:s.motion,items};
+  const checks=requirements(s,board,{labels,genealogy});
+  return {id:s.id,start:s.start,end:s.end,intent:s.intent,focus:s.focus,geometry:s.geometry,cue:s.cue,motion:s.motion,requirements:checks,items};
  });
  const sound={keyboard:AISStage.keyboard(board,client.reference),requested:client.studio?"original-vocal-song":"score",plannedBpm:audio.bpm,
   tempoConflict:client.tempoConflict===true,bass:client.bass??null,
@@ -139,7 +142,7 @@ export function plan({client,direction,board}){
   wav:client.wav??{},
   voice:client.local?"Qwen3 VoiceDesign":client.studio&&!client.sung?"Windows speech":client.voice?"external":"off"};
  const directing=directScenes(pages);
- const sources=["director.mjs","inspect-actions.mjs","sound.mjs","audio-check.mjs","staging.js","geometry.js","actions.mjs","beat-clock.mjs","audio-production/beat_report.py","scenes.js","composition.jsx","arrange.py","ais-voice.ps1","score.mjs","film.mjs","brief.mjs"].map(name=>readFileSync(new URL(name,import.meta.url),"utf8"));
+ const sources=["director.mjs","performance.mjs","inspect-actions.mjs","sound.mjs","audio-check.mjs","staging.js","geometry.js","actions.mjs","beat-clock.mjs","audio-production/beat_report.py","scenes.js","composition.jsx","arrange.py","ais-voice.ps1","score.mjs","film.mjs","brief.mjs"].map(name=>readFileSync(new URL(name,import.meta.url),"utf8"));
  for(const page of pages){
   page.staging=client?.staging?.[page.id]??client?.stage??"story";
   page.options=choices(page,page.staging,client.local);
@@ -227,8 +230,14 @@ export function writePlan(dir,plan){
   const keys=plan.sound.keyboard.filter(k=>k.frame>=page.start&&k.frame<page.end);
   if(keys.length)lines.push("","## Синхронизация клавиш","",...keys.map(k=>"- "+k.frame+" · "+k.kind));
   const actions=directing.scenes[i].actions;
+  if(page.requirements.length)lines.push("","## Проверка по кадрам","",
+   ...page.requirements.map(r=>"- "+r.start+"–"+(r.end-1)+" · "+md(r.goal)));
   lines.push("","## Контакты и проверка движения","");
-  for(const a of actions)lines.push("- "+md(a.id)+" · "+a.start+" → "+a.contact+" → "+(a.end-1)+" · "+md(a.instruction));
+  const timing={bass:"бас",attack:"атака между долями",offbeat:"расчётная полудоля",projected:"прогноз",free:"свободно",voice:"голос",unmeasured:"без замера"};
+  for(const a of actions){
+   const item=page.items.find(x=>x.kind==="action"&&x.id===a.id);
+   lines.push("- "+md(a.id)+" · "+a.start+" → "+a.contact+" → "+(a.end-1)+" · "+(timing[item.beat]??"без замера")+" · "+md(a.instruction));
+  }
   if(page.id==="network")lines.push("- Общий приход шести линий в кадре "+pages[i].items.find(x=>x.id==="node-0").contact+". Прозрачные иконки раскрываются по горизонтали. Подписи приходят следом.");
   if(page.id==="check"&&keys.some(k=>k.kind==="repair"))lines.push("- До исправления видна ошибка. Символы сменяются с подсветкой. Только после последнего символа крестик сменяется галочкой и запускается сборка. Проверить кадры 585, 612, 613, 650.");
   writeFileSync(join(path,file),lines.join("\n")+"\n");

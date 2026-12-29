@@ -60,11 +60,16 @@ export function audioReport(song,voice,lines,clock,vocal=[]){
  const contacts=Object.entries(clock).map(([id,a])=>{
   const c=a.contact;
   if(!Number.isInteger(c)||c<1||c>=song.length||c>=voice.length)throw Error("Invalid audio contact "+id);
+  const locked=a.beat==="bass"||a.beat==="attack";
+  const radius=locked?1:3;
   let peak=c;
-  for(let i=Math.max(1,c-3);i<=Math.min(song.length-1,c+3);i++)
-   if(song[i]-song[i-1]>song[peak]-song[peak-1])peak=i;
+  for(let i=Math.max(1,c-radius);i<=Math.min(song.length-1,c+radius);i++){
+   if(song[i]<=-60)continue;
+   if(song[peak]<=-60||song[i]-song[i-1]>song[peak]-song[peak-1])peak=i;
+  }
   const riseDb=+(song[peak]-song[peak-1]).toFixed(2);
-  if(!Number.isFinite(riseDb)||riseDb<=0)rejects.push("no attack near "+id+" at "+c);
+  if(!Number.isFinite(riseDb)||riseDb<=0||song[peak]<=-60||locked&&riseDb<1)
+   rejects.push("no attack near "+id+" at "+c);
   return {id,contact:c,beat:a.beat??'unmeasured',relativeRiseFrame:peak-c,riseDb,voiceDb:voice[c]};
  });
  return {rejects,contacts,song,voice,speech};

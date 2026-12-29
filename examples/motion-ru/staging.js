@@ -161,7 +161,15 @@ globalThis.AISStage=(()=>{
   for(let f=376;f<=385;f++)if(typed(entry,f)!==typed(entry,f-1))events.push({frame:f,kind:"type"});
   events.push({frame:board.clock.press.contact,kind:"press"});
   if(editor){
-   for(let f=586;f<613;f+=2)events.push({frame:f,kind:"repair"});
+   // A mechanical click marks a newly accepted glyph, not the cycling noise glyph.
+   if(board.repairLine){
+    let cursor=repair(585,board.repairLine).cursor;
+    for(let frame=586;frame<613;frame++){
+     const next=repair(frame,board.repairLine).cursor;
+     if(next>cursor)events.push({frame,kind:"repair"});
+     cursor=next;
+    }
+   }
    events.push({frame:613,kind:"accept"});
   }
   return events;

@@ -29,6 +29,10 @@ export function compile(client){
  board.shots[4].caption=client.studio?"Что снимем в AIS?":client.reference?"Что создадим сегодня?":client.product;
  board.shots[5].caption=client.studio?"Реклама летней коллекции":client.reference?"Ролик о путешествии к морю":client.cta;
  board.shots[8].caption=client.brand;
+ if(client.reference){
+  const {editorLines}=globalThis.filmCopy(client);
+  board.repairLine=[editorLines(1)[9],editorLines(0)[9]];
+ }
  if(!client.reference){
   direction.project.name=client.brand;
   direction.project.source=client.host||"Бриф заказчика";
@@ -126,8 +130,8 @@ export function mux(dir,temp,props){
  const report=spawnSync(process.execPath,[join(here,"verify.mjs"),target,JSON.stringify(props.direction.scenes.map(s=>s.cue.frame))],{windowsHide:true,timeout:90000,encoding:"utf8"});
  writeFileSync(join(dir,"measurements.log"),"First AAC "+level+" LUFS "+peak+" dBTP\n"+(report.stdout||"")+(report.stderr||""));
  if(report.status!==0)throw Error("Проверка ролика не пройдена. См. measurements.log");
- if(client.reference){
-  const inspection=spawnSync(process.execPath,[join(here,"inspect-actions.mjs"),target,JSON.stringify(props.board.outputFrame??[])],{windowsHide:true,timeout:90000,encoding:"utf8"});
+ {
+  const inspection=spawnSync(process.execPath,[join(here,"inspect-actions.mjs"),target,JSON.stringify(props.board.outputFrame??[]),client.reference?"reference":"campaign"],{windowsHide:true,timeout:90000,encoding:"utf8"});
   writeFileSync(join(dir,"actions.json"),inspection.stdout||"{}");
   if(inspection.status!==0)throw Error("Проверка действий не пройдена. См. actions.json");
  }

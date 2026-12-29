@@ -1,5 +1,6 @@
 // Planning vocabulary restricted to operations available in the Canvas painter.
 const vocabulary=[
+ [/^tree-labels$/, "type","word stagger","Остановить орбиту. Раскрыть группы слов снизу вверх до роста ствола."],
  [/^cards$/, "trajectory","path animation","Развести входы и выходы карточек во времени. Сохранить зазор вокруг кнопки, после нажатия освободить центр для букв."],
  [/^focus$/, "interface","focus shift","Удержать панель целиком. Подсветить активную строку, дать время на чтение и дождаться исправления."],
  [/^(input|editor)$/, "interface","cursor typing","Раскрывать строку по символам, сохранить базовую линию."],

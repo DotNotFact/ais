@@ -23,7 +23,8 @@ const genealogy=studio?["Бриф","Сайт","Идея","Формат","Тон"
   }
   return lines;
  }
- return {vocabulary,lead,terms,labels,genealogy,stages,editorLines};
+ const particle=i=>i%6===5?["/","‹","›","*"][Math.floor(i/6)%4]:vocabulary[i%vocabulary.length];
+ return {vocabulary,particle,lead,terms,labels,genealogy,stages,editorLines};
 };
 // Composition space in 1920 x 1080 units. Every frame is seekable.
 globalThis.createFilmPainter=function(el,board,direction,width,audit=false,client=null){
@@ -167,7 +168,7 @@ function title(f){
  const onset=clock["text-between-lines"].contact;
  const impact=E(f,0,onset)*(1-E(f,onset,onset+8));
  const accent=E(f,48,53)*(1-E(f,53,61));
- const {vocabulary}=copy;
+ const {particle}=copy;
  const flare=(at,w)=>Math.exp(-(((f-at)/w)**2));
  const [intro,group]=direction.scenes[0].lightHits;
  const [cutA,cutB]=direction.scenes[1].lightHits;
@@ -210,7 +211,7 @@ function title(f){
    const sep=E(f,1,14);
    const slit=sign*(19+(wide-19)*sep);
    place(slit,0,1,.28,()=>block(-2,-30,4,60,"#dbe9ff"),1-E(f,14,20));
-   const rail=sign*(wide+cue.idea.rail*(v-1));
+   const rail=sign*(wide+cue.idea.rail*(v-1))+(sign>0?(1-E(f,19,26))*(-wide+12):0);
    for(const d of [-1,1]){
     block(rail,d>0?gap:-gap-700*v,3,700*v,"#8395d4");
     if(v>0)dot(rail+1,d*(gap+700*v),5,"#dcf7ff")
@@ -228,7 +229,7 @@ function title(f){
   const angle=i*2.39996,depth=rand(),distance=(258+depth*373)*(1+spread*.34+1.41*E(f,84,119));
   const spin=angle+.13*spread+cue.question.turn*E(f,76,94);
   const ax=x+distance*cos(spin),ay=y+distance*.57*sin(spin);
-  const glyph=i%6===5?["/","‹","›","*"][i%4]:vocabulary[i%vocabulary.length];
+  const glyph=particle(i);
   const at=clock['word-group-'+groupNames[i%4]].begin,hit=pop(f,at);
   const size=22+depth*13,zoom=(.8+depth*.45)*hit;
   c.font="500 "+size+"px Consolas, Arial";
@@ -250,7 +251,7 @@ function title(f){
  const index=f<76?0:f<96?1:2;
  const word=terms[index];
  const box=campaign?480:353;
- const alpha=1-E(f,116,120);
+ const alpha=E(f,13,17)*(1-E(f,116,120));
  if(move>0&&move<1)place(x+1250*move,y,1,0,()=>{
   for(let n=-2;n<=2;n++)block(-470-42*n,n*11,510+38*n,2,"#b5cbff");
  },.58*Math.sin(Math.PI*move));
@@ -265,9 +266,14 @@ function title(f){
   block(-box*.5,-25,box*out(f,0,onset),50,campaign?client.ink:"#102baf");
   block(-box*.5,-24,box,48,"rgba(7,12,33,"+E(f,55,66)+")");
   place(0,0,1,0,()=>{c.transform(1,0,-.17*E(f,103,107),1,0,0);block(-box*.5+box*E(f,104,109),-32,box,64,solid?"#24d9dd":"#bb194a")},choice);
-  fitted(lead,-box*.25,0,box*.47,36,solid?ink:choice>0?"white":"#8aaaff",600);
-  c.save();c.shadowBlur=42*flare(102,3);c.shadowColor="#fff4dd";
-  fitted(word,box*.25,0,box*.46,36+13*huge,solid?ink:"white",600);
+  const first=out(f,14,20),second=out(f,19,26);
+  place(-box*.25,13*(1-first),1,0,()=>{
+   if(f<26){c.shadowBlur=20;c.shadowColor="#679bff"}
+   fitted(lead,0,0,box*.47,36,solid?ink:choice>0?"white":"#8aaaff",600)
+  },first);
+  c.save();c.shadowBlur=f<32?22:42*flare(102,3);c.shadowColor=f<32?"#7edcff":"#fff4dd";
+  c.globalAlpha*=second;
+  fitted(word,box*.25,13*(1-second),box*.46,36+13*huge,solid?ink:"white",600);
   c.restore();restoreMask();
  },alpha);
  glow(x+126,y,246,"255,207,167",.46*flare(clock['slide-right'].begin,2));
@@ -294,8 +300,8 @@ function wave(f){
  dot(head,540,8+4*pulse,"#5268ff");dot(head,540,3,"#d1f6ff");
  c.restore();return head
 }
-function icon(i){
- stroke(["M-23 -15h46v30h-46z M-23 -15L0 3L23 -15","M-22 0h44 M0 -22Q-20 0 0 22Q20 0 0 -22 M-22 -8h44 M-22 8h44","M-23 -17h46v34h-46zM-22 12l18 -15l9 9l8 -6l10 11","M-22 -16h44v32h-44z M-9 -6l-7 6l7 6 M9 -6l7 6l-7 6 M-4 9l8 -18","M-22 -17h44v34h-44z M-22 -6h44 M-13 -23v10 M13 -23v10","M0 -21v21l12 6"][i],"#dbe7fd",1.9);
+function icon(i,emphasis){
+ stroke(["M-23 -15h46v30h-46z M-23 -15L0 3L23 -15","M-22 0h44 M0 -22Q-20 0 0 22Q20 0 0 -22 M-22 -8h44 M-22 8h44","M-23 -17h46v34h-46zM-22 12l18 -15l9 9l8 -6l10 11","M-22 -16h44v32h-44z M-9 -6l-7 6l7 6 M9 -6l7 6l-7 6 M-4 9l8 -18","M-22 -17h44v34h-44z M-22 -6h44 M-13 -23v10 M13 -23v10","M0 -21v21l12 6"][i],"#dbe7fd",1.9+.35*emphasis);
  if(i===1||i===5){c.beginPath();c.arc(0,0,22,0,TAU);c.stroke()}
 }
 function orbitTrails(t){
@@ -337,8 +343,9 @@ function links(f){
   [604,505,1079,433,1432,433],
   [905,545,1245,561,1577,886]
  ];
+ const landing=clock['node-0'].contact;
  for(let i=0;i<6;i++){
-  const u=E(f,clock['node-'+i].begin,clock['node-0'].contact);
+  const u=E(f,clock['node-'+i].begin,landing);
   if(!u)continue;
   if(!cables[i]){
    const d="M287 540 C"+shape[i].join(" ");
@@ -348,7 +355,8 @@ function links(f){
   }
   const {path,length,curve}=cables[i],front=u*length;
   c.save();c.translate(ox-287,0);c.lineWidth=3;c.strokeStyle="#c8d2eb";
-  c.setLineDash([front,length+50]);c.stroke(path);
+  // At contact draw the whole path, independent of SVG length rounding.
+  c.setLineDash(u===1?[]:[front,length+50]);c.stroke(path);
   const signal=E(f,157+i*2,176+i*4)*(1-E(f,212+i*3,239));
   if(signal>0){
    const pos=curve.getPointAtLength(front*seq(f,157+i*2,213+i*4));
@@ -369,11 +377,11 @@ function links(f){
  dot(ox*z+dx,540*z+dy,10*p,"#81adff");
  orbitTrails(displayFrame);
  nodes.forEach(([x,y],i)=>{
-  const at=clock['node-0'].contact,t=pop(f,at),head=AISStage.ring(displayFrame,i);
+  const t=pop(f,landing),head=AISStage.ring(displayFrame,i);
   const X=(x+ox-287)*z+dx,Y=y*z+dy;
   const emphasis=AISStage.pairFocus(f,i),enlarge=1+.64*emphasis;
   place(X+(head.x-X)*converge,Y+(head.y-Y)*converge,z,0,()=>{
-   dot(0,0,6+sin(f*.22+i),"white");glow(0,0,14,"102,156,255");
+   glow(0,0,14,"102,156,255");dot(0,0,6+sin(f*.22+i),"white");
    const side=i===2||i===3?1:-1;
    const limit=Math.min(300,1920-x-90);
    c.font="500 27px 'Segoe UI', Arial";
@@ -382,15 +390,14 @@ function links(f){
    const offset=side*(i===0?54:64);
    const clearance=Math.min(X-38*z,1920-X-52*z*enlarge,Y+offset*z-28*z*enlarge,1080-Y-offset*z-28*z*enlarge);
    place(0,offset-side*36*(1-t),(.45+.55*t)*enlarge,0,()=>{
-    glow(6,0,136,"43,94,255",emphasis*.55);
-    // Reveal strokes over the actual background. No opaque badge.
-    c.save();c.beginPath();c.rect(-30,-32,60*E(f,at,at+6),64);c.clip();
-    place(0,0,.7+.3*t,0,()=>icon(i));c.restore();
+    // Focus changes stroke weight and size, leaving the interior transparent.
+    c.save();c.beginPath();c.rect(-30,-32,60*E(f,landing,landing+6),64);c.clip();
+    place(0,0,.7+.3*t,0,()=>icon(i,emphasis));c.restore();
     const words=labels[i].split(" ");
     const count=Math.ceil(words.length*seq(f,clock['node-'+i].contact-2,clock['node-'+i].contact+5));
     if(count)fitted(words.slice(0,count).join(" "),left?-38:38,-2,limit,27,"white",500,left?"right":"left")
-   },E(clearance,6,40)*(1-E(f,233+i*2,247+i*2)))
-  },t*(1-E(displayFrame,258,263)))
+   },clamp(t)*E(clearance,6,40)*(1-E(f,233+i*2,247+i*2)))
+  },f<landing?0:1-E(displayFrame,258,263))
  })
 }
 function aperture(f){
@@ -562,10 +569,10 @@ function gallery(f){
   restoreMask();
   text("16 : 9  ⌄",1315,580,27,"#35475e");
   stroke("M1430 570v11a14 14 0 0 1 -28 0v-11m14 26v14m-7 0h14 M1410 566v14a6 6 0 0 0 12 0v-14a6 6 0 0 0 -12 0","#203049",2);
-  if(f<430)place(1525,585,1-.08*E(f,424,430),0,()=>submit(0,0))
+  if(displayFrame<430)place(1525,585,1-.08*E(f,424,430),0,()=>submit(0,0))
   },detail.arrive*(1-E(displayFrame,430,440)))
  },q);
- if(f<430)return;
+ if(displayFrame<430)return;
  const x=960,y=540;
  const stage=cue.prompt.style,orbit=stage==="story";
  const open=E(displayFrame,432,455);
@@ -602,7 +609,7 @@ function gallery(f){
  }));
  const lift=camera.lift;
  glow(x,y,530,"255,232,198",.38*E(f,438,452)*(1-E(f,465,479)));
- place(x,y+24*E(displayFrame,467,473)*(1-lift)-650*lift,(2.46-.64*E(f,429,441))*(1-.38*lift),TAU*(orbit?camera.turn:E(f,430,469)),()=>{
+ place(x,y+24*E(displayFrame,467,473)*(1-lift)-650*lift,(2.46-.64*E(f,429,441))*(1-.38*lift),TAU*camera.turn,()=>{
   inspection?.layer(c,"submit");submit(0,0)
  },camera.submitAlpha);
  if(f>477){
@@ -703,7 +710,7 @@ function editor(f){
  place(960,540,1.17-.16*enter+cue.build.rack*rack+cue.check.push*push,0,()=>{
   inspection?.layer(c,"forest");c.drawImage(plate("wood",woods),-960,-540)
  },out(f,495,514)*(.89+.11*E(t,535,555)));
- const repair=campaign?null:AISStage.repair(t,[copy.editorLines(1)[9],copy.editorLines(0)[9]]);
+ const repair=campaign?null:AISStage.repair(t,board.repairLine??[copy.editorLines(1)[9],copy.editorLines(0)[9]]);
  const failed=campaign?0:E(t,563,576)*(1-E(t,610,620));
  block(0,0,1920,1080,"rgba(244,0,60,"+failed*.83+")");
  const rowAlpha=(v,pad)=>E(Math.min(center+z*v,1080-center-z*v),pad*z,pad*z+87);
@@ -822,12 +829,13 @@ function tree(f){
   c.save();c.globalAlpha=end;finish(f,true);c.restore()
  }
  // Keep branch silhouettes during the sky reveal. Paint the entire canopy first.
- const rand=random(55),s=E(f,691,768);
+ // Leave room for the first labels, then widen gently as the trunk grows.
+ const rand=random(55),s=.88*E(f,691,733)+.12*E(f,738,772);
  const breeze=E(f,754,805);
  const zoom=1.34-.381*s+.038*breeze+.018*E(f,793,825),px=960-25*(1-s)+cue.tree.wind*breeze*sin(f*.07),py=540+end*284+8*breeze*cos(f*.075);
- const start=clock.trunk.begin;
+ const start=clock.branches.begin;
  const root=[405,572];
- const seed=E(f,674,685),travel=E(f,686,start);
+ const seed=E(f,674,685),travel=E(f,686,clock.trunk.begin);
  const sx=960+(root[0]-960)*travel,sy=540+(root[1]-540)*travel;
  const wind=.009*breeze*sin((f-756)*.08);
  place(px,py,zoom,wind,()=>{
@@ -852,7 +860,7 @@ function tree(f){
   }
   const light=E(f,674,693)*(1-E(f,693,725));
   glow(sx,sy,450,"255,244,181",light*.8);
-  twig(-30,1090,...root,65,E(f,680,start),-114);
+  twig(-30,1090,...root,65,seq(f,clock.trunk.begin,clock.trunk.contact),-114);
   for(let i=0;i<8;i++){
    const u=E(f,678+i*2,704+i*2)*(1-E(f,710,733));
    if(u>0){
@@ -866,7 +874,7 @@ function tree(f){
    const y=[151,351,518,717,905][i],at=start+(4-i)*2;
    const [baseX,baseY]=forks[i];
    const tip=[699,705,742,682,623][i];
-   const growth=E(f,at,at+19);
+   const growth=seq(f,at,at+11);
    const branch=p=>[baseX+(tip-baseX)*p,baseY+(y-baseY)*(i===0?1-(1-p)**1.6:p*p*(3-2*p))+(i%2?12:-12)*sin(p*Math.PI)];
    if(growth>0){
     for(let n=0;n<16;n++){
@@ -881,20 +889,20 @@ function tree(f){
    let x=tip,h=y;
    for(let j=0;j<3;j++){
     const u=792+j*337+rand()*42+64*sin(i*2.39+j*.82),v=y+rand()*34-17+18*sin(i*1.4+j*2);
-    const time=at+19+j*7;
-    twig(x,h,u,v,19-j*5,E(f,time,time+7),rand()*30-15);
+    const time=at+11+j*5;
+    twig(x,h,u,v,19-j*5,seq(f,time,time+5),rand()*30-15);
     x=u;h=v;
     for(let k=0;k<2;k++){
      const n=i*6+j*2+k,sign=k?1:-1;
      const X=u+34+rand()*68,Y=y+sign*(40+rand()*17)+11*sin(i*1.8+j*1.3);
-     const t=time+7+k*1.5;
-     twig(u,v,X,Y,7,E(f,t,t+7),sign*(6+rand()*12));
-     tags.push([n,X,Y,t+7]);
+     const t=time+5+k;
+     twig(u,v,X,Y,7,seq(f,t,t+5),sign*(6+rand()*12));
+     tags.push([n,X,Y,clock["tree-labels"].begin+(4-i)*4]);
      const count=3+Math.floor(rand()*3);
      for(let q=0;q<count;q++){
       const a=2.56+rand()*1.15,dist=15+rand()*62;
       const tx=X+cos(a)*dist,ty=Y+sin(a)*dist;
-      const shoot=E(f,t+7+q*.5,t+12+q*.5);
+      const shoot=E(f,t+5+q*.5,t+10+q*.5);
       twig(X,Y,tx,ty,2.7,shoot,sign*4);
       const size=.53+rand()*.86,color=["#374e32","#678346","#9baf58","#4a6b45","#b5853a"][Math.floor(rand()*5)];
       place(tx,ty,size*shoot,a+sin(f*.092+n+q)*.23,()=>{
@@ -914,7 +922,8 @@ function tree(f){
   }
   for(const [n,X,Y,reveal] of tags){
    const t=out(f,reveal,reveal+7),v=1-E(f,819+n%6,827+n%6);
-   place(X,Y+10*(1-t),.9+.1*t,0,()=>{
+   const offset=1-t;
+   place(X+(n%3===1?18*offset:0),Y+(n%3===0?16:-8)*offset,.9+.1*t,0,()=>{
     c.font="600 25px 'Segoe UI', Arial";const w=Math.min(199,c.measureText(genealogy[n]).width);
     block(-8,-22,w+32,44,"#f8ebd9",17);
     dot(0,0,5,"#b55c18");
@@ -983,7 +992,7 @@ function finish(f,backgroundOnly=false){
     c.strokeStyle="white";c.beginPath();c.arc(0,-37,43,-1.47,Math.PI*1.12*a-1.47);c.stroke();c.restore()
    }
   },a);
-  const letters=Array.from(client.brand);
+  const letters=AISStage.letters(client.brand);
   const title=letters.slice(0,Math.ceil(letters.length*seq(frame,935,955))).join("");
   if(title)place(960,644+40*(1-out(frame,937,947)),1,0,()=>fitted(title,0,0,1150,72,"white",700),E(frame,936,945));
   if(campaign&&client.host)place(960,728,1,0,()=>fitted(client.host,0,0,1170,36,ink),E(frame,942,955));

@@ -4,6 +4,19 @@ import {readFileSync} from "node:fs";
 import {validate} from "./contract.mjs";
 import {actionList,chapters} from "./actions.mjs";
 import {inspect,samples} from "./inspect-actions.mjs";
+
+test("campaign probes follow the wide title without accepting the narrow rails",()=>{
+ const rgb=Buffer.alloc(samples.length*640*360*3);
+ for(const x of [688,1232]){
+  for(let y=90;y<430;y+=3){
+   const i=(samples.indexOf(27)*640*360+Math.floor(y/3)*640+Math.floor(x/3))*3;
+   rgb.fill(255,i,i+3);
+  }
+ }
+ assert.equal(inspect(rgb,"campaign").missing.some(k=>k.startsWith("rail-")),false);
+ assert.ok(inspect(rgb,"reference").missing.includes("rail-756"));
+ assert.throws(()=>inspect(rgb,"unknown"));
+});
 import {crossings} from "./tree-audit.mjs";
 import {vocalMap} from "./audio-check.mjs";
 import {mediaBrief} from "./media-brief.mjs";

@@ -9,7 +9,7 @@ const score={
  prompt:[["input",376,398,413],["hover",414,426,431],["press",431,435,440],["ripple",435,442,458],["cards",cardStart,467,cardEnd]],
  build:[["editor",510,522,550]],
  check:[["focus",555,580,610],["preview-object",615,647,666]],
- tree:[["trunk",722,741,757],["branches",741,772,785],["leaves-and-labels",770,797,829]],
+ tree:[["tree-labels",721,737,745],["trunk",746,757,763],["branches",757,780,795],["leaves-and-labels",776,797,829]],
  final:[["typography",844,879,935],["signature",935,945,968]]
 };
 export function masterClock(direction){

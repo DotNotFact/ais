@@ -40,6 +40,17 @@ test("release requires rights, independent review and unchanged evidence",()=>{
   frame:s.start+i,scene:s.id,masks:[],issues:[],labels:[{text:"Label",alpha:1,protected:true,box:[100,100,200,130]}],
   motion:Object.fromEntries(Object.entries(s.motion??{}).map(([id,spec])=>[id,{parent:spec.parent??null,matrix:[1,0,0,1,spec.parent?2*i:i,540],radius:0,alpha:1}]))
  })))};
+ for(const page of p.pages)for(const rule of page.requirements){
+  for(let f=rule.start;f<rule.end;f++){
+   const row=g.rows[f];
+   if(rule.kind==="labels")row.labels=rule.words.map(text=>({...row.labels[0],text}));
+   if(rule.kind==="turn"){
+    const theta=2*Math.PI*(f-rule.start)/(rule.end-rule.start-1);
+    const c=Math.cos(theta),s=Math.sin(theta);
+    row.motion.submit.matrix=[c,s,-s,c,960,540];
+   }
+  }
+ }
  a.previewSha256=previewSha256;
  const verify=()=>checkEvidence(props,job,a,m,g,previewSha256);
  assert.throws(verify,/rights review/);
@@ -100,7 +111,10 @@ test("section Markdown carries stagger, keyboard contacts and correction order",
    if(j)assert.ok(start>Number(rows[j-1].split("|")[2]));
   }
   assert.ok(prompt.includes(brief.sound.keyboard.find(k=>k.kind==="press").frame+" · press"));
-  assert.match(section("07-check"),/612 · repair[\s\S]+613 · accept/);
+  const repairs=brief.sound.keyboard.filter(k=>k.kind==="repair");
+  assert.ok(repairs.length);
+  for(const k of repairs)assert.ok(section("07-check").includes(k.frame+" · repair"));
+  assert.match(section("07-check"),/613 · accept/);
  }
 });
 
