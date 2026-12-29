@@ -2,8 +2,8 @@
 import "./staging.js";
 const [cardStart,cardEnd]=AISStage.cardBounds();
 const score={
- idea:[["text-between-lines",0,3,14],["vertical-pair",15,20,30],["chevrons",30,35,45],["word-group-one",45,50,60],["word-group-two",60,65,75]],
- question:[["word-group-three",75,80,89],["word-group-four",90,95,107],["slide-right",108,116,124],["wave-left-to-right",114,130,135]],
+ idea:[["text-between-lines",0,42,49],["vertical-pair",47,52,61],["chevrons",48,53,64],["word-group-one",54,58,65],["word-group-two",62,66,75]],
+ question:[["word-group-three",75,80,89],["word-group-four",90,95,107],["slide-right",114,120,125],["wave-left-to-right",115,130,135]],
  network:[["wave-handoff",135,147,151],...Array.from({length:6},(_,i)=>["node-"+i,135+i,162+i*12,174+i*12]),["ring-assembly",241,259,270]],
  iris:[["star",271,278,312],["aperture",295,307,331],["wordmark",332,350,360]],
  prompt:[["input",376,398,413],["hover",414,426,431],["press",431,435,440],["ripple",435,442,458],["cards",cardStart,467,cardEnd]],

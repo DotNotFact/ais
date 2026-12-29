@@ -4,7 +4,7 @@ const TAU=Math.PI*2, sin=Math.sin;
 // Offline instrumental review. Keep the same edit clock as the voice take.
 export function motionScore(board,direction){
  const keyboard=AISStage.keyboard(board,true).slice();
- for(const f of [15,20,24,45,60,76,90,96,103,114,162,171,175,179,721,725,729,733,737,746]){
+ for(const f of [42,47,52,58,66,76,90,96,103,115,162,171,175,179,721,725,729,733,737,746]){
   keyboard.push({frame:board.outputFrame?.[f]??f,kind:f===103||f===746?"press":"type"});
  }
  return soundtrack({...direction.project,shots:direction.scenes,keyboard,motion:true},direction);

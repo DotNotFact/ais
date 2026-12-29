@@ -53,7 +53,7 @@ function trace(frame,client=null){
  return {lines,dots,masks,fills,icons,words}
 }
 test("studio title never paints transparent glyphs before their individual contacts",()=>{
- for(const [f,n] of [[0,0],[9,0],[15,0],[18,1],[22,2],[27,3]]){
+ for(const [f,n] of [[0,0],[25,0],[42,0],[45,1],[49,2],[54,3]]){
   assert.deepEqual(trace(f,{reference:true,studio:true}).words,["Так","много","идей"].slice(0,n));
  }
 });

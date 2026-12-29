@@ -23,7 +23,7 @@ test("local instrumental follows the edit without replacing an explicit song by 
   }
   return energy;
  };
- for(const f of [15,20,24])assert.ok(attack(f)>attack(f-1)*2);
+ for(const f of [42,47,52])assert.ok(attack(f)>attack(f-1)*2);
 });
 test("every scene has distinct controlled motion and recipe scores fail closed",async()=>{
  const staging={...AISStage.score()};

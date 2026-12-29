@@ -166,8 +166,8 @@ function title(f){
  block(0,0,1920,1080,ink);
  const x=960,y=540,expand=1,vanish=1-E(f,72,81),spread=out(f,57,98);
  const onset=clock["text-between-lines"].contact;
- const impact=E(f,0,onset)*(1-E(f,onset,onset+8));
- const accent=E(f,48,53)*(1-E(f,53,61));
+ const impact=E(f,32,onset)*(1-E(f,onset,onset+8));
+ const accent=E(f,47,52)*(1-E(f,52,59));
  const {particle}=copy;
  const flare=(at,w)=>Math.exp(-(((f-at)/w)**2));
  const [intro,group]=direction.scenes[0].lightHits;
@@ -201,21 +201,20 @@ function title(f){
   glow(1000,540,555,"235,46,99",.8*flare(cutB+10,1.25));
  glow(x,y,540,"32,45,165",.04+.04*expand);
  // The recording starts on a computer desktop. Recreate just the slit in the composition.
- place(x,y,1+.11*accent,0,()=>{
-  const gap=40+10*impact,wide=campaign?272:204;
+ place(x,y,1,0,()=>{
+  const gap=31+4*impact,wide=campaign?272:204;
   for(const sign of [-1,1]){
-   const reach=200+1100*out(f,0,onset);
-   block(-reach,sign*gap,2*reach,1.7+1.4*accent+2*impact,"#5e6d8d");
-   const tip=wide+800*E(f,0,9);
+   const reach=200+1100*out(f,0,9);
+   block(-reach,sign*gap,2*reach,2+impact,"#485678");
+   const tip=wide+800*E(f,0,12);
    block(sign*tip-55,sign*gap,110,3,"#b6d6ff");
-   const v=pop(f,clock['vertical-pair'].begin,cue.idea.overshoot);
-   const sep=E(f,5,16);
-   const slit=sign*(19+(wide-19)*sep);
-   place(slit,0,1,.28,()=>block(-2,-30,4,60,"#dbe9ff"),1-E(f,14,20));
-   const rail=sign*(wide+cue.idea.rail*(v-1))+(sign>0?(1-E(f,19,27))*(-wide+92):0);
+   const v=E(f,onset,onset+6);
+   const sep=E(f,32,onset);
+   const slit=sign*(4+16*E(f,18,30)+(wide-20)*sep);
+   place(slit,0,1,.43,()=>block(-3,-23,6,46,"#edf1ff"),1-E(f,44,50));
+   const rail=sign<0?-wide:-wide+123+92*E(f,46,51)+(2*wide-215)*E(f,51,57);
    for(const d of [-1,1]){
-    block(rail,d>0?gap:-gap-700*v,3,700*v,"#8395d4");
-    if(v>0)dot(rail+1,d*(gap+700*v),5,"#dcf7ff")
+    block(rail,d>0?gap:-gap-700*v,2.4,700*v,"#7281b0");
    }
    const jump=pop(f,clock.chevrons.begin);
    const distance=sign*(wide+66+95*(1-jump));
@@ -227,9 +226,9 @@ function title(f){
  },vanish);
  const rand=random(31);
  for(let i=0;i<36;i++){
-  const angle=i*2.39996,depth=rand(),distance=(258+depth*373)*(1+spread*.34+1.41*E(f,84,119));
-  const spin=angle+.13*spread+cue.question.turn*E(f,76,94);
-  const ax=x+distance*cos(spin),ay=y+distance*.57*sin(spin);
+  const angle=i*2.39996,depth=rand(),distance=(255+depth*415)*(1+spread*.39+.86*E(f,86,120));
+  const spin=angle+.13*spread+.15*E(f,76,94);
+  const ax=x+distance*cos(spin),ay=y+distance*.59*sin(spin);
   const glyph=f<76?["/","<",">","*","/"][i%5]:particle(i);
   const at=clock['word-group-'+groupNames[i%4]].begin,hit=pop(f,at);
   const size=f<76?45+depth*18:24+depth*14,zoom=(.8+depth*.45)*hit;
@@ -237,7 +236,7 @@ function title(f){
   const extent=c.measureText(glyph).width*zoom/2+32;
   const edge=E(Math.min(ax-extent,1920-ax-extent,ay-54,1026-ay),0,58);
   const clear=E(Math.max(Math.abs(ax-x)-extent-270,Math.abs(ay-y)-95),0,46);
-  const a=E(f,at,at+3)*(1-E(f,98+depth*7,105+depth*6));
+  const a=E(f,at,at+3)*(1-E(f,98+depth*7,105+depth*6))*(1-.82*E(f,73,76)*(1-E(f,76,79)));
   if(a*edge*clear===0)continue;
   place(ax+cue.question.throw*cos(angle)*(hit-1),ay+cue.question.throw*sin(angle)*(hit-1),zoom,.18*(1-hit),()=>{
    c.shadowBlur=18*(1-depth)+22*(1-E(f,at,at+6));c.shadowColor="#93acff";
@@ -247,14 +246,14 @@ function title(f){
  }
  const cross=(at,d)=>E(f,at,at+d);
  const huge=cross(93,7);
- const move=seq(f,clock['slide-right'].begin,clock['slide-right'].end);
+ const move=seq(f,clock['slide-right'].begin,124);
  glow(960,y,218,"49,89,255",.55*accent);
  const scale=1+.045*accent+.26*cross(59,38)+.58*huge;
  const {lead,terms}=copy;
  const word=terms[f<76?0:f<96?1:2];
  const box=campaign?480:378;
- const alpha=1-E(f,113,117);
- const shift=move*880;
+ const alpha=1-E(f,122,125);
+ const shift=move*1234;
  place(x-shift,y,scale,0,()=>{
   c.save();
   clipRect("title",-box*.5,-78,box,156);
@@ -270,12 +269,15 @@ function title(f){
   let cursor=-total/2;
   for(const [i,w] of parts.entries()){
    const last=i===parts.length-1;
-   const at=last?(f>=96?96:f>=76?76:24):15+i*5;
+   const at=last?(f>=96?96:f>=76?76:clock['vertical-pair'].contact):onset+i*5;
    const enter=out(f,at,at+5),flash=flare(at+2,2);
    if(enter>0&&alpha>0)place((cursor+widths[i]/2)*ratio,12*(1-enter),ratio,0,()=>{
-    const blur=26*flash+18*flare(104,2);
+    const blur=34*flash+18*flare(104,2);
+    glow(0,0,widths[i]*.95,last?"109,191,255":"52,88,255",.56*flash);
     if(blur>.1){c.shadowBlur=blur;c.shadowColor=last?"#fff1c8":"#5a89ff"}
-    fitted(w,0,0,widths[i]+1,sizes[i],wipe>.96?"#3d1022":last||f>=105||flash>.74?"white":"#507aff",600)
+    const color=wipe>.96?"#3d1022":last||f>=105||flash>.74?"white":"#507aff";
+    if(shift>520)text(w,0,0,sizes[i],color,600);
+    else fitted(w,0,0,widths[i]+1,sizes[i],color,600)
    },enter);
    cursor+=widths[i]+12
   }
@@ -286,12 +288,13 @@ function title(f){
 }
 function wave(f){
  const a=clock["wave-left-to-right"];
- const origin=982-836*E(f,114,124)-445*E(f,136,150);
- const tip=origin+(1557-146)*E(f,116,a.end)+445*E(f,136,150)-1270*(1-(1-seq(f,135,183)**1.55)**4);
+ // The title and the lead dot travel together before the signal unfolds.
+ const origin=1380-1234*seq(f,clock['slide-right'].begin,124)-445*E(f,136,150);
+ const tip=origin+1411*E(f,116,a.end)+445*E(f,136,150)-1270*(1-(1-seq(f,135,183)**1.55)**4);
  const amp=cue.network.amplitude*(1-.65*E(f,145,175));
  c.save();c.globalAlpha=E(f,a.begin,a.begin+3)*(1-E(f,241,269))*(1-E(f,168,173)+E(f,226,231));
- glow(origin,540,95,"21,51,255",.95);
- dot(origin,540,11,"#3455ff");
+ glow(origin,540,80,"21,51,255",.63);
+ dot(origin,540,10,"#3455ff");
  for(let j=0;j<2;j++){
   c.beginPath();
   for(let i=0;i<=320;i++){
@@ -301,8 +304,9 @@ function wave(f){
   }
   c.strokeStyle=j?"#96a4ce88":"#dbeaff";c.lineWidth=j?1.7:3;c.stroke()
  }
- glow(tip,540,96,"22,54,255",.82);
- dot(tip,540,10,"#4264ff");dot(tip,540,3,"#d1f6ff");
+ const dock=E(f,134,139);
+ glow(tip,540,82,"22,54,255",.66*dock);
+ dot(tip,540,10*dock,"#4264ff");dot(tip,540,3*dock,"#d1f6ff");
  c.restore();return tip
 }
 function icon(i,emphasis){
@@ -334,8 +338,8 @@ function links(f){
  const converge=E(displayFrame,243,258),ox=wave(f);
  const nodes=[[600,193],[989,344],[589,781],[1040,747],[1460,349],[1577,886]];
  const {labels}=copy;
- const zoom=E(f,168,181)*(1-E(f,215,231));
- const lower=E(f,188,192),right=E(f,201,207);
+ const zoom=E(f,165,177)*(1-E(f,214,228));
+ const lower=E(f,186,190),right=E(f,200,205);
  const z=1+(1.02-.57*right)*zoom;
  const dx=zoom*(960-z*(778+114*lower+557*right+1.1*(f-180))),dy=zoom*(540-z*(241+520*lower-189*right));
  const p=1-E(f,237,254);
@@ -376,8 +380,8 @@ function links(f){
   c.restore();
  }
  c.restore();
- glow(ox*z+dx,540*z+dy,125,"46,86,255",.68*p);
- dot(ox*z+dx,540*z+dy,10*p,"#81adff");
+ glow(ox*z+dx,540*z+dy,105,"46,86,255",.44*p);
+ dot(ox*z+dx,540*z+dy,9*p,"#81adff");
  orbitTrails(displayFrame);
  nodes.forEach(([x,y],i)=>{
   const t=pop(f,landing),head=AISStage.ring(displayFrame,i);
@@ -398,8 +402,9 @@ function links(f){
     c.save();c.beginPath();c.rect(-30,-32,60*E(f,landing,landing+6),64);c.clip();
     place(0,0,.7+.3*t,0,()=>icon(i,emphasis));c.restore();
     const words=labels[i].split(" ");
-    const count=Math.ceil(words.length*seq(f,landing+6+2*Math.floor(i/2),landing+12+2*Math.floor(i/2)));
-    if(count)fitted(words.slice(0,count).join(" "),left?-38:38,-2,limit,27,"white",500,left?"right":"left")
+    const reveal=landing+5+Math.floor(i/2)*3+i%2*2;
+    const count=Math.ceil(words.length*seq(f,reveal,reveal+6));
+    if(count)fitted(words.slice(0,count).join(" "),left?-38:38,-2+14*(1-out(f,reveal,reveal+6)),limit,27,"white",500,left?"right":"left")
    },clamp(t)*E(clearance,48,88)*(1-E(f,233+i*2,247+i*2))*(i<4?1-right*zoom:1))
   },f<landing?0:1-E(displayFrame,258,263))
  })
@@ -810,33 +815,33 @@ function leaf(color){
  c.fillStyle=color;c.beginPath();c.moveTo(0,0);c.bezierCurveTo(8,-16,28,-14,46,-7);c.bezierCurveTo(31,4,10,9,0,0);c.fill();
  stroke("M1 0Q19 -4 39 -6","#fff7",.9)
 }
-function twig(x,y,u,v,r,t,offset){
+function twig(x,y,u,v,r,t,offset,endRadius=1){
  if(t<=0)return;
  const dx=u-x,dy=v-y,len=Math.hypot(dx,dy)||1;
  const grain=(x+y)*.09;
+ // The leading section is always a pointed shoot. Mature sections inherit
+ // the next joint's diameter, so joins never pop in as separate discs.
  const point=(p,edge)=>{
-  const width=r*(.69-.49*p)*(1+.09*sin(p*28+grain));
-  const dist=p*(1-p)*(offset*2+len*.14*sin(p*9+grain)+len*.033*sin(p*24))+edge*width;
+  const width=(r+(endRadius-r)*p)*(.53+.025*sin(17*p+grain))*(1-(1-t)*Math.pow(p/t,4));
+  const dist=p*(1-p)*(offset*2+len*.095*sin(p*8+grain)+len*.018*sin(p*22))+edge*width;
   return [x+dx*p-dy*dist/len,y+dy*p+dx*dist/len]
  };
- for(const [a,b,color] of [[-1,1,"#482f29"],[-.9,-.42,"#80563b"],[-.65,-.55,"#ce9362"],[.28,.97,"#36201e"]]){
+ for(const [a,b,color] of [[-1,1,"#482f29"],[-.83,-.45,"#623933"],[-.71,-.64,"#906050"],[.45,.94,"#3a2225"]]){
   c.beginPath();for(let i=0;i<=26;i++)c.lineTo(...point(i*t/26,a));
   for(let i=26;i>=0;i--)c.lineTo(...point(i*t/26,b));
   c.closePath();c.fillStyle=color;c.fill()
  }
 }
 function tree(f){
- const end=E(frame,832,839);
- block(0,0,1920,1080,"#e0cbbc");
- glow(913,488,1132,"255,218,163",.28);
- if(end>0){
-  c.save();c.globalAlpha=end;finish(f,true);c.restore()
- }
+ const end=E(frame,823,839);
+ block(0,0,1920,1080,"#edddd0");
+ glow(913,488,1132,"255,245,225",.48);
+ glow(960,540,1320,"255,255,255",.78*E(f,708,720)*(1-E(f,720,733)));
  // Keep branch silhouettes during the sky reveal. Paint the entire canopy first.
  // Leave room for the first labels, then widen gently as the trunk grows.
  const rand=random(55),s=.88*E(f,691,733)+.12*E(f,738,772);
  const breeze=E(f,754,805);
- const zoom=1.34-.381*s+.038*breeze+.018*E(f,793,825),px=960-25*(1-s)+cue.tree.wind*breeze*sin(f*.07),py=540+end*284+8*breeze*cos(f*.075);
+ const zoom=1.34-.381*s+.038*breeze+.018*E(f,793,825),px=960-25*(1-s)+cue.tree.wind*breeze*sin(f*.07),py=540+8*breeze*cos(f*.075);
  const root=[232,889];
  const wind=.009*breeze*sin((f-756)*.08);
  place(px,py,zoom,wind,()=>{
@@ -864,10 +869,13 @@ function tree(f){
   const bud=clock.trunk.begin;
   const joint=(x,y,time,r)=>({x,y,time,r});
   function grow(parent,x,y,len,r,bend){
-   const time=parent.time+len;
+   const duration=Math.hypot(x-parent.x,y-parent.y)/68;
+   const time=parent.time+duration;
    const t=seq(f,parent.time,time);
-   twig(parent.x,parent.y,x,y,parent.r,t,bend);
-   if(t===1)dot(x,y,Math.max(parent.r*.2,r*.66),"#482f29");
+   const maturity=E(f,time-1,time+4);
+   const endRadius=r*maturity;
+   twig(parent.x,parent.y,x,y,Math.min(parent.r,r*1.52)*E(f,parent.time-1,parent.time+4),t,bend,endRadius);
+   if(t===1)dot(x,y,endRadius*.52,"#482f29");
    return joint(x,y,time,r)
   }
   const base=grow(joint(-40,1100,bud,78),...root,4,58,-6);
@@ -891,12 +899,16 @@ function tree(f){
   for(const [n,[parent,X,Y]] of tips.entries()){
    const len=Math.hypot(X-parent.x,Y-parent.y);
    const t=seq(f,parent.time,parent.time+Math.max(3,len/54));
-   twig(parent.x,parent.y,X,Y,Math.min(parent.r*.54,13),t,n%2?18:-22);
+   twig(parent.x,parent.y,X,Y,Math.min(parent.r*.59,11)*E(f,parent.time,parent.time+3),t,n%2?18:-22);
    tags.push([n,X,Y,clock["tree-labels"].begin+(n*7%5)*4]);
    if(n%3===0)continue;
-   const bloom=E(f,776+n%11,795+n%11);
-   const angle=Math.atan2(Y-parent.y,X-parent.x)+(n%2?1:-1)*.92;
-   place(parent.x,parent.y,bloom*(.64+.47*sin(n*5)**2),angle+.12*sin(f*.13+n),()=>{
+   const bloom=E(f,770+n%11,788+n%11);
+   const angle=Math.atan2(Y-parent.y,X-parent.x)+(n%2?1:-1)*1.12;
+   const k=.17+.065*(n%5);
+   const bend=k*(1-k)*((n%2?18:-22)*2+len*.095*sin(k*8+(parent.x+parent.y)*.09)+len*.018*sin(k*22+(parent.x+parent.y)*.09));
+   const bx=parent.x+(X-parent.x)*k-(Y-parent.y)*bend/len;
+   const by=parent.y+(Y-parent.y)*k+(X-parent.x)*bend/len;
+   place(bx,by,bloom*(.83+.47*sin(n*5)**2),angle+.12*sin(f*.13+n),()=>{
     if(n%4===1){
      for(let k=0;k<5;k++)dot(12*cos(k*TAU/5),12*sin(k*TAU/5),10,"#fff1e9");
      dot(0,0,6,"#e99a46")
@@ -911,17 +923,21 @@ function tree(f){
    place(75+((i*437)%1720)+83*sin(a+t*3),-48+t*1168,.55+.34*sin(a),a+t*5,()=>leaf(i%2?"#6f873e":"#ae9338"),.58*sin(t*Math.PI))
   }
   for(const [n,X,Y,reveal] of tags){
-   const t=out(f,reveal,reveal+7),v=1-E(f,819+n%6,827+n%6);
+   const t=out(f,reveal,reveal+7);
    const offset=1-t;
    place(X+(n%3===1?18*offset:0),Y+(n%3===0?16:-8)*offset,.9+.1*t,0,()=>{
     dot(0,0,6,"#dd821d");
     fitted(genealogy[n],12,-1,155,27,"#372521",600,"left")
-   },t*v)
+   },t)
   }
   place(149,956,1,-.65,()=>{
-   fitted(campaign?client.brand:studio?"AIS":"Проект",0,0,152,55,"#fff1db",800)
-  },E(f,bud,bud+4)*(1-E(f,818,831)));
- },1-end)
+   fitted(campaign?client.brand:studio?"AIS":"Проект",0,0,152,42,"#fff1db",800)
+  },E(f,bud,bud+4));
+ });
+ if(end>0){
+  c.save();c.beginPath();c.rect(1920*(1-end),0,1920,1080);c.clip();
+  c.translate(1920*(1-end),0);finish(f,true);c.restore()
+ }
 }
 function bouquet(seed,back){
  const rand=random(seed);

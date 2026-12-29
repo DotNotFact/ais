@@ -3,7 +3,7 @@ import {pathToFileURL} from "node:url";
 import {resolve} from "node:path";
 
 // Decoded frames use the opening layout selected by the compiler.
-export const samples=[27,39,65,106,125,133,145,155,165,193,221,268,269,270,284,430,435,441,799];
+export const samples=[59,61,65,106,125,133,145,155,165,193,221,268,269,270,284,430,435,441,799];
 const bytes=samples.length*640*360*3;
 export function inspect(rgb,layout="reference"){
  if(!["reference","campaign"].includes(layout))throw Error("Invalid opening layout");
@@ -23,8 +23,8 @@ export function inspect(rgb,layout="reference"){
  const minimum={};
  for(const sign of [-1,1]){
   const rail=960+sign*wide,tip=rail+sign*66;
-  signals["rail-"+rail]=count(27,rail-5,90,12,340,(r,g,b)=>b>90&&g>60);
-  signals["chevron-"+tip]=count(39,tip-25,515,50,50,light);
+  signals["rail-"+rail]=count(59,rail-5,90,12,340,(r,g,b)=>b>90&&g>60);
+  signals["chevron-"+tip]=count(61,tip-25,515,50,50,light);
   minimum["rail-"+rail]=65;
   minimum["chevron-"+tip]=4;
  }

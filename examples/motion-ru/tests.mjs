@@ -9,7 +9,7 @@ test("campaign probes follow the wide title without accepting the narrow rails",
  const rgb=Buffer.alloc(samples.length*640*360*3);
  for(const x of [688,1232]){
   for(let y=90;y<430;y+=3){
-   const i=(samples.indexOf(27)*640*360+Math.floor(y/3)*640+Math.floor(x/3))*3;
+   const i=(samples.indexOf(59)*640*360+Math.floor(y/3)*640+Math.floor(x/3))*3;
    rgb.fill(255,i,i+3);
   }
  }
