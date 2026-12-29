@@ -291,15 +291,27 @@ mod tests {
     #[test]
     fn run_tool_timeout_kills_and_errors() {
         // Реальный спящий ребёнок: таймаут — ошибка, процесс убит (сирот не оставить),
-        // и функция возвращается БЫСТРО: прямой kill только cmd оставлял внука ping
-        // с унаследованными pipe — join ждал EOF ~29 с (регрессия, пинится замером ниже).
+        // и функция возвращается БЫСТРО: прямой kill только cmd оставлял внука
+        // с унаследованными pipe — join ждал EOF ~30 с. Start-Sleep, в отличие от
+        // ping, не завершится немедленно при недоступном сетевом стеке.
         let start = Instant::now();
         let err = run_tool(
             "cmd.exe",
-            &["/c", "ping", "-n", "30", "127.0.0.1"],
+            &[
+                "/d",
+                "/c",
+                "powershell.exe",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep",
+                "-Seconds",
+                "30",
+            ],
             Duration::from_millis(300),
         )
-        .expect_err("ping -n 30 не успеет за 300 мс");
+        .expect_err("Start-Sleep на 30 с не успеет за 300 мс");
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "таймаут обязан срабатывать быстро, не ждать внука: {:?}",

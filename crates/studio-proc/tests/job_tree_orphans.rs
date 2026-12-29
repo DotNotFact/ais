@@ -1,5 +1,5 @@
 //! 0 сирот: Job Object добивает дерево при закрытии менеджера (штатный shutdown /
-//! потеря родителя) и при `kill_all`. Дочерние процессы — реальные (cmd/ping +
+//! потеря родителя) и при `kill_all`. Дочерние процессы — реальные (cmd/PowerShell +
 //! собственный .bat с внуком); движки не запускаются.
 //!
 //! Сценарии критериев готовности (`DoD`): `kill` и «потеря родителя» подтверждены через реальный Win32
@@ -15,13 +15,16 @@ use studio_proc::manager::{ProcessManager, SpawnSpec};
 
 use common::{sleeper_spec, temp_dir, test_config, wait_dead};
 
-/// .bat, порождающий внука: `start /b cmd /c ping …` — внук остаётся в задании
+/// .bat, порождающий внука: `start /b cmd /c …` — внук остаётся в задании
 /// (`JOB_OBJECT_LIMIT_BREAKAWAY_OK` не задан → членство наследуется).
 fn tree_bat(dir: &Path, secs: u32) -> PathBuf {
     let bat = dir.join("tree.bat");
     std::fs::write(
         &bat,
-        format!("@echo off\r\nstart \"\" /b cmd /c \"ping -n {secs} 127.0.0.1 >nul\"\r\nping -n {secs} 127.0.0.1 >nul\r\n"),
+        format!(
+            "@echo off\r\nstart \"\" /b cmd /d /c \"{sleep} {secs}\"\r\n{sleep} {secs}\r\n",
+            sleep = common::SLEEP_COMMAND
+        ),
     )
     .expect("запись .bat");
     bat
@@ -255,7 +258,7 @@ fn spawned_child_runs_after_assign_and_is_tracked() {
     assert_eq!(manager.children().len(), 1);
     assert_eq!(manager.children()[0].pid, child.pid());
     assert!(
-        child.command_line().contains("ping"),
+        child.command_line().contains("Start-Sleep"),
         "командная строка: {}",
         child.command_line()
     );

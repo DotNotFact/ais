@@ -1,6 +1,6 @@
 //! Общие хелперы интеграционных тестов studio-proc.
 //!
-//! Тесты — настоящие: реальные дочерние процессы (cmd/ping, собственные .bat во
+//! Тесты — настоящие: реальные дочерние процессы (cmd/PowerShell, собственные .bat во
 //! временных каталогах), реальный Win32-API, реальный PowerShell. Движки студии
 //! (ComfyUI/TTS/Blender/Ollama) НЕ запускаются — AGENTS.md.
 #![allow(dead_code)]
@@ -39,15 +39,17 @@ pub fn test_config(dir: &Path) -> ProcConfig {
     ProcConfig::load(&file)
 }
 
-/// Спящий ребёнок: `cmd /c ping -n <secs> 127.0.0.1` — живёт ~secs секунд
-/// (интервал ping 1 с). Реальный процесс, не мок.
+/// Без сети: даже loopback-ping в песочнице может завершиться сразу.
+/// cmd.exe остаётся родителем для проверок PID, дерева и командной строки.
+pub const SLEEP_COMMAND: &str =
+    "powershell.exe -NoLogo -NoProfile -NonInteractive -Command Start-Sleep -Seconds";
+
 pub fn sleeper_spec(secs: u32) -> SpawnSpec {
     SpawnSpec::new("cmd.exe")
+        .arg("/d")
         .arg("/c")
-        .arg("ping")
-        .arg("-n")
+        .args(SLEEP_COMMAND.split_ascii_whitespace())
         .arg(secs.to_string())
-        .arg("127.0.0.1")
 }
 
 /// Ждать смерти процесса (до `timeout`); true — смерть подтверждена
