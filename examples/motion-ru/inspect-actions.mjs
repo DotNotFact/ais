@@ -31,7 +31,15 @@ export function inspect(rgb,layout="reference"){
  signals.words=count(65,0,20,670,1020,light)+count(65,1250,20,660,1020,light);
  // The left word must survive the trailing edge of the red wipe on dark ink.
  signals.wipeText=count(106,710,508,230,64,(r,g,b)=>Math.min(r,g,b)>155);
- for(const [f,x] of [[125,800],[133,1530]])signals["wave-"+f]=count(f,x-100,480,200,120,blue);
+ // Before docking (134), the moving end is a white stroke, not a blue node.
+ for(const [f,x] of [[125,800],[133,1530]]){
+  signals["wave-"+f]=count(f,x-240,460,270,160,light);
+  signals["crest-"+f]=count(f,210,448,x-450,184,(r,g,b,i,j)=>Math.abs(j-540)>25&&light(r,g,b));
+  minimum["crest-"+f]=15;
+  const beyond=count(f,x+65,460,240,160,light);
+  signals["tip-"+f]=beyond<8&&count(f,x-55,525,85,30,light)>=5?1:0;
+  minimum["tip-"+f]=1;
+ }
  // Check the camera handoff, including the trace behind the moving junction.
  for(const [f,x] of [[145,1166],[155,674],[165,377]])
   signals["pan-"+f]=count(f,x-80,480,160,120,blue);

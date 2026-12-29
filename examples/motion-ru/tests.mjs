@@ -162,3 +162,19 @@ test("preview voice planning cannot start a provider",()=>{
  const repair=jobs(board,"tree");
  assert.deepEqual(repair.filter(n=>!n.reuseVerified).map(n=>n.id),["shot/tree","join/check/tree","join/tree/final","proof","review"]);
 });
+test("pre-dock wave needs a crest and an advancing tip",()=>{
+ const rgb=Buffer.alloc(samples.length*640*360*3);
+ for(const [f,end] of [[125,795],[133,1515]]){
+  const paint=(x,y)=>{
+   const i=(samples.indexOf(f)*640*360+Math.floor(y/3)*640+Math.floor(x/3))*3;
+   rgb.fill(255,i,i+3);
+  };
+  for(let x=150;x<=end;x+=3)paint(x,540);
+  assert.ok(inspect(rgb).missing.includes("crest-"+f));
+  for(let x=240;x<340;x+=3)paint(x,500);
+  const result=inspect(rgb);
+  for(const key of ["crest-","wave-","tip-"])assert.ok(!result.missing.includes(key+f));
+  for(let x=end;x<end+200;x+=3)paint(x,540);
+  assert.ok(inspect(rgb).missing.includes("tip-"+f));
+ }
+});
