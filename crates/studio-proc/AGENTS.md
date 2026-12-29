@@ -26,7 +26,7 @@ Procs.cs) · `classify` (11 ролей, parity-map:143) · `nvidia` (`nvidia-smi
 - Числа — только из `settings.json` (`ProcConfig`): ключи `StudioPort`, `Watchdog*`,
   `Job*Limit*`, `PsTimeoutSec`, `*TimeoutSec`, `*Exe` (PascalCase, дефолты в коде —
   образец studio-core 3.4). Порты 8188/11434 — из `ComfyUrl`/`OllamaUrl` настроек.
-- Тесты — реальные дети (cmd/ping + .bat с внуком), temp-каталоги, моков нет;
+- Тесты — реальные дети (cmd/PowerShell Start-Sleep + .bat с внуком), temp-каталоги, моков нет;
   0 сирот подтверждён через `OpenProcess`/`GetExitCodeProcess` и `Get-Process`/
   `Get-CimInstance` (до/после). Движки не запускаются.
 - Health/VRAM-мониторинг (parity-map:103/:145) — вне крейта (решение тимлида);
