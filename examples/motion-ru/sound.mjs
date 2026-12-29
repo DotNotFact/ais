@@ -20,6 +20,17 @@ export function sound(plan,keyboardOnly=false){
   if(!Number.isInteger(frame)||frame<0||frame>=plan.frames)throw Error("Invalid key contact");
   const hz={type:780,press:380,repair:920,accept:1260}[kind];
   if(!hz)throw Error("Invalid key cue");
+  if(plan.motion){
+   const start=Math.round(frame*rate/plan.fps),pitch=330+noise()*62;
+   for(let j=0;j<2880&&start+j<wave.length;j++){
+    const t=j/rate;
+    const snap=noise()*Math.exp(-t*570);
+    const body=Math.sin(6.283*pitch*t)*Math.exp(-t*112);
+    const release=t>.027?noise()*Math.exp(-490*(t-.027)):0;
+    wave[start+j]+=(kind==="press"?1.3:1)*(.31*snap+.11*body+.105*release);
+   }
+   continue
+  }
   cue(frame,.048,hz+noise()*48,kind==="press"?.19:.115);
   cue(frame+.56,.023,hz*.57,.048);
  }

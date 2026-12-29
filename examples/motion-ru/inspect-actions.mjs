@@ -36,7 +36,10 @@ export function inspect(rgb,layout="reference"){
  for(const [f,x] of [[145,1166],[155,674],[165,377]])
   signals["pan-"+f]=count(f,x-80,480,160,120,blue);
  signals.oscillation=count(145,390,464,480,152,(r,g,b,x,y)=>Math.abs(y-540)>28&&light(r,g,b));
- for(const f of [193,221])signals["feed-"+f]=count(f,0,493,235,94,light);
+ // During pair close-ups the hub leaves the shot. Follow the visible cable
+ // into the lower-left icon, then the upper-right icon on the pull-back.
+ signals["feed-193"]=count(193,265,695,240,240,light);
+ signals["feed-221"]=count(221,1170,180,355,240,light);
  for(const f of [268,269,270])signals["trail-"+f]=count(f,504,84,912,912,
   (r,g,b,x,y)=>Math.abs(Math.hypot(x-960,y-540)-411)<42&&b-r>45&&b>120);
  signals.star=count(284,893,342,132,129,(r,g,b)=>r>180&&g>180&&b>180);

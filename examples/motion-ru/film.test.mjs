@@ -6,6 +6,25 @@ import {readFileSync} from "node:fs";
 import {jobs} from "./jobs.mjs";
 import {plan as makeBrief} from "./brief.mjs";
 import {synchronize} from "./beat-clock.mjs";
+test("local instrumental follows the edit without replacing an explicit song by default",async()=>{
+ const {prepare}=await import("./film.mjs");
+ const {motionScore}=await import("./score.mjs");
+ const config={topic:"AIS",brief:"+ais-local"};
+ assert.equal((await prepare(config)).direction.audio.track,"song.wav");
+ const {board,direction}=await prepare({...config,instrumental:true});
+ assert.equal(direction.audio.track,"score.wav");
+ const wav=motionScore(board,direction);
+ assert.equal(wav.length,44+48000*2*board.frames/board.fps);
+ const attack=frame=>{
+  let energy=0;
+  for(let i=0;i<240;i++){
+   const offset=44+2*(frame*1600+i);
+   energy+=Math.abs(wav.readInt16LE(offset)-wav.readInt16LE(offset-2));
+  }
+  return energy;
+ };
+ for(const f of [15,20,24])assert.ok(attack(f)>attack(f-1)*2);
+});
 test("every scene has distinct controlled motion and recipe scores fail closed",async()=>{
  const staging={...AISStage.score()};
  const modes=AISStage.ids.map(style=>AISStage.direct(AISStage.score(style)));
