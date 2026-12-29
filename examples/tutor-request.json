@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "request_id": "english-lab-001",
+  "nickname": "english-lab",
+  "mode": "faceless",
+  "brief": {
+    "goal": "Показать одну полезную фразу и пригласить на разговорный английский",
+    "audience": "Русскоязычные взрослые A2–B1",
+    "languages": ["ru", "en"],
+    "opening": {
+      "A": "Как перенести созвон на английском?",
+      "B": "В четверг никак. Что ответить?"
+    },
+    "phrase": "Could we move our call to Friday?",
+    "translation": "Можем перенести наш созвон на пятницу?",
+    "call_to_action": "Напишите «созвон», чтобы узнать о занятиях",
+    "timing_sec": {
+      "opening": [0, 3],
+      "phrase": [3, 8],
+      "translation_and_pause": [8, 12],
+      "call_to_action": [12, 15]
+    },
+    "visuals": "Типографика и календарь, перенос встречи с четверга на пятницу, без людей",
+    "narration": "Нейтральный синтетический голос без имитации, при недоступности только субтитры",
+    "music": "none"
+  },
+  "assets": [],
+  "consent": {
+    "face": false,
+    "body": false,
+    "voice": false,
+    "scope": "Только два приватных превью. Публикация не разрешена."
+  },
+  "outputs": [
+    {"variant": "A", "aspect_ratio": "9:16", "duration_sec": 15, "resolution": "540x960", "subtitles": true},
+    {"variant": "B", "aspect_ratio": "9:16", "duration_sec": 15, "resolution": "540x960", "subtitles": true}
+  ],
+  "limits": {
+    "max_variants": 2,
+    "max_gpu_minutes": 10,
+    "allow_paid": false
+  }
+}
