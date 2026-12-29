@@ -23,8 +23,8 @@ use studio_theme::templates::{
     ResolvedBlock, Skeleton, Template, TemplateKey, Toast, Tooltip,
 };
 use studio_theme::tokens::{
-    ACCENT, Cursor, DitherUse, LEGAL_TOKEN_COLORS, OUTLINE_PX, Palette, RADIUS_MAX_PX,
-    SPACING_STEPS_PX, Status, TYPE_SCALE_PX, Theme, legal_check,
+    ACCENT, Cursor, DitherUse, LEGAL_TOKEN_COLORS, OUTLINE_PX, Palette, Radius, SPACING_STEPS_PX,
+    Status, TYPE_SCALE_PX, Theme, UiScale, legal_check,
 };
 
 // ---------------------------------------------------------------------------
@@ -67,9 +67,20 @@ fn assert_common(block: &ResolvedBlock) {
     // Граница: 1-px обводка, цвет — palette.line (ПРОМПТ:179).
     assert_eq!(block.border_px, OUTLINE_PX);
     assert_eq!(block.border, palette.line);
-    // Радиус в бан-листе (≤ 4 px, ПРОМПТ:179).
-    assert!(block.radius_within_ban());
-    assert!(block.radius_px <= RADIUS_MAX_PX);
+    // D1 заменил лимит 4 px. Проверяем привязку всех шаблонов к шкале.
+    let expected = match block.key {
+        TemplateKey::PillSwitch => [16, 16, 16],
+        TemplateKey::ProgressBar => [2, 2, 3],
+        TemplateKey::Readout
+        | TemplateKey::QueueReadout
+        | TemplateKey::Tooltip
+        | TemplateKey::Skeleton => [4, 5, 6],
+        TemplateKey::DialogList | TemplateKey::DestructiveConfirm => [12, 15, 16],
+        _ => [8, 10, 12],
+    };
+    for (scale, px) in UiScale::ALL.into_iter().zip(expected) {
+        assert_eq!(block.radius.device_px(scale, 1.0, 32), Some(px));
+    }
     // Поверхности и текст — из палитры темы.
     assert_eq!(block.surface, palette.surface);
     assert_eq!(block.text, palette.text);
@@ -89,7 +100,10 @@ fn assert_common(block: &ResolvedBlock) {
     // Тени — только всплывающие слои (ПРОМПТ:180): тень только у тоста.
     assert_eq!(block.shadow, block.key == TemplateKey::Toast);
     // Пилюля — только pill-switch (Котик.txt:3).
-    assert_eq!(block.pill, block.key == TemplateKey::PillSwitch);
+    assert_eq!(
+        block.radius == Radius::Pill,
+        block.key == TemplateKey::PillSwitch
+    );
     // Внутренняя тень бортика — только bezel/pill-switch (ПРОМПТ:180).
     let inner = matches!(block.key, TemplateKey::PanelBezel | TemplateKey::PillSwitch);
     assert_eq!(block.inner_top_shadow, inner);
@@ -146,7 +160,7 @@ fn showcase_04_pill_switch() {
     for theme in [Theme::Dark, Theme::Light] {
         let block = sample(TemplateKey::PillSwitch).resolve(theme);
         assert_common(&block);
-        assert!(block.pill); // пилюля — исключение из радиус-бана
+        assert_eq!(block.radius, Radius::Pill);
         assert!(block.inner_top_shadow); // бортик с внутренней тенью
     }
 }

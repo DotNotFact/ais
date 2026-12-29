@@ -343,15 +343,73 @@ pub const SPACING_STEPS_PX: [u16; 7] = [2, 4, 8, 12, 16, 24, 32];
 /// `border.outline_px`; `Котик.txt:14` — automatic 1-px outline).
 pub const OUTLINE_PX: u8 = 1;
 
-/// Максимальный радиус: 4 px (пиксель-стиль вместо скруглений ≤ 8 px
-/// старой студии) — `RUST-STUDIO-ПРОМПТ.md:179`, `:578`
-/// `border.radius_max_px`.
-///
-/// Анти-слоп: скругления > 4 px — бан
-/// (`RUST-STUDIO-ПРОМПТ.md:220`). Исключение — пилюли
-/// (`docs/DESIGN.md` правило 5 текущей студии; bezel pill-switch,
-/// `Котик.txt:3`).
-pub const RADIUS_MAX_PX: u8 = 4;
+/// Масштаб интерфейса из `pixel.json ui_scale_percent`, отдельно от DPI монитора.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum UiScale {
+    #[default]
+    P100 = 100,
+    P125 = 125,
+    P150 = 150,
+}
+
+impl UiScale {
+    pub const ALL: [Self; 3] = [Self::P100, Self::P125, Self::P150];
+
+    /// База 1 rem — шаг 16 из `spacing.steps_px`, в логических пикселях.
+    #[must_use]
+    pub fn rem_px(self) -> f64 {
+        f64::from(SPACING_STEPS_PX[4]) * f64::from(self as u8) / 100.0
+    }
+}
+
+/// Радиусы D1 из `pixel.json border`. Для pill и circle нужны размеры элемента.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Radius {
+    Xs,
+    Sm,
+    Md,
+    Lg,
+    Pill,
+    Circle,
+}
+
+impl Radius {
+    const PILL_PX: u16 = 999;
+    const CIRCLE_RATIO: f64 = 0.5;
+
+    #[must_use]
+    pub const fn rem(self) -> Option<f64> {
+        match self {
+            Self::Xs => Some(0.125),
+            Self::Sm => Some(0.25),
+            Self::Md => Some(0.5),
+            Self::Lg => Some(0.75),
+            Self::Pill | Self::Circle => None,
+        }
+    }
+
+    /// Радиус в физических пикселях после применения UI-масштаба и DPI.
+    /// Короткая сторона уже измерена в физических пикселях. На нечётной
+    /// стороне выбираем целый радиус, который помещается в элемент.
+    /// Невалидный коэффициент DPI даёт `None`.
+    #[must_use]
+    pub fn device_px(self, ui: UiScale, dpi: f64, short_side_px: u32) -> Option<u32> {
+        if !dpi.is_finite() || dpi <= 0.0 {
+            return None;
+        }
+        let radius = match self {
+            Self::Pill => f64::from(Self::PILL_PX) * dpi,
+            Self::Circle => f64::from(short_side_px) * Self::CIRCLE_RATIO,
+            _ => self.rem()? * ui.rem_px() * dpi,
+        };
+        // D1: 2,5 → 2. Округление один раз, уже после DPI.
+        let px = radius.round_ties_even().min(f64::from(short_side_px / 2));
+        // Оба множителя положительны, сверху ограничено половиной u32.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Some(px as u32)
+    }
+}
 
 /// Внутренняя тень по верхней границе (bezel переключателя «Котика») —
 /// `RUST-STUDIO-ПРОМПТ.md:180`, `:579` `shadow.inner_top: true`;
@@ -578,9 +636,28 @@ mod tests {
 
     #[test]
     fn border_and_outline() {
-        // RUST-STUDIO-ПРОМПТ.md:179, :578 — 1-px обводка, радиус 0–4.
+        // D1 меняет геометрию углов, сохраняя обводку 1 px.
         assert_eq!(OUTLINE_PX, 1);
-        assert_eq!(RADIUS_MAX_PX, 4);
+        for (ui, sizes) in
+            UiScale::ALL
+                .into_iter()
+                .zip([[2, 4, 8, 12], [2, 5, 10, 15], [3, 6, 12, 18]])
+        {
+            for (radius, size) in [Radius::Xs, Radius::Sm, Radius::Md, Radius::Lg]
+                .into_iter()
+                .zip(sizes)
+            {
+                assert_eq!(radius.device_px(ui, 1.0, 100), Some(size));
+            }
+        }
+        assert_eq!(Radius::Xs.device_px(UiScale::P125, 2.0, 40), Some(5));
+        assert_eq!(Radius::Md.device_px(UiScale::P125, 1.5, 40), Some(15));
+        assert_eq!(Radius::Circle.device_px(UiScale::P150, 2.0, 25), Some(12));
+        assert_eq!(Radius::Pill.device_px(UiScale::P150, 1.0, 3000), Some(999));
+        assert_eq!(Radius::Lg.device_px(UiScale::P150, 1.0, 0), Some(0));
+        for dpi in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(Radius::Md.device_px(UiScale::P100, dpi, 40), None);
+        }
         const { assert!(SHADOW_INNER_TOP) };
         const { assert!(SHADOW_POPUP_ONLY) };
     }
@@ -860,12 +937,36 @@ mod tests {
                 .expect("outline_px"),
             f64::from(OUTLINE_PX)
         ));
-        assert!(near(
-            json.path(&["border", "radius_max_px"])
-                .and_then(super::super::minijson::Value::as_f64)
-                .expect("radius_max_px"),
-            f64::from(RADIUS_MAX_PX)
-        ));
+        let scales = json
+            .path(&["ui_scale_percent"])
+            .and_then(|v| v.as_arr())
+            .expect("ui_scale_percent");
+        assert_eq!(scales.len(), UiScale::ALL.len());
+        for (value, ui) in scales.iter().zip(UiScale::ALL) {
+            assert_eq!(value.as_f64(), Some(f64::from(ui as u8)));
+        }
+        for (key, radius) in [
+            ("xs", Radius::Xs),
+            ("sm", Radius::Sm),
+            ("md", Radius::Md),
+            ("lg", Radius::Lg),
+        ] {
+            assert_eq!(
+                json.path(&["border", "radius_rem", key])
+                    .and_then(super::super::minijson::Value::as_f64),
+                radius.rem()
+            );
+        }
+        assert_eq!(
+            json.path(&["border", "pill_px"])
+                .and_then(super::super::minijson::Value::as_f64),
+            Some(f64::from(Radius::PILL_PX))
+        );
+        assert_eq!(
+            json.path(&["border", "circle_ratio"])
+                .and_then(super::super::minijson::Value::as_f64),
+            Some(Radius::CIRCLE_RATIO)
+        );
         // shadow (:579)
         assert_eq!(
             json.path(&["shadow", "outer"]).and_then(|v| v.as_str()),
