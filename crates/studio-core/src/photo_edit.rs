@@ -2,6 +2,9 @@
 //! Принимает готовый результат очереди. Никакого ввода-вывода или запуска движков.
 use std::{collections::VecDeque, num::NonZeroUsize};
 
+mod selection;
+pub use selection::{Mode, Selection};
+
 pub type Pixel = [u8; 4];
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
