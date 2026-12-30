@@ -1,0 +1,22 @@
+{
+  "tutor": ["photo", "motion", "video", "voice"],
+  "goals": {
+    "photo": {"terms":["фото","сним","портрет","плакат","картин","photo","image"],"tags":["text-to-image","image-to-image"],"prefixes":["image_","image-"]},
+    "video": {"terms":["видео","ролик","video","анимац"],"tags":["image-to-video","text-to-video"],"prefixes":["video_"]},
+    "voice": {"terms":["голос","озвуч","диктор","речь","voice","tts"],"tags":["text-to-speech"],"prefixes":["audio_tts","breeze_tts"]},
+    "3d": {"terms":["3d","3д","объем","меш","сетк"],"tags":["image-to-3d","text-to-3d"],"prefixes":["3d_"]},
+    "motion": {"terms":["моуш","титр","motion"],"tags":[],"prefixes":[]},
+    "svg": {"terms":["svg","вектор"],"tags":[],"prefixes":[]}
+  },
+  "picks": [
+    ["photo","image_flux3_klein_distilled_t2i","black-forest-labs/flux-3-image-klein","Плакат без текста. Наложить наборные титры отдельно."],
+    ["photo","image_flux3_klein_distilled_image_edit","black-forest-labs/flux-3-image-klein","Правка по референсу. Проверить лицо, руки и фон."],
+    ["video","video_ltx2_5_i2v","Lightricks/LTX-2.5","Короткое движение из утверждённого кадра."],
+    ["video","video_ltx2_5_flf2v","Lightricks/LTX-2.5","Переход между двумя утверждёнными кадрами."],
+    ["video","video_wan2_2_5B_ti2v","Wan-AI/Wan2.2-TI2V-5B","Сравнительная проба движения на том же кадре."],
+    ["voice",null,"Qwen/Qwen3-TTS-12Hz-0.6B-Base","Проверить произношение RU/EN. Личный профиль требует отдельного согласия."],
+    ["3d","3d_pixal3d_trellis2_image_to_model","Comfy-Org/Pixal3D","Макет предмета из фото. Проверить оборот, геометрию и материалы."],
+    ["motion",null,null,"План рекламы репетитора в examples/motion-ru/tutor_pacing.py. Без генерации весов."],
+    ["svg",null,null,"Проверить редактируемость контуров. Проверенного комплекта пока нет."]
+  ]
+}
