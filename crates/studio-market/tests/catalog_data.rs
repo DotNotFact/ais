@@ -34,7 +34,22 @@ fn real_catalog_data_is_valid() {
     assert_eq!(catalog.catalog_version, SCHEMA_VERSION);
     assert!(!catalog.kits.is_empty(), "каталог непустой");
     // Кандидаты PACK.1: фото×2, видео, 3D, озвучка×2, музыка, текст-LLM.
-    assert_eq!(catalog.kits.len(), 8, "8 комплектов-кандидатов PACK.1");
+    // K07 добавляет два независимых назначения к восьми PACK.1.
+    assert_eq!(catalog.kits.len(), 10);
+    for id in [
+        "ais.photo.flux2-klein",
+        "ais.photo.z-image-turbo",
+        "ais.video.ltx25",
+        "ais.threed.pixal3d",
+        "ais.voice.qwen3-tts",
+        "ais.voice.chatterbox",
+        "ais.audio.ace-step",
+        "ais.text.llm-ollama",
+        "ais.svg.editable",
+        "ais.motion.local",
+    ] {
+        assert!(catalog.kits.iter().any(|k| k.id == id), "missing {id}");
+    }
     validate_catalog(&catalog).expect("валидатор принимает реальные данные");
     for kit in &catalog.kits {
         assert!(!kit.components.is_empty(), "комплект {} непустой", kit.id);

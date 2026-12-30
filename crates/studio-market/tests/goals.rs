@@ -76,7 +76,22 @@ fn six_goals_keep_missing_kits_visible_and_never_substitute_music() {
         view.iter().map(|g| g.name).collect::<Vec<_>>(),
         ["Фото", "SVG", "Видео", "Моушен", "3D", "Голос"]
     );
-    assert!(view[1].candidates.is_empty() && view[3].candidates.is_empty());
+    // K07 заменяет две пустые карточки кандидатами с непроверенным окружением.
+    for (index, id) in [(1, "ais.svg.editable"), (3, "ais.motion.local")] {
+        assert_eq!(view[index].candidates.len(), 1);
+        let candidate = &view[index].candidates[0];
+        assert_eq!(candidate.id, id);
+        assert!(matches!(
+            candidate.hardware.as_ref().unwrap().verdict,
+            Verdict::Unknown { .. }
+        ));
+        let expected = if index == 1 {
+            vec!["check.svg"]
+        } else {
+            vec!["decoder.ffmpeg", "renderer.remotion"]
+        };
+        assert_eq!(candidate.incomplete, expected);
+    }
     assert_eq!(view[5].candidates.len(), 2);
     assert!(
         view[5]

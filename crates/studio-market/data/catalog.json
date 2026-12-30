@@ -1,6 +1,6 @@
 {
   "catalog_version": 1,
-  "updated": "2026-12-26",
+  "updated": "2026-12-30",
   "kits": [
     {
       "id": "ais.photo.flux2-klein",
@@ -683,6 +683,120 @@
       ],
       "evidence": "crates/studio-core/src/settings.rs:527; crates/studio-core/tests/data/recipes.json:231; docs/prompts/RUST-STUDIO-ПРОМПТ.md:26",
       "status": "verified-before"
+    },
+    {
+      "id": "ais.svg.editable",
+      "function": "Images",
+      "version": "1.0.0",
+      "name": "SVG — группы и векторные примитивы",
+      "requires": [],
+      "components": [
+        {
+          "id": "check.svg",
+          "name": "Проверка структуры SVG",
+          "type": "script",
+          "version": "1.0.0",
+          "license": "MIT",
+          "source": "unknown",
+          "size_bytes": "unknown",
+          "sha256": "unknown",
+          "platforms": [
+            "windows-x64"
+          ],
+          "gpu_min": "unknown",
+          "gpu_recommended": "unknown",
+          "vram_gb": "unknown",
+          "ram_gb": "unknown",
+          "disk_gb": "unknown",
+          "depends_on": [],
+          "evidence": "tools/creative_check.py, LICENSE"
+        }
+      ],
+      "evidence": "docs/CREATIVE-CHECKS.md",
+      "status": "unknown-size"
+    },
+    {
+      "id": "ais.motion.local",
+      "function": "Videos",
+      "version": "1.0.0",
+      "name": "Моушен — локальная композиция с текстом",
+      "requires": [],
+      "components": [
+        {
+          "id": "decoder.ffmpeg",
+          "name": "FFmpeg",
+          "type": "engine",
+          "version": "unknown",
+          "license": "unknown",
+          "source": "unknown",
+          "size_bytes": "unknown",
+          "sha256": "unknown",
+          "platforms": [
+            "windows-x64"
+          ],
+          "gpu_min": "unknown",
+          "gpu_recommended": "unknown",
+          "vram_gb": "unknown",
+          "ram_gb": "unknown",
+          "disk_gb": "unknown",
+          "depends_on": [],
+          "evidence": "examples/motion-ru/README.md:112"
+        },
+        {
+          "id": "renderer.remotion",
+          "name": "@remotion/renderer",
+          "type": "engine",
+          "version": "4.0.550",
+          "license": "unknown",
+          "source": "unknown",
+          "size_bytes": "unknown",
+          "sha256": "unknown",
+          "platforms": [
+            "windows-x64"
+          ],
+          "gpu_min": "unknown",
+          "gpu_recommended": "unknown",
+          "vram_gb": "unknown",
+          "ram_gb": "unknown",
+          "disk_gb": "unknown",
+          "depends_on": [
+            "decoder.ffmpeg"
+          ],
+          "evidence": "examples/motion-ru/package-lock.json, examples/motion-ru/film.mjs:7"
+        }
+      ],
+      "evidence": "docs/CREATIVE-CHECKS.md",
+      "status": "unknown-size",
+      "local_fonts": [
+        {
+          "id": "font.segoe",
+          "name": "Segoe UI",
+          "version": "unknown",
+          "license": "unknown",
+          "evidence": "examples/motion-ru/scenes.js:56"
+        },
+        {
+          "id": "font.consolas",
+          "name": "Consolas",
+          "version": "unknown",
+          "license": "unknown",
+          "evidence": "examples/motion-ru/scenes.js:235"
+        },
+        {
+          "id": "font.narrow",
+          "name": "Arial Narrow",
+          "version": "unknown",
+          "license": "unknown",
+          "evidence": "examples/motion-ru/README.md:151"
+        },
+        {
+          "id": "font.arial",
+          "name": "Arial",
+          "version": "unknown",
+          "license": "unknown",
+          "evidence": "examples/motion-ru/scenes.js:56"
+        }
+      ]
     }
   ]
 }

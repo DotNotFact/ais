@@ -16,7 +16,7 @@
     ["video","video_wan2_2_5B_ti2v","Wan-AI/Wan2.2-TI2V-5B","Сравнительная проба движения на том же кадре."],
     ["voice",null,"Qwen/Qwen3-TTS-12Hz-0.6B-Base","Проверить произношение RU/EN. Личный профиль требует отдельного согласия."],
     ["3d","3d_pixal3d_trellis2_image_to_model","Comfy-Org/Pixal3D","Макет предмета из фото. Проверить оборот, геометрию и материалы."],
-    ["motion",null,null,"План рекламы репетитора в examples/motion-ru/tutor_pacing.py. Без генерации весов."],
-    ["svg",null,null,"Проверить редактируемость контуров. Проверенного комплекта пока нет."]
+    ["motion",null,null,"ais.motion.local. Сверить шрифты, рендер и декодер в tools/creative_check.py motion. План рекламы в examples/motion-ru/tutor_pacing.py."],
+    ["svg",null,null,"ais.svg.editable. Проверить именованные группы и векторные примитивы в tools/creative_check.py svg."]
   ]
 }
