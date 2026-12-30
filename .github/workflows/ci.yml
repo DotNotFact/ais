@@ -36,6 +36,17 @@ jobs:
       - run: npm test
       - run: node demo.mjs --check
       - run: node --test eval.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: "python -m pip install --only-binary=:all: numpy==2.4.6"
+      - name: Motion comparison and staging tests
+        run: python -B -m unittest discover -v
+      - name: Studio timing and geometry (private footage optional)
+        working-directory: examples/motion-ru/studio-45
+        run: |
+          python -B -m unittest discover -v
+          node master-test.cjs
   ci:
     name: fmt / clippy / build / test (windows-x86_64)
     runs-on: windows-latest
