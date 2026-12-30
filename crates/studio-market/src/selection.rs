@@ -178,12 +178,15 @@ fn check_dimension(
 
 /// Требования включают все обязательные комплекты той же функции.
 /// Повтор ссылки и ромб зависимостей не увеличивают место на диске.
-struct Requirements<'a> {
+pub(crate) struct Requirements<'a> {
     kits: Vec<&'a Kit>,
-    components: Vec<&'a KitComponent>,
+    pub(crate) components: Vec<&'a KitComponent>,
 }
 
-fn requirements<'a>(root: &'a Kit, catalog: &'a Catalog) -> Result<Requirements<'a>, String> {
+pub(crate) fn requirements<'a>(
+    root: &'a Kit,
+    catalog: &'a Catalog,
+) -> Result<Requirements<'a>, String> {
     let mut kits = Vec::new();
     let mut active = HashSet::new();
     let mut done = HashSet::new();

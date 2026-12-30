@@ -1,8 +1,71 @@
 use studio_market::{
-    HardwareProfile,
+    HardwareProfile, Measure, Verdict,
     goals::{cards, goals},
-    load_catalog,
+    load_catalog, select_kits,
 };
+
+fn capable_windows() -> HardwareProfile {
+    let mut profile = HardwareProfile::new("windows-x64", true);
+    profile.vram_gb = Measure::known(64.);
+    profile.ram_gb = Measure::known(128.);
+    profile.free_disk_gb = Measure::known(1000.);
+    profile
+}
+
+#[test]
+fn nested_voice_alternatives_exclude_compatible_music() {
+    let catalog = load_catalog(include_str!("../data/catalog.json")).unwrap();
+    let definitions = goals().unwrap();
+    let profile = capable_windows();
+    let music = "ais.audio.ace-step";
+    assert!(
+        select_kits(&catalog, &profile)
+            .iter()
+            .any(|v| v.kit_id == music && matches!(v.verdict, Verdict::Compatible { .. }))
+    );
+    let view = cards(&definitions, &catalog, &profile);
+    let voice = &view[5];
+    for candidate in &voice.candidates {
+        let Verdict::Compatible { alternatives, .. } =
+            &candidate.hardware.as_ref().unwrap().verdict
+        else {
+            panic!("expected compatible voice kit");
+        };
+        assert_eq!(alternatives.len(), 1);
+        assert!(alternatives.iter().all(
+            |other| other.kit_id != candidate.id && definitions[5].kits.contains(&other.kit_id)
+        ));
+    }
+}
+
+#[test]
+fn inherited_download_gaps_are_reported_once_per_component() {
+    let mut catalog = load_catalog(include_str!("../data/catalog.json")).unwrap();
+    let definitions = goals().unwrap();
+    let profile = capable_windows();
+    let mut base = catalog.kits[0].clone();
+    base.components.truncate(1);
+    base.components[0].depends_on.clear();
+    base.components[0].source = Measure::known("https://example.org/model".to_owned());
+    base.components[0].size_bytes = Measure::known(512);
+    base.components[0].sha256 = Measure::known("a".repeat(64));
+    base.requires = vec!["bridge".into(), "second".into()];
+    let mut bridge = base.clone();
+    bridge.id = "bridge".into();
+    bridge.components[0].id = "intermediate".into();
+    bridge.requires = vec!["leaf".into()];
+    let mut second = bridge.clone();
+    second.id = "second".into();
+    second.components[0].id = "intermediate2".into();
+    let mut leaf = bridge.clone();
+    leaf.id = "leaf".into();
+    leaf.components[0].id = "missing-hash".into();
+    leaf.components[0].sha256 = Measure::unknown();
+    leaf.requires.clear();
+    catalog.kits = vec![base, bridge, second, leaf];
+    let view = cards(&definitions, &catalog, &profile);
+    assert_eq!(view[0].candidates[0].incomplete, ["missing-hash"]);
+}
 #[test]
 fn six_goals_keep_missing_kits_visible_and_never_substitute_music() {
     let mut catalog = load_catalog(include_str!("../data/catalog.json")).unwrap();

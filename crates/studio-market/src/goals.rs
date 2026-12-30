@@ -1,6 +1,6 @@
 //! Read-only projection of the bundled market. Goal membership is editorial,
 //! never inferred from the media container (music is not a voice engine).
-use crate::{Catalog, HardwareProfile, KitVerdict, select_kits};
+use crate::{Catalog, HardwareProfile, KitVerdict, Verdict, select_kits, selection::requirements};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -14,8 +14,8 @@ pub struct Goal {
 pub struct Candidate<'a> {
     pub id: &'a str,
     pub hardware: Option<KitVerdict>,
-    /// Missing metadata on the kit itself. An empty list is NOT permission
-    /// to install: dependencies, license and trust still require validation.
+    /// Missing metadata across the resolved dependency graph. A missing kit or
+    /// rejected graph has no resolvable list. Always check hardware, license and trust.
     pub incomplete: Vec<&'a str>,
 }
 
@@ -49,9 +49,11 @@ pub fn cards<'a>(
                 .iter()
                 .map(|id| {
                     let kit = catalog.kits.iter().find(|k| k.id == *id);
+                    // select_kits already exposes any resolution failure as Rejected.
                     let incomplete = kit
+                        .and_then(|k| requirements(k, catalog).ok())
                         .into_iter()
-                        .flat_map(|k| &k.components)
+                        .flat_map(|r| r.components)
                         .filter(|c| {
                             c.source.get().is_none()
                                 || c.sha256.get().is_none()
@@ -59,9 +61,17 @@ pub fn cards<'a>(
                         })
                         .map(|c| c.id.as_str())
                         .collect();
+                    let mut hardware = verdicts.iter().find(|v| v.kit_id == *id).cloned();
+                    if let Some(KitVerdict {
+                        verdict: Verdict::Compatible { alternatives, .. },
+                        ..
+                    }) = &mut hardware
+                    {
+                        alternatives.retain(|other| goal.kits.contains(&other.kit_id));
+                    }
                     Candidate {
                         id,
-                        hardware: verdicts.iter().find(|v| v.kit_id == *id).cloned(),
+                        hardware,
                         incomplete,
                     }
                 })
