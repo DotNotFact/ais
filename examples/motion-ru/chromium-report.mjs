@@ -37,3 +37,28 @@ export function frameBytes(dom,frames){
   throw Error("Chromium --dump-dom: incomplete or malformed frame data");
  return raw;
 }
+
+export function galleryImage(report,ids){
+ const valid=(xs,n,min,max)=>Array.isArray(xs)&&xs.length===n&&
+  xs.every(x=>Number.isFinite(x)&&x>=min&&x<=max);
+ if(!ids.length||!Array.isArray(report.results)||report.results.length!==ids.length||
+    ids.some((id,i)=>{
+     const row=report.results[i];
+     return row?.id!==id||!valid(row.jumps,2,0,52)||!valid(row.distances,i,5,340)||
+      !valid(row.delta,i?4:0,0,0);
+    }))throw Error("Chromium --dump-dom: incomplete or invalid gallery metrics");
+ const png=Buffer.from(typeof report.image==="string"?report.image:"","base64");
+ if(png.length<57||png.toString("base64")!==report.image||
+    png.toString("hex",0,16)!=="89504e470d0a1a0a0000000d49484452"||
+    png.readUInt32BE(16)!==1512||png.readUInt32BE(20)!==1040||
+    png.toString("hex",png.length-12)!=="0000000049454e44ae426082")
+  throw Error("Chromium --dump-dom: missing or malformed gallery PNG");
+ let offset=33,hasPixels=false;
+ while(offset<png.length-12){
+  const length=png.readUInt32BE(offset);
+  if(png.toString("ascii",offset+4,offset+8)==="IDAT"&&length)hasPixels=true;
+  offset+=12+length;
+ }
+ if(!hasPixels||offset!==png.length-12)throw Error("Chromium --dump-dom: incomplete gallery PNG");
+ return png;
+}

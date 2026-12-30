@@ -139,6 +139,15 @@ class MotionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             guard_versions(now, before)
 
+    def test_measure_preserves_unrounded_drift(self):
+        film = np.roll(self.x, 3, axis=0)
+        scene = measure(self.x, film, self.scenes, 0)["scenes"][0]
+        a, b = compare.features(self.x)[2], compare.features(film)[2]
+        expected = float(np.linalg.norm(a-b, axis=-1).mean(axis=(1, 2)).mean())
+        self.assertNotEqual(expected, round(expected, 4))
+        self.assertEqual(scene["driftRaw"], expected)
+        self.assertEqual(scene["drift"], round(expected, 4))
+
     def test_exact_drift_catches_regression_hidden_by_rounding(self):
         before = measure(self.x, self.x, self.scenes, 0)
         now = measure(self.x, self.x, self.scenes, 0)

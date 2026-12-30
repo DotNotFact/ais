@@ -1,7 +1,7 @@
 // Offline comparison of the actual painter. No providers, assets or queue writes.
 import {prepare} from "./film.mjs";
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
-import {readAudit} from "./chromium-report.mjs";
+import {readAudit,galleryImage} from "./chromium-report.mjs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 const fixture={product:"Ваша библиотека",labels:["Книги","Главы","Пауза","Темп","Поиск","Звук"],cta:"Слушать"};
@@ -62,9 +62,7 @@ try{
   compare.toString()+")("+JSON.stringify(variants).replaceAll("<","\\u003c")+"))}catch(e){document.querySelector('pre').textContent=JSON.stringify({error:e.message})}</script>");
  const {report}=readAudit(tmp,path,60000);
  if(report.error)throw Error(report.error);
- if(!Array.isArray(report.results)||report.results.length!==variants.length||
-    variants.some(({id},i)=>report.results[i]?.id!==id))
-  throw Error("Chromium --dump-dom: incomplete gallery");
+ const image=galleryImage(report,variants.map(v=>v.id));
  console.log(report.results);
- if(process.argv[2])writeFileSync(process.argv[2],Buffer.from(report.image,"base64"),{flag:"wx"});
+ if(process.argv[2])writeFileSync(process.argv[2],image,{flag:"wx"});
 }finally{rmSync(tmp,{recursive:true,force:true,maxRetries:4})}
