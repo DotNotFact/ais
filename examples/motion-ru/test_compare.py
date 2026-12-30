@@ -1,4 +1,8 @@
 import unittest
+import tempfile
+from pathlib import Path
+
+import compare
 
 import numpy as np
 
@@ -134,3 +138,32 @@ class MotionTest(unittest.TestCase):
         before["scenes"][0]["end"] -= 1
         with self.assertRaises(ValueError):
             guard_versions(now, before)
+
+    def test_exact_drift_catches_regression_hidden_by_rounding(self):
+        before = measure(self.x, self.x, self.scenes, 0)
+        now = measure(self.x, self.x, self.scenes, 0)
+        for report, drift in [(before, .040001), (now, .045049)]:
+            report["scenes"][0].update(drift=round(drift, 4), driftRaw=drift)
+        guard_versions(now, before)
+        self.assertEqual(now["status"], "REWORK")
+        self.assertEqual(now["scenes"][0]["regressions"], ["направление"])
+
+    def test_baseline_must_have_distinct_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = [Path(tmp)/name for name in ("source", "preview", "old")]
+            for path, data in zip(files, (b"source", b"preview", b"old")):
+                path.write_bytes(data)
+            hashes = compare.input_hashes(*files)
+            self.assertEqual(len(set(hashes.values())), 3)
+            for original in files[:2]:
+                files[2].write_bytes(original.read_bytes())
+                with self.assertRaises(ValueError):
+                    compare.input_hashes(*files)
+
+    def test_reports_require_matching_inputs(self):
+        for key in ("referenceSha256", "directionSha256", "crop", "skip", "fps"):
+            before = measure(self.x, self.x, self.scenes, 0)
+            now = measure(self.x, self.x, self.scenes, 0)
+            before[key] = "different"
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                guard_versions(now, before)

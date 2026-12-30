@@ -1,5 +1,6 @@
 """Offline review. No reference audio. Preview audio is opt-in."""
 import argparse
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -109,7 +110,7 @@ def measure(ref, film, scenes, skip):
         if miss > 2:
             flags.append("пропуск")
         report.append(dict(id=scene["id"], start=start, end=end, ref=peak(ea), film=peak(eb), lag=lag,
-                           blocks=round(blocks, 2), drift=round(drift, 4), missing=miss, flags=flags,
+                           blocks=round(blocks, 2), drift=round(drift, 4), driftRaw=drift, missing=miss, flags=flags,
                            spans=motion_spans(distance, start, end),
                            worst=start+int(np.argmax(geometry[start:end]+direction[start:end]*300))))
     frames = np.column_stack((ea, eb, geometry, direction)).round(4).tolist()
@@ -138,14 +139,20 @@ def local_regression(current, previous, start, end):
 
 def guard_versions(current, previous):
     """Compare both encodes against the same source, crop and scene cuts."""
+    for key in ("referenceSha256", "directionSha256", "crop", "skip", "fps"):
+        if current.get(key) != previous.get(key):
+            raise ValueError(f"Incompatible comparison input: {key}")
     for now, old in zip(current["scenes"], previous["scenes"], strict=True):
         if any(now[k] != old[k] for k in ("id", "start", "end", "ref")):
             raise ValueError("Incompatible reference or cuts")
         now["previous"] = {k: old[k] for k in ("lag", "blocks", "missing", "drift")}
+        if "driftRaw" in old:
+            now["previous"]["driftRaw"] = old["driftRaw"]
         regressions = []
         for key, name, margin in (("lag", "ритм", 2), ("blocks", "композиция", 1),
                                   ("missing", "пропуск", 2), ("drift", "направление", DRIFT_MARGIN)):
-            if abs(now[key]) > abs(old[key]) + margin or (name in now["flags"] and name not in old["flags"]):
+            metric = "driftRaw" if key == "drift" and "driftRaw" in now and "driftRaw" in old else key
+            if abs(now[metric]) > abs(old[metric]) + margin or (name in now["flags"] and name not in old["flags"]):
                 regressions.append(name)
         now.pop("localRegression", None)
         local = local_regression(current, previous, now["start"], now["end"])
@@ -155,6 +162,21 @@ def guard_versions(current, previous):
         now["regressions"] = regressions
         if regressions:
             current["status"] = "REWORK"
+
+
+def input_hashes(reference, preview, against=None):
+    """Identify the actual files without disclosing local paths."""
+    paths = {"referenceSha256": reference, "previewSha256": preview}
+    if against is not None:
+        paths["againstSha256"] = against
+    hashes = {}
+    for key, path in paths.items():
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest in hashes.values():
+            raise ValueError("Reference, preview and previous version must differ")
+        hashes[key] = digest
+    return hashes
 
 
 def main():
@@ -173,29 +195,34 @@ def main():
     if not 0 <= args.skip < 75:
         parser.error("skip is only for capture lead-in")
     crop = "crop="+":".join(map(str,args.crop))+"," if args.crop else ""
-    scenes = json.loads((HERE/"direction.json").read_text(encoding="utf8"))["scenes"]
-    import hashlib
-    def fingerprint(path):
-        with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-    source, preview = fingerprint(args.reference), fingerprint(args.preview)
-    if source == preview:
-        parser.error("reference and preview must differ")
+    board = (HERE/"direction.json").read_bytes()
+    scenes = json.loads(board)["scenes"]
+    context = dict(directionSha256=hashlib.sha256(board).hexdigest(), crop=args.crop)
+    try:
+        hashes = input_hashes(args.reference, args.preview, args.against)
+    except ValueError as exc:
+        parser.error(str(exc))
+    preview = hashes["previewSha256"]
     ref = decode(args.reference, crop)
     result = measure(ref, decode(args.preview, ""), scenes, args.skip)
-    result.update(previewSha256=preview, referenceSha256=source, crop=args.crop)
+    result.update(**hashes, **context)
     telemetry = args.preview.with_name("geometry.json")
     if telemetry.exists():
         result["layers"] = layer_tracks(json.loads(telemetry.read_bytes()), preview, len(ref))
     result["sound"] = args.sound
     if args.against:
-        guard_versions(result, measure(ref, decode(args.against, ""), scenes, args.skip))
+        previous = measure(ref, decode(args.against, ""), scenes, args.skip)
+        previous.update(referenceSha256=hashes["referenceSha256"], **context)
+        guard_versions(result, previous)
     args.folder.mkdir(parents=True, exist_ok=False)
     for path, prefix, name in [(args.reference, crop, "source"), (args.preview, "", "render")]:
         audio = ["-map","0:a:0","-c:a","aac","-b:a","160k"] if args.sound and name == "render" else ["-an"]
         run("-i", path, "-map","0:v:0", *audio, "-map_metadata","-1", "-vf", prefix+"fps=30,scale=768:432,setsar=1",
             "-c:v", "libx264", "-threads", "3", "-g", "10", "-crf", "16", "-pix_fmt","yuv420p",
             "-movflags","+faststart","-n",args.folder/(name+".mp4"))
+    if board != (HERE/"direction.json").read_bytes() or hashes != input_hashes(
+            args.reference, args.preview, args.against):
+        parser.error("Input changed during comparison")
     data = json.dumps(result,ensure_ascii=False).replace("<", "\\u003c")
     (args.folder/"metrics.json").write_text(data,encoding="utf8")
     page = (HERE/"review.html").read_text(encoding="utf8").replace("/*DATA*/null",data)
