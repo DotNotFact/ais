@@ -28,13 +28,30 @@ def require(ok, message):
         raise Refusal(message)
 
 
+def failure_hint(stderr):
+    # Only emit fixed messages. Git diagnostics may contain URLs, credentials or paths.
+    message = stderr.casefold()
+    if "ntcreatedirectoryobject" in message and "0xc0000022" in message:
+        return "Windows отказала в запуске sh.exe из Git. Проверьте права процесса в этом терминале."
+    if "http 401" in message or "authentication failed" in message:
+        return "Проверьте gh auth status в том же терминале и настройки авторизации Git."
+    if "http 403" in message:
+        return "HTTP 403. Проверьте права на репозиторий и ограничения GitHub."
+    if "non-fast-forward" in message or "[rejected]" in message and "fetch first" in message:
+        return "Выполните git fetch origin и сравните историю веток перед повторной отправкой."
+    return "Проверьте доступ и состояние ветки."
+
+
 def run(*args):
     env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0")
-    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                            encoding="utf-8", errors="replace", timeout=180, check=False)
+    label = f"{args[0]} {args[1]}"
+    try:
+        result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                                encoding="utf-8", errors="replace", timeout=180, check=False)
+    except subprocess.TimeoutExpired:
+        raise Refusal(f"{label} timeout. Сначала проверьте, завершилась ли операция.") from None
     if result.returncode:
-        # git and gh may include credentials or private paths in stderr.
-        raise Refusal(f"{args[0]} {args[1]} failed ({result.returncode}). Проверьте доступ и состояние ветки.")
+        raise Refusal(f"{label} failed ({result.returncode}). {failure_hint(result.stderr)}")
     return result.stdout.rstrip("\r\n")
 
 

@@ -161,5 +161,30 @@ class Contribution(unittest.TestCase):
             c.parse(["merge","17"])
 
 
+class GitDiagnostic(unittest.TestCase):
+    def test_errors_distinguish_local_shell_and_login_without_leaking_details(self):
+        for command, message, expected in [
+            (("git", "push"), "NtCreateDirectoryObject 0xC0000022: Authentication failed", "sh.exe"),
+            (("gh", "api"), "Requires authentication (HTTP 401)", "gh auth status"),
+            (("git", "push"), "rejected (non-fast-forward)", "fetch"),
+            (("gh", "api"), "forbidden (HTTP 403)", "403"),
+            (("git", "push"), "other error", "состояние ветки"),
+        ]:
+            with self.subTest(message=message):
+                result = c.subprocess.CompletedProcess(command, 1, "", message+" PRIVATE_VALUE")
+                with patch.object(c.subprocess, "run", return_value=result), self.assertRaises(c.Refusal) as failure:
+                    c.run(*command)
+                self.assertIn(expected, str(failure.exception))
+                self.assertNotIn("PRIVATE_VALUE", str(failure.exception))
+
+    def test_timeout_does_not_repeat_or_echo_arguments(self):
+        timeout = c.subprocess.TimeoutExpired(["gh", "issue", "PRIVATE_VALUE"], 180)
+        with patch.object(c.subprocess, "run", side_effect=timeout) as invoke:
+            with self.assertRaises(c.Refusal) as failure:
+                c.run("gh", "issue", "PRIVATE_VALUE")
+            invoke.assert_called_once()
+            self.assertNotIn("PRIVATE_VALUE", str(failure.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
