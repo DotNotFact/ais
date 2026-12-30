@@ -1,21 +1,19 @@
 //! Реальный portable CLI и HTTP, окно GPUI и контролируемые события воркера без движка.
 use gpui_kit::prelude::*;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Bounds, WindowBounds, WindowOptions, px, size};
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use studio_api::{
     http::{Client, HttpServer},
     read,
 };
 use studio_ui::Shell;
 
-#[gpui_kit::test]
-#[allow(clippy::too_many_lines)] // Один связный сценарий: submit→pause/resume→прогресс→ошибка→retry→done→восстановление с диска; разрезание разорвёт сценарий (прецедент: photo_ui.rs:470).
-fn cli_progress_and_cancel_follow_the_shared_queue(cx: &mut gpui_kit::TestAppContext) {
-    use gpui_kit::test::TestWindowExt;
-    use std::time::Duration;
-
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+fn portable_profile(root: &Path) -> (PathBuf, PathBuf) {
     fs::create_dir(root.join("data")).unwrap();
     fs::write(
         root.join("data/recipes.json"),
@@ -28,19 +26,23 @@ fn cli_progress_and_cancel_follow_the_shared_queue(cx: &mut gpui_kit::TestAppCon
     let path = root.join("settings.json");
     let profile = serde_json::json!({"AiRoot":root, "ToolPolicy":"never","DaemonPort":0});
     fs::write(&path, profile.to_string()).unwrap();
-    let facade = read::open_app(&path);
-    let api = HttpServer::bind(
-        0,
-        studio_api::endpoints::router(&facade),
-        &facade.settings(),
-    )
-    .unwrap();
+    (path, exe)
+}
+
+fn serve(facade: &Arc<studio_api::ReadFacade>) -> Client {
+    let api =
+        HttpServer::bind(0, studio_api::endpoints::router(facade), &facade.settings()).unwrap();
     let mut settings = facade.settings();
     settings.daemon_port = api.local_addr().port();
     settings.save().unwrap();
     let _server = api.spawn().unwrap();
-    let cli = Client::new(&settings);
-    cx.update(gpui_kit::init);
+    Client::new(&settings)
+}
+
+fn open_shell(
+    cx: &mut gpui_kit::TestAppContext,
+    facade: Arc<studio_api::ReadFacade>,
+) -> gpui_kit::AnyWindowHandle {
     let window = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
@@ -51,7 +53,7 @@ fn cli_progress_and_cancel_follow_the_shared_queue(cx: &mut gpui_kit::TestAppCon
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Shell::new(facade.clone(), window, cx)),
+            |window, cx| cx.new(|cx| Shell::new(facade, window, cx)),
         )
         .unwrap()
         .0
@@ -59,26 +61,106 @@ fn cli_progress_and_cancel_follow_the_shared_queue(cx: &mut gpui_kit::TestAppCon
     cx.update_window(window, |_, w, cx| w.render_frame(cx))
         .unwrap();
     cx.run_until_parked();
-    let submit = |topic: &str, explicit: bool| {
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.current_dir(root)
-            .args(["make", "photo", "--topic", topic, "--text", "Двор"]);
-        if explicit {
-            cmd.arg("--enqueue");
-        }
-        let out = cmd.output().unwrap();
+    window
+}
+
+fn enqueue(exe: &Path, root: &Path, topic: &str, explicit: bool) -> String {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.current_dir(root)
+        .args(["make", "photo", "--topic", topic, "--text", "Двор"]);
+    if explicit {
+        cmd.arg("--enqueue");
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    text.lines()
+        .find_map(|line| line.strip_prefix("QUEUED "))
+        .and_then(|line| line.split_whitespace().next())
+        .expect("queued id")
+        .to_owned()
+}
+
+// Позднее открытие Shell у владельца очереди. Подключение второго процесса к демону
+// требует отдельной проверки через run_ui, а здесь открывается окно поверх ReadFacade.
+#[gpui_kit::test]
+fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (path, exe) = portable_profile(root);
+    let facade = read::open_app(&path);
+    let _cli = serve(&facade);
+    let id = enqueue(&exe, root, "Урок", false);
+    let queue = facade.queue_arc();
+    queue.mark_running(&id).unwrap();
+    {
+        let live = facade.live_progress_arc();
+        let mut p = live.lock().unwrap();
+        p.item_id = Some(id.clone());
+        p.stage_index = 3;
+        p.percent = 67.;
+        "Сэмплинг".clone_into(&mut p.stage_text);
+    }
+    cx.update(gpui_kit::init);
+    let middle = open_shell(cx, facade.clone());
+    cx.update_window(middle, |_, w, _| {
+        let el = w.find("workspace-progress");
+        let text = el.label().unwrap();
         assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+            text.contains("Урок") && text.contains("Сэмплинг 67% · всего 70%"),
+            "{text}"
         );
-        let text = String::from_utf8(out.stdout).unwrap();
-        text.lines()
-            .find_map(|line| line.strip_prefix("QUEUED "))
-            .and_then(|line| line.split_whitespace().next())
-            .expect("queued id")
-            .to_owned()
-    };
+    })
+    .unwrap();
+
+    let output = root.join("output/Images/Урок");
+    fs::create_dir_all(&output).unwrap();
+    let file = output.join("lesson.txt");
+    fs::write(&file, "Friday").unwrap();
+    let files = vec![file.to_string_lossy().into_owned()];
+    queue.mark_done_files(&id, files.clone()).unwrap();
+
+    for owner in [facade, read::open_app(&path)] {
+        let window = open_shell(cx, owner.clone());
+        cx.update_window(window, |_, w, cx| {
+            assert!(w.find_all("workspace-progress").is_empty());
+            w.click("tab-results", cx);
+            w.render_frame(cx);
+            let card = w.find("result-0");
+            let label = card.label().unwrap();
+            assert!(
+                label.contains("lesson.txt") && label.contains("файл на месте"),
+                "{label}"
+            );
+            assert!(w.find_all("result-1").is_empty());
+        })
+        .unwrap();
+        let view = owner.queue_snapshot();
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.counts.done, 1);
+        assert_eq!(view.rows[0].id, id);
+        assert_eq!(view.rows[0].files, files);
+        assert!(owner.queue_arc().next_runnable().is_none());
+    }
+}
+
+#[gpui_kit::test]
+#[allow(clippy::too_many_lines)] // Один связный сценарий: submit→pause/resume→прогресс→ошибка→retry→done→восстановление с диска; разрезание разорвёт сценарий (прецедент: photo_ui.rs:470).
+fn cli_progress_and_cancel_follow_the_shared_queue(cx: &mut gpui_kit::TestAppContext) {
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (path, exe) = portable_profile(root);
+    let facade = read::open_app(&path);
+    let cli = serve(&facade);
+    cx.update(gpui_kit::init);
+    let window = open_shell(cx, facade.clone());
+    let submit = |topic: &str, explicit: bool| enqueue(&exe, root, topic, explicit);
     let cancelled = submit("Отмена", true);
     let id = submit("Сад", false);
     let snapshot = facade.queue_snapshot();
