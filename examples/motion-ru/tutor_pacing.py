@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ais_request import Invalid, MAX_BYTES, unique
 from tools.lesson_timeline import plan
+from tutor_shots import direct
 
 # Cut-specific editorial decisions. Each beat includes its entry and exit.
 BEATS = {
@@ -71,6 +72,7 @@ def review(raw, voice=None, cps=12):
             for b in beats if b["text"]
         ]
         tracks["beats"] = beats
+        version["direction"] = direct(beats)
     timeline.update(schema="ais.lesson.pacing.v1", issues=issues, characters_per_second=cps,
                     pacing="REWORK" if issues else "NEEDS_VOICE_TIMES" if voice is None else "TIMING_OK")
     return timeline

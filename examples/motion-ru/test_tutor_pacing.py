@@ -46,3 +46,21 @@ class TutorCut(unittest.TestCase):
         request["consent"]["voice"] = True
         with self.assertRaises(Invalid):
             review(json.dumps(request).encode())
+
+class TutorDirection(unittest.TestCase):
+    def test_only_the_changed_hook_needs_rebuilding(self):
+        a,b = [v["direction"] for v in review(RAW)["variants"]]
+        self.assertEqual(a["layout"], b["layout"])
+        different = [x["id"] for x,y in zip(a["shots"], b["shots"], strict=True)
+                     if x["plan_hash"] != y["plan_hash"]]
+        self.assertEqual(different, ["conflict"])
+        self.assertEqual(len(a["shots"]), 8)
+        self.assertIsNone(a["shots"][5]["exit"][3])
+        self.assertEqual(a["shots"][6]["exit"][3], "Monday")
+
+    def test_broken_camera_handoff_rejected(self):
+        from tutor_shots import direct
+        spec = json.loads(Path(__file__).with_name("tutor-shots.json").read_bytes())
+        spec["shots"][2][1] = "desk"
+        with self.assertRaisesRegex(ValueError, "move"):
+            direct(review(RAW)["variants"][0]["tracks"]["beats"], spec)
