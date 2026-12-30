@@ -88,6 +88,10 @@ impl StepState {
 /// восстановления после перезапуска (Queue.cs:33); входные файлы НЕ снапшотятся (parity-map п.2).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueItem {
+    /// Метаданные приёма неизменны при редактировании payload.
+    pub request_id: Option<String>,
+    pub request_digest: Option<String>,
+    pub retry_of: Option<String>,
     /// 8 hex-символов — `Guid` "N"[..8] (Queue.cs:30; parity-map:56). Создаёт ОЧЕРЕДЬ, не `BuildJob`.
     pub id: String,
     /// Что создать — результат `BuildJob` (studio-core); при Load восстанавливается из payload.
@@ -127,6 +131,9 @@ impl QueueItem {
         added: String,
     ) -> Self {
         Self {
+            request_id: None,
+            request_digest: None,
+            retry_of: None,
             id,
             job,
             mode,
@@ -148,6 +155,9 @@ impl QueueItem {
     #[must_use]
     pub fn to_json(&self) -> Value {
         serde_json::json!({
+            "requestId": self.request_id,
+            "requestDigest": self.request_digest,
+            "retryOf": self.retry_of,
             "id": self.id,
             "group": self.group,
             "status": self.status,
@@ -169,6 +179,9 @@ impl QueueItem {
     pub fn from_json(v: &Value, gen_id: impl Fn() -> String) -> Self {
         let s = |key: &str| v.get(key).and_then(Value::as_str).map(String::from);
         Self {
+            request_id: s("requestId"),
+            request_digest: s("requestDigest"),
+            retry_of: s("retryOf"),
             id: s("id").unwrap_or_else(gen_id),
             job: None, // восстанавливает restore-колбэк при Load (Queue.cs:89)
             mode: s("mode").unwrap_or_else(|| "local".to_string()),

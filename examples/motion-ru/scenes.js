@@ -23,7 +23,8 @@ const genealogy=studio?["Бриф","Сайт","Идея","Формат","Тон"
   }
   return lines;
  }
- return {vocabulary,lead,terms,labels,genealogy,stages,editorLines};
+ const particle=i=>i%6===5?["/","‹","›","*"][Math.floor(i/6)%4]:vocabulary[i%vocabulary.length];
+ return {vocabulary,particle,lead,terms,labels,genealogy,stages,editorLines};
 };
 // Composition space in 1920 x 1080 units. Every frame is seekable.
 globalThis.createFilmPainter=function(el,board,direction,width,audit=false,client=null){
@@ -165,16 +166,16 @@ function title(f){
  block(0,0,1920,1080,ink);
  const x=960,y=540,expand=1,vanish=1-E(f,72,81),spread=out(f,57,98);
  const onset=clock["text-between-lines"].contact;
- const impact=E(f,0,onset)*(1-E(f,onset,onset+8));
- const accent=E(f,48,53)*(1-E(f,53,61));
- const {vocabulary}=copy;
+ const impact=E(f,32,onset)*(1-E(f,onset,onset+8));
+ const accent=E(f,47,52)*(1-E(f,52,59));
+ const {particle}=copy;
  const flare=(at,w)=>Math.exp(-(((f-at)/w)**2));
  const [intro,group]=direction.scenes[0].lightHits;
  const [cutA,cutB]=direction.scenes[1].lightHits;
  // The lighting edit belongs to the master, not the retimed object clock.
  const hit=displayFrame-intro;
  if(hit<26){
-  const u=E(hit,-2,25),strength=(1-E(hit,12,26))*(.36+.64*flareLight(hit));
+  const u=E(hit,-2,25),strength=(1-E(hit,12,26))*(.09+.13*flareLight(hit));
   const veil=c.createLinearGradient(0,0,1920,1080);
   const axis=.14+.72*u;
   for(const [k,v] of [[0,"#111f50"],[axis-.12,"#182e72"],[axis,"#3865ff"],[axis+.12,"#182e72"],[1,"#111f50"]])veil.addColorStop(k,v);
@@ -183,36 +184,37 @@ function title(f){
  function flareLight(t){return Math.exp(-((t/2.5)**2))}
  glow(x,y,740,"38,89,255",.25*flareLight(displayFrame-group));
  const elapsed=displayFrame-(displayFrame<cutB-2?cutA:cutB);
- if(elapsed===-2||elapsed===-1)place(0,0,1,0,()=>block(0,0,1920,1080,"#a994ab"),elapsed===-2?.17:.42);
- if(elapsed>=0&&elapsed<5){
-  const veil=elapsed===0?c.createRadialGradient(710,465,0,710,465,1210):c.createLinearGradient(0,0,188,965);
-  const tones=elapsed===0?["#fff4ec","#e5c6c6","#6e6578"]:["#11152b","#948380","#fff2b9"];
-  place(0,0,1,0,()=>block(0,0,1920,1080,stops(veil,tones)),[displayFrame===cutB?.74:.64,.47,.165,.05,.01][elapsed]);
-  if(elapsed===0){
-   const shade=c.createLinearGradient(0,680,0,1080);
-   block(0,680,1920,400,stops(shade,["#11152b00","#11152b62"]))
+ const exposure=.08*AISStage.lightEnvelope(elapsed);
+ if(exposure){
+  const veil=elapsed<=0?c.createRadialGradient(640,350,0,640,350,1250):c.createLinearGradient(0,0,265,1050);
+  const tones=elapsed<=0?["#fff5f1","#e9d3d5","#a494a9"]:["#070919","#96837e","#fff7dc"];
+  place(0,0,1,0,()=>block(0,0,1920,1080,elapsed<0?"#cac9d8":stops(veil,tones)),exposure);
+  if(elapsed===0||elapsed===1){
+   const edge=displayFrame<cutB?104:62;
+   const shade=c.createLinearGradient(0,edge-55,0,edge);
+   block(0,0,1920,edge,stops(shade,["#070919","#07091900"]))
   }
-  if(elapsed>=2&&displayFrame>cutB)glow(1040,540,545,"255,212,190",.49*(5-elapsed)/3)
  }
+ if(displayFrame===cutB+2||displayFrame===cutB+3)
+  glow(1040,540,545,"255,212,190",displayFrame===cutB+2?.49:.18);
  if(displayFrame>=cutB+4&&displayFrame<=cutB+15)
-  glow(1000,540,555,"235,46,99",.32*flareLight(displayFrame-cutB-9));
+  glow(1000,540,555,"235,46,99",.8*flare(cutB+10,1.25));
  glow(x,y,540,"32,45,165",.04+.04*expand);
  // The recording starts on a computer desktop. Recreate just the slit in the composition.
- place(x,y,1+.11*accent,0,()=>{
-  const gap=40+10*impact,wide=campaign?272:204;
+ place(x,y,1,0,()=>{
+  const gap=31+4*impact,wide=campaign?272:204;
   for(const sign of [-1,1]){
-   const reach=200+1100*out(f,0,onset);
-   block(-reach,sign*gap,2*reach,1.7+1.4*accent+2*impact,"#5e6d8d");
-   const tip=wide+800*E(f,0,9);
+   const reach=200+1100*out(f,0,9);
+   block(-reach,sign*gap,2*reach,2+impact,"#485678");
+   const tip=wide+800*E(f,0,12);
    block(sign*tip-55,sign*gap,110,3,"#b6d6ff");
-   const v=pop(f,clock['vertical-pair'].begin,cue.idea.overshoot);
-   const sep=E(f,1,14);
-   const slit=sign*(19+(wide-19)*sep);
-   place(slit,0,1,.28,()=>block(-2,-30,4,60,"#dbe9ff"),1-E(f,14,20));
-   const rail=sign*(wide+cue.idea.rail*(v-1));
+   const v=E(f,onset,onset+6);
+   const sep=E(f,32,onset);
+   const slit=sign*(4+16*E(f,18,30)+(wide-20)*sep);
+   place(slit,0,1,.43,()=>block(-3,-23,6,46,"#edf1ff"),1-E(f,44,50));
+   const rail=sign<0?-wide:-wide+123+92*E(f,46,51)+(2*wide-215)*E(f,51,57);
    for(const d of [-1,1]){
-    block(rail,d>0?gap:-gap-700*v,3,700*v,"#8395d4");
-    if(v>0)dot(rail+1,d*(gap+700*v),5,"#dcf7ff")
+    block(rail,d>0?gap:-gap-700*v,2.4,700*v,"#7281b0");
    }
    const jump=pop(f,clock.chevrons.begin);
    const distance=sign*(wide+66+95*(1-jump));
@@ -224,77 +226,91 @@ function title(f){
  },vanish);
  const rand=random(31);
  for(let i=0;i<36;i++){
-  const angle=i*2.39996,depth=rand(),distance=(258+depth*373)*(1+spread*.34+1.41*E(f,84,119));
-  const spin=angle+.13*spread+cue.question.turn*E(f,76,94);
-  const ax=x+distance*cos(spin),ay=y+distance*.57*sin(spin);
-  const glyph=i%6===5?["/","‹","›","*"][i%4]:vocabulary[i%vocabulary.length];
+  const angle=i*2.39996,depth=rand(),distance=(255+depth*415)*(1+spread*.39+.86*E(f,86,120));
+  const spin=angle+.13*spread+.15*E(f,76,94);
+  const ax=x+distance*cos(spin),ay=y+distance*.59*sin(spin);
+  const glyph=f<76?["/","<",">","*","/"][i%5]:particle(i);
   const at=clock['word-group-'+groupNames[i%4]].begin,hit=pop(f,at);
-  const size=22+depth*13,zoom=(.8+depth*.45)*hit;
+  const size=f<76?45+depth*18:24+depth*14,zoom=(.8+depth*.45)*hit;
   c.font="500 "+size+"px Consolas, Arial";
   const extent=c.measureText(glyph).width*zoom/2+32;
   const edge=E(Math.min(ax-extent,1920-ax-extent,ay-54,1026-ay),0,58);
   const clear=E(Math.max(Math.abs(ax-x)-extent-270,Math.abs(ay-y)-95),0,46);
-  const a=E(f,at,at+3)*(1-E(f,98+depth*7,105+depth*6));
+  const a=E(f,at,at+3)*(1-E(f,98+depth*7,105+depth*6))*(1-.82*E(f,73,76)*(1-E(f,76,79)));
+  if(a*edge*clear===0)continue;
   place(ax+cue.question.throw*cos(angle)*(hit-1),ay+cue.question.throw*sin(angle)*(hit-1),zoom,.18*(1-hit),()=>{
-   if(i%7===0)dot(0,0,5+depth*7,i%2?"#5fc9ff":"white");
+   c.shadowBlur=18*(1-depth)+22*(1-E(f,at,at+6));c.shadowColor="#93acff";
+   if(i%7===0&&f>=76)dot(0,0,5+depth*7,i%2?"#5fc9ff":"white");
    else text(glyph,0,0,size,"#c6cfed",500,"center","Consolas")
   },a*edge*clear*(.46+depth*.54))
  }
  const cross=(at,d)=>E(f,at,at+d);
  const huge=cross(93,7);
- const move=seq(f,clock['slide-right'].begin,clock['slide-right'].end);
+ const move=seq(f,clock['slide-right'].begin,124);
  glow(960,y,218,"49,89,255",.55*accent);
- const scale=1+.11*accent+.1*cross(59,76)+.42*huge;
+ const scale=1+.045*accent+.26*cross(59,38)+.58*huge;
  const {lead,terms}=copy;
- const index=f<76?0:f<96?1:2;
- const word=terms[index];
- const box=campaign?480:353;
- const alpha=1-E(f,116,120);
- if(move>0&&move<1)place(x+1250*move,y,1,0,()=>{
-  for(let n=-2;n<=2;n++)block(-470-42*n,n*11,510+38*n,2,"#b5cbff");
- },.58*Math.sin(Math.PI*move));
- place(x+496*move,y,scale*(.82+.18*out(f,0,onset)+.06*impact),0,()=>{
-  c.transform(1,0,-.17*Math.sin(Math.PI*move),1,0,0);
+ const word=terms[f<76?0:f<96?1:2];
+ const box=campaign?480:378;
+ const alpha=1-E(f,122,125);
+ const shift=move*1234;
+ place(x-shift,y,scale,0,()=>{
   c.save();
-  clipRect("title",-box*expand*.5,-78,box*expand,156);
-  // Only darken the glyphs with a solid light matte under the entire title.
-  // The travelling red plate and exposed canvas both require light type.
-  const solid=f>=99&&f<103;
-  const choice=solid?1:E(f,98,100)*(1-E(f,105,109));
-  block(-box*.5,-25,box*out(f,0,onset),50,campaign?client.ink:"#102baf");
-  block(-box*.5,-24,box,48,"rgba(7,12,33,"+E(f,55,66)+")");
-  place(0,0,1,0,()=>{c.transform(1,0,-.17*E(f,103,107),1,0,0);block(-box*.5+box*E(f,104,109),-32,box,64,solid?"#24d9dd":"#bb194a")},choice);
-  fitted(lead,-box*.25,0,box*.47,36,solid?ink:choice>0?"white":"#8aaaff",600);
-  c.save();c.shadowBlur=42*flare(102,3);c.shadowColor="#fff4dd";
-  fitted(word,box*.25,0,box*.46,36+13*huge,solid?ink:"white",600);
-  c.restore();restoreMask();
+  clipRect("title",-box*.5,-78,box,156);
+  const wipe=E(f,98,103)-E(f,105,110);
+  c.save();c.transform(1,0,-.28,1,0,0);
+  block(-box*.5+14+box*E(f,105,110),-37,(box-28)*wipe,74,"#ff164f");
+  c.restore();
+  const parts=studio?["Так","много",word]:[lead,word];
+  const sizes=parts.map((w,i)=>i===parts.length-1?45+6*huge:39);
+  const widths=parts.map((w,i)=>{c.font="600 "+sizes[i]+"px 'Segoe UI', Arial";return c.measureText(w).width});
+  const total=widths.reduce((a,b)=>a+b)+12*(parts.length-1);
+  const ratio=Math.min(1,(box-46)/total);
+  let cursor=-total/2;
+  for(const [i,w] of parts.entries()){
+   const last=i===parts.length-1;
+   const at=last?(f>=96?96:f>=76?76:clock['vertical-pair'].contact):onset+i*5;
+   const enter=out(f,at,at+5),flash=flare(at+2,2);
+   if(enter>0&&alpha>0)place((cursor+widths[i]/2)*ratio,12*(1-enter),ratio,0,()=>{
+    const blur=34*flash+18*flare(104,2);
+    glow(0,0,widths[i]*.95,last?"109,191,255":"52,88,255",.56*flash);
+    if(blur>.1){c.shadowBlur=blur;c.shadowColor=last?"#fff1c8":"#5a89ff"}
+    const color=wipe>.96?"#3d1022":last||f>=105||flash>.74?"white":"#507aff";
+    if(shift>520)text(w,0,0,sizes[i],color,600);
+    else fitted(w,0,0,widths[i]+1,sizes[i],color,600)
+   },enter);
+   cursor+=widths[i]+12
+  }
+  restoreMask();
  },alpha);
  glow(x+126,y,246,"255,207,167",.46*flare(clock['slide-right'].begin,2));
  if(f>=clock['wave-left-to-right'].begin)wave(f);
 }
 function wave(f){
- // Grow from a fixed left edge. Once the head docks, keep the incoming
- // signal alive in screen space while the network fans out around it.
  const a=clock["wave-left-to-right"];
- const head=-30+1587*E(f,a.begin,a.end)-1270*(1-(1-seq(f,135,183)**1.55)**4);
- const amp=cue.network.amplitude*(1-39/66*E(f,145,175));
- const center=head*(.28+.47*E(f,117,138)-.28*E(f,138,169));
- const width=Math.min(265,Math.max(30,head*.27));
- c.save();c.globalAlpha=E(f,a.begin,a.begin+4)*(1-E(f,241,269));
- glow(head,540,80,"22,54,255",.79);
- c.beginPath();
- for(let i=0;i<=320;i++){
-  const x=head*i/320,u=(x-center)/width;
-  const y=540+amp*sin(x*TAU/Math.min(202,Math.max(96,head*.36))-f*.25)*Math.exp(-u*u)*E(i,0,17)*(1-E(i,285,320));
-  c.lineTo(x,y)
+ // The title and the lead dot travel together before the signal unfolds.
+ const origin=1380-1234*seq(f,clock['slide-right'].begin,124)-445*E(f,136,150);
+ const tip=origin+1411*E(f,116,a.end)+445*E(f,136,150)-1270*(1-(1-seq(f,135,183)**1.55)**4);
+ const amp=cue.network.amplitude*(1-.65*E(f,145,175));
+ c.save();c.globalAlpha=E(f,a.begin,a.begin+3)*(1-E(f,241,269))*(1-E(f,168,173)+E(f,226,231));
+ glow(origin,540,80,"21,51,255",.63);
+ dot(origin,540,10,"#3455ff");
+ for(let j=0;j<2;j++){
+  c.beginPath();
+  for(let i=0;i<=320;i++){
+   const t=i/320,x=origin+(tip-origin)*t,u=(t-.56+.14*E(f,131,150))/.24;
+   const y=540+amp*sin(t*TAU*(5.2-j*.4)-f*.25+j)*Math.exp(-u*u)*E(i,0,17)*(1-E(i,285,320))*E(f,116,129);
+   c.lineTo(x,y)
+  }
+  c.strokeStyle=j?"#96a4ce88":"#dbeaff";c.lineWidth=j?1.7:3;c.stroke()
  }
- c.strokeStyle="#dbeaff";c.lineWidth=5;c.stroke();
- const pulse=1-E(f,a.contact,137);
- dot(head,540,8+4*pulse,"#5268ff");dot(head,540,3,"#d1f6ff");
- c.restore();return head
+ const dock=E(f,134,139);
+ glow(tip,540,82,"22,54,255",.66*dock);
+ dot(tip,540,10*dock,"#4264ff");dot(tip,540,3*dock,"#d1f6ff");
+ c.restore();return tip
 }
-function icon(i){
- stroke(["M-23 -15h46v30h-46z M-23 -15L0 3L23 -15","M-22 0h44 M0 -22Q-20 0 0 22Q20 0 0 -22 M-22 -8h44 M-22 8h44","M-23 -17h46v34h-46zM-22 12l18 -15l9 9l8 -6l10 11","M-22 -16h44v32h-44z M-9 -6l-7 6l7 6 M9 -6l7 6l-7 6 M-4 9l8 -18","M-22 -17h44v34h-44z M-22 -6h44 M-13 -23v10 M13 -23v10","M0 -21v21l12 6"][i],"#dbe7fd",1.9);
+function icon(i,emphasis){
+ stroke(["M-23 -15h46v30h-46z M-23 -15L0 3L23 -15","M-22 0h44 M0 -22Q-20 0 0 22Q20 0 0 -22 M-22 -8h44 M-22 8h44","M-23 -17h46v34h-46zM-22 12l18 -15l9 9l8 -6l10 11","M-22 -16h44v32h-44z M-9 -6l-7 6l7 6 M9 -6l7 6l-7 6 M-4 9l8 -18","M-22 -17h44v34h-44z M-22 -6h44 M-13 -23v10 M13 -23v10","M0 -21v21l12 6"][i],"#dbe7fd",1.9+.35*emphasis);
  if(i===1||i===5){c.beginPath();c.arc(0,0,22,0,TAU);c.stroke()}
 }
 function orbitTrails(t){
@@ -320,24 +336,26 @@ const cables=[];
 function links(f){
  block(0,0,1920,1080,ink);
  const converge=E(displayFrame,243,258),ox=wave(f);
- const nodes=[[558,166],[967,321],[566,827],[982,691],[1432,433],[1577,886]];
+ const nodes=[[600,193],[989,344],[589,781],[1040,747],[1460,349],[1577,886]];
  const {labels}=copy;
- // The camera is anchored at the live junction. No unrelated pan.
- const zoom=E(f,161,205)*(1-E(f,205,234));
- const z=1+cue.network.push*zoom,dx=ox*(1-z),dy=540*(1-z);
+ const zoom=E(f,165,177)*(1-E(f,214,228));
+ const lower=E(f,186,190),right=E(f,200,205);
+ const z=1+(1.02-.57*right)*zoom;
+ const dx=zoom*(960-z*(778+114*lower+557*right+1.1*(f-180))),dy=zoom*(540-z*(241+520*lower-189*right));
  const p=1-E(f,237,254);
  c.save();c.translate(dx,dy);c.scale(z,z);c.globalAlpha=p;
  glow(ox,540,98,"38,48,255",.54*(1-zoom));
  const shape=[
-  [340,410,349,166,558,166],
-  [421,442,597,321,967,321],
-  [367,678,361,827,566,827],
-  [525,651,629,691,982,691],
-  [604,505,1079,433,1432,433],
-  [905,545,1245,561,1577,886]
+  [475,487,410,193,600,193],
+  [535,503,637,344,989,344],
+  [490,579,487,781,589,781],
+  [540,570,735,747,1040,747],
+  [678,125,994,1040,1460,349],
+  [825,399,778,1077,1577,886]
  ];
+ const landing=clock['node-0'].contact;
  for(let i=0;i<6;i++){
-  const u=E(f,clock['node-'+i].begin,clock['node-0'].contact);
+  const u=E(f,clock['node-'+i].begin,landing);
   if(!u)continue;
   if(!cables[i]){
    const d="M287 540 C"+shape[i].join(" ");
@@ -347,8 +365,9 @@ function links(f){
   }
   const {path,length,curve}=cables[i],front=u*length;
   c.save();c.translate(ox-287,0);c.lineWidth=3;c.strokeStyle="#c8d2eb";
-  c.setLineDash([front,length+50]);c.stroke(path);
-  const signal=E(f,157+i*2,176+i*4)*(1-E(f,212+i*3,239));
+  // At contact draw the whole path, independent of SVG length rounding.
+  c.setLineDash(u===1?[]:[front,length+50]);c.stroke(path);
+  const signal=.12*E(f,157+i*2,176+i*4)*(1-E(f,212+i*3,239));
   if(signal>0){
    const pos=curve.getPointAtLength(front*seq(f,157+i*2,213+i*4));
    glow(pos.x,pos.y,144,"50,102,255",.79*signal);
@@ -361,35 +380,33 @@ function links(f){
   c.restore();
  }
  c.restore();
- const ping=E(f,186,191)*(1-E(f,191,216));
- glow(ox+145*ping,540,152+380*ping,"69,112,255",ping*.79);
- const wake=E(f,161,182)*(1-E(f,182,193));
- glow(ox+175*wake,540,275,"52,104,255",wake*.57);
- dot(ox*z+dx,540*z+dy,10*p,"#81adff");
+ glow(ox*z+dx,540*z+dy,105,"46,86,255",.44*p);
+ dot(ox*z+dx,540*z+dy,9*p,"#81adff");
  orbitTrails(displayFrame);
  nodes.forEach(([x,y],i)=>{
-  const at=clock['node-0'].contact,t=pop(f,at),head=AISStage.ring(displayFrame,i);
+  const t=pop(f,landing),head=AISStage.ring(displayFrame,i);
   const X=(x+ox-287)*z+dx,Y=y*z+dy;
-  const emphasis=AISStage.pairFocus(f,i),enlarge=1+.64*emphasis;
+  const emphasis=AISStage.pairFocus(f,i),enlarge=1+.1*emphasis;
   place(X+(head.x-X)*converge,Y+(head.y-Y)*converge,z,0,()=>{
-   dot(0,0,6+sin(f*.22+i),"white");glow(0,0,14,"102,156,255");
-   const side=i===2||i===3?1:-1;
+   glow(0,0,14,"102,156,255");dot(0,0,6+sin(f*.22+i),"white");
+   const side=i===2?1:-1;
    const limit=Math.min(300,1920-x-90);
    c.font="500 27px 'Segoe UI', Arial";
    // Zoom a pair without moving the cable end or cropping its label at the right edge.
    const left=i>=4&&(x+1.79*(50+c.measureText(labels[i]).width)>1920-direction.project.safe);
-   const offset=side*(i===0?54:64);
-   const clearance=Math.min(X-38*z,1920-X-52*z*enlarge,Y+offset*z-28*z*enlarge,1080-Y-offset*z-28*z*enlarge);
+   const offset=side*(i===0?54:i===4?42:64);
+   const width=Math.min(limit,c.measureText(labels[i]).width);
+   const clearance=Math.min(X-(left?38+width:38)*z*enlarge,1920-X-(left?38:38+width)*z*enlarge,Y+offset*z-28*z*enlarge,1080-Y-offset*z-28*z*enlarge);
    place(0,offset-side*36*(1-t),(.45+.55*t)*enlarge,0,()=>{
-    glow(6,0,136,"43,94,255",emphasis*.55);
-    // Reveal strokes over the actual background. No opaque badge.
-    c.save();c.beginPath();c.rect(-30,-32,60*E(f,at,at+6),64);c.clip();
-    place(0,0,.7+.3*t,0,()=>icon(i));c.restore();
+    // Focus changes stroke weight and size, leaving the interior transparent.
+    c.save();c.beginPath();c.rect(-30,-32,60*E(f,landing,landing+6),64);c.clip();
+    place(0,0,.7+.3*t,0,()=>icon(i,emphasis));c.restore();
     const words=labels[i].split(" ");
-    const count=Math.ceil(words.length*seq(f,clock['node-'+i].contact-2,clock['node-'+i].contact+5));
-    if(count)fitted(words.slice(0,count).join(" "),left?-38:38,-2,limit,27,"white",500,left?"right":"left")
-   },E(clearance,6,40)*(1-E(f,233+i*2,247+i*2)))
-  },t*(1-E(displayFrame,258,263)))
+    const reveal=landing+5+Math.floor(i/2)*3+i%2*2;
+    const count=Math.ceil(words.length*seq(f,reveal,reveal+6));
+    if(count)fitted(words.slice(0,count).join(" "),left?-38:38,-2+14*(1-out(f,reveal,reveal+6)),limit,27,"white",500,left?"right":"left")
+   },clamp(t)*E(clearance,48,88)*(1-E(f,233+i*2,247+i*2))*(i<4?1-right*zoom:1))
+  },f<landing?0:1-E(displayFrame,258,263))
  })
 }
 function aperture(f){
@@ -398,6 +415,11 @@ function aperture(f){
  block(0,0,1920,1080,ink);
  const base=stops(c.createRadialGradient(960,540,0,960,540,1250),["#fff6ee","#ecdcd4","#cbbab6"]);
  place(0,0,1,0,()=>block(0,0,1920,1080,base),u);
+ // Let the moving glass tint the space between rims as the aperture opens.
+ const glass=E(t,300,305)*(1-E(t,306,310));
+ if(glass)place(0,0,1,0,()=>dot(960,540,outer,
+  stops(c.createRadialGradient(960,540,pupil*.7,960,540,outer),
+   ["#17246e","#699ee9","#98deff","#3851bd"])),.4*glass);
  orbitTrails(t);
  inspection?.layer(c,"lens",960,540,pupil);
  const rim=(radius,width,fade,turn,id)=>{
@@ -556,27 +578,27 @@ function gallery(f){
   restoreMask();
   text("16 : 9  ⌄",1315,580,27,"#35475e");
   stroke("M1430 570v11a14 14 0 0 1 -28 0v-11m14 26v14m-7 0h14 M1410 566v14a6 6 0 0 0 12 0v-14a6 6 0 0 0 -12 0","#203049",2);
-  if(f<430)place(1525,585,1-.08*E(f,424,430),0,()=>submit(0,0))
+  if(displayFrame<430)place(1525,585,1-.08*E(f,424,430),0,()=>submit(0,0))
   },detail.arrive*(1-E(displayFrame,430,440)))
  },q);
- if(f<430)return;
+ if(displayFrame<430)return;
  const x=960,y=540;
+ const stage=cue.prompt.style,orbit=stage==="story";
  const open=E(displayFrame,432,455);
  const mist=E(displayFrame,429,438)*(1-E(displayFrame,448,458));
  glow(1270-540*mist,590,1150,"16,85,191",.54*mist);
  glow(1500,540,750,"19,157,255",E(displayFrame,433,441)*(1-open));
  dot(x,y,1150*open,sky("#105da9","#eaddce","#1499df"));
  glow(x,y,778,"255,247,237",open);
- const stage=cue.prompt.style;
  const camera=AISStage.camera(stage,displayFrame,track("prompt","spread"),track("prompt","spin"));
  // Unfold from the right and separate the poster tips on the way out.
- const orbit=stage==="story";
- const unfurl=orbit?E(displayFrame,438,449):1;
+ const unfurl=orbit?E(displayFrame,438,447):1;
  movingLayer(camera.shutter,()=>place(x,y,camera.scale,camera.angle,()=>{
   inspection?.layer(c,"fan");
   for(let j=0;j<12;j++){
    const pose=AISStage.card(stage,displayFrame,j,board.clock.cards.contact);
-   const offset=orbit?(1-unfurl)*j*Math.PI/90:0;
+   if(orbit&&pose.alpha===0)continue; // Do not cast shadows before entry or after exit.
+   const offset=orbit?(1-unfurl)*j*Math.PI/48:0;
    const reach=orbit?1+.1*E(displayFrame,474,489):1;
    const dx=reach*(pose.x*cos(offset)-pose.y*sin(offset));
    const dy=reach*(pose.x*sin(offset)+pose.y*cos(offset));
@@ -584,7 +606,8 @@ function gallery(f){
     if(pose.mask){
      c.save();clipRect("unveil-"+j,pose.mask.x,0,pose.mask.width,445,true)
     }
-    c.shadowBlur=51;c.shadowColor="#0008";block(-144,0,288,445,"#15152c");c.shadowBlur=0;poster(j);
+    c.shadowBlur=51;c.shadowColor=orbit?"rgba(0,0,0,"+(.53*pose.alpha)+")":"#0008";
+    block(-144,0,288,445,"#15152c");c.shadowBlur=0;poster(j);
     const sheen=c.createLinearGradient(-144,0,144,445);
     block(-144,0,288,445,stops(sheen,["#00072d44","#0e052049","#020a31aa"]));
     glow(12,240,290,"18,110,255",.78*(1-E(displayFrame,440+j*.65,447+j*.65)));
@@ -595,9 +618,9 @@ function gallery(f){
  }));
  const lift=camera.lift;
  glow(x,y,530,"255,232,198",.38*E(f,438,452)*(1-E(f,465,479)));
- place(x,y+24*E(displayFrame,467,473)*(1-lift)-650*lift,(2.46-.64*E(f,429,441))*(1-.38*lift),TAU*E(f,430,469),()=>{
+ place(x,y+24*E(displayFrame,467,473)*(1-lift)-650*lift,(2.46-.64*E(f,429,441))*(1-.38*lift),TAU*camera.turn,()=>{
   inspection?.layer(c,"submit");submit(0,0)
- },1-E(displayFrame,476,483));
+ },camera.submitAlpha);
  if(f>477){
   const k=out(f,477,491);
   const exit=E(f,490,506);
@@ -658,15 +681,16 @@ function transferTitle(f){
  glow(960,548,402,"255,255,255",.88*k*(1-E(t,493,505)));
  let x=-width/2,index=0;
  const letters=AISStage.letters(title).length;
+ const emphasis=studio?1+.24*(1-E(t,488,496)):1;
  for(const [i,part] of parts.entries()){
   const w=sizes[i],state=AISStage.transfer(t,i);
   const side=i-(parts.length-1)/2;
-  const fromX=960+(x+w/2)*fit*(1+.16*state.split)+side*(38*state.split);
+  const fromX=960+(x+w/2)*fit*emphasis*(1+.16*state.split)+side*(38*state.split);
   const fromY=548+65*(1-k)-26*state.split;
   const destX=960-524*target.z,destY=target.center-264*target.z;
   const px=fromX+(destX-fromX)*state.move;
   const py=fromY+(destY-fromY)*state.move-(110+side*35)*state.lift;
-  place(px,py,state.scale,-.1*state.lift,()=>{
+  place(px,py,state.scale*emphasis,-.1*state.lift,()=>{
    const pad=14*state.fill*(gap?1:state.split);
    block(-w*fit/2-pad,-46,w*fit+2*pad,92,"rgba(255,108,159,"+state.fill+")",8);
    c.scale(fit,fit);
@@ -678,7 +702,7 @@ function transferTitle(f){
     return;
    }
    for(const ch of AISStage.letters(part)){
-    const at=477+8*index/Math.max(1,letters-1),u=E(t,at,at+5);
+    const at=477+6*index/Math.max(1,letters-1),u=E(t,at,at+4);
     place(gx,38*(1-u),1,0,()=>text(ch,0,0,74,ink,600,"left"),u);
     gx+=c.measureText(ch).width;index++
    }
@@ -695,7 +719,7 @@ function editor(f){
  place(960,540,1.17-.16*enter+cue.build.rack*rack+cue.check.push*push,0,()=>{
   inspection?.layer(c,"forest");c.drawImage(plate("wood",woods),-960,-540)
  },out(f,495,514)*(.89+.11*E(t,535,555)));
- const repair=campaign?null:AISStage.repair(t,[copy.editorLines(1)[9],copy.editorLines(0)[9]]);
+ const repair=campaign?null:AISStage.repair(t,board.repairLine??[copy.editorLines(1)[9],copy.editorLines(0)[9]]);
  const failed=campaign?0:E(t,563,576)*(1-E(t,610,620));
  block(0,0,1920,1080,"rgba(244,0,60,"+failed*.83+")");
  const rowAlpha=(v,pad)=>E(Math.min(center+z*v,1080-center-z*v),pad*z,pad*z+87);
@@ -761,7 +785,8 @@ function editor(f){
   place(332,0,1,0,()=>{
    if(repair?.failed){
     glow(0,0,195,"255,42,69",.42);
-    stroke("M0 -88L82 -46V46L0 88L-82 46V-46Z M-82 -46L0 -4L82 -46 M0 -4V88","#ff6986",5);
+    // The failed source line is the focus; the wireframe is a secondary cue.
+    stroke("M0 -88L82 -46V46L0 88L-82 46V-46Z M-82 -46L0 -4L82 -46 M0 -4V88","#d64865",5);
     text("ERROR",0,121,30,"#ffced3",700,"center");
     return;
    }
@@ -790,131 +815,129 @@ function leaf(color){
  c.fillStyle=color;c.beginPath();c.moveTo(0,0);c.bezierCurveTo(8,-16,28,-14,46,-7);c.bezierCurveTo(31,4,10,9,0,0);c.fill();
  stroke("M1 0Q19 -4 39 -6","#fff7",.9)
 }
-function twig(x,y,u,v,r,t,offset){
+function twig(x,y,u,v,r,t,offset,endRadius=1){
  if(t<=0)return;
  const dx=u-x,dy=v-y,len=Math.hypot(dx,dy)||1;
  const grain=(x+y)*.09;
+ // The leading section is always a pointed shoot. Mature sections inherit
+ // the next joint's diameter, so joins never pop in as separate discs.
  const point=(p,edge)=>{
-  const width=r*(.69-.49*p)*(1+.09*sin(p*28+grain));
-  const dist=p*(1-p)*(offset*2+len*.14*sin(p*9+grain)+len*.033*sin(p*24))+edge*width;
+  const width=(r+(endRadius-r)*p)*(.53+.025*sin(17*p+grain))*(1-(1-t)*Math.pow(p/t,4));
+  const dist=p*(1-p)*(offset*2+len*.095*sin(p*8+grain)+len*.018*sin(p*22))+edge*width;
   return [x+dx*p-dy*dist/len,y+dy*p+dx*dist/len]
  };
- for(const [a,b,color] of [[-1,1,"#482f29"],[-.9,-.42,"#80563b"],[-.65,-.55,"#ce9362"],[.28,.97,"#36201e"]]){
+ for(const [a,b,color] of [[-1,1,"#482f29"],[-.83,-.45,"#623933"],[-.71,-.64,"#906050"],[.45,.94,"#3a2225"]]){
   c.beginPath();for(let i=0;i<=26;i++)c.lineTo(...point(i*t/26,a));
   for(let i=26;i>=0;i--)c.lineTo(...point(i*t/26,b));
   c.closePath();c.fillStyle=color;c.fill()
  }
 }
 function tree(f){
- const end=E(frame,832,839);
- block(0,0,1920,1080,"#e0cbbc");
- glow(913,488,1132,"255,218,163",.28);
- if(end>0){
-  c.save();c.globalAlpha=end;finish(f,true);c.restore()
- }
+ const end=E(frame,823,839);
+ block(0,0,1920,1080,"#edddd0");
+ glow(913,488,1132,"255,245,225",.48);
+ glow(960,540,1320,"255,255,255",.78*E(f,708,720)*(1-E(f,720,733)));
  // Keep branch silhouettes during the sky reveal. Paint the entire canopy first.
- const rand=random(55),s=E(f,691,768);
+ // Leave room for the first labels, then widen gently as the trunk grows.
+ const rand=random(55),s=.88*E(f,691,733)+.12*E(f,738,772);
  const breeze=E(f,754,805);
- const zoom=1.34-.381*s+.038*breeze+.018*E(f,793,825),px=960-25*(1-s)+cue.tree.wind*breeze*sin(f*.07),py=540+end*284+8*breeze*cos(f*.075);
- const start=clock.trunk.begin;
- const root=[405,572];
- const seed=E(f,674,685),travel=E(f,686,start);
- const sx=960+(root[0]-960)*travel,sy=540+(root[1]-540)*travel;
+ const zoom=1.34-.381*s+.038*breeze+.018*E(f,793,825),px=960-25*(1-s)+cue.tree.wind*breeze*sin(f*.07),py=540+8*breeze*cos(f*.075);
+ const root=[232,889];
  const wind=.009*breeze*sin((f-756)*.08);
  place(px,py,zoom,wind,()=>{
   c.translate(-960,-540);
   const tags=[];
   const mist=E(f,769,801);
-  glow(1280,405,970,"136,188,115",.23*mist);
+  glow(1650,600,805,"191,218,87",.4*mist);
+  glow(82,880,640,"177,211,61",.36*mist);
   // Move labels, foliage and branch endpoints in the same camera space.
   if(f<722){
-   const drift=E(f,675,693)+.15*E(f,693,707)+1.4*E(f,707,722);
-   for(let j=0;j<12;j++){
-    const a=TAU*j/12+drift,r=390+78*sin(j*1.72)+790*E(f,704,722);
-    const depth=(1+sin(a))*.5;
-    const alpha=E(f,675+j*.7,687+j*.7)*(1-E(f,706,721));
-    place(960+r*cos(a),540+r*.55*sin(a),.76+.4*depth,0,()=>{
-     c.filter="blur("+(1-depth)*3+"px)";
-     text(genealogy[j],0,0,29,"#654036",500,"center")
-    },alpha*(.35+.55*depth))
+   const drift=E(f,675,693)+.14*E(f,693,707)+1.4*E(f,707,722);
+   for(let j=0;j<30;j++){
+    const a=TAU*j*.382+drift,r=190+rand()*820+980*E(f,704,722);
+    const depth=(1+sin(a+j*1.72))*.5;
+    const alpha=E(f,675+j*.35,687+j*.35)*(1-E(f,706,721));
+    place(960+r*cos(a),540+r*.55*sin(a),.62+1.24*depth,0,()=>{
+     const blur=(1-depth)*5;
+     c.filter=blur<.001?"none":"blur("+blur+"px)";
+     dot(-10,0,6,"#d88323");text(genealogy[j],0,0,29,"#492a23",600,"left")
+    },alpha*(.3+.7*depth))
    }
   }
-  const light=E(f,674,693)*(1-E(f,693,725));
-  glow(sx,sy,450,"255,244,181",light*.8);
-  twig(-30,1090,...root,65,E(f,680,start),-114);
-  for(let i=0;i<8;i++){
-   const u=E(f,678+i*2,704+i*2)*(1-E(f,710,733));
-   if(u>0){
-    const a=TAU*i/8+f*.012;
-    place(sx+u*244*cos(a),sy+u*cue.tree.arc*sin(a),u*(1+i*.086),a,()=>leaf(i%2?"#577441":"#9d972f"),u)
-   }
+  // Each attachment is an actual point of the parent skeleton. Buds and
+  // captions share this transform, including the final drift and exit.
+  const bud=clock.trunk.begin;
+  const joint=(x,y,time,r)=>({x,y,time,r});
+  function grow(parent,x,y,len,r,bend){
+   const duration=Math.hypot(x-parent.x,y-parent.y)/68;
+   const time=parent.time+duration;
+   const t=seq(f,parent.time,time);
+   const maturity=E(f,time-1,time+4);
+   const endRadius=r*maturity;
+   twig(parent.x,parent.y,x,y,Math.min(parent.r,r*1.52)*E(f,parent.time-1,parent.time+4),t,bend,endRadius);
+   if(t===1)dot(x,y,endRadius*.52,"#482f29");
+   return joint(x,y,time,r)
   }
-  const forks=[[546,422],[503,476],[461,523],[429,556],root];
-  for(let i=4;i>0;i--)twig(...forks[i],...forks[i-1],30+i*3,E(f,start+(4-i)*2,start+(5-i)*2),i%2?7:-9);
-  for(let i=0;i<5;i++){
-   const y=[151,351,518,717,905][i],at=start+(4-i)*2;
-   const [baseX,baseY]=forks[i];
-   const tip=[699,705,742,682,623][i];
-   const growth=E(f,at,at+19);
-   const branch=p=>[baseX+(tip-baseX)*p,baseY+(y-baseY)*(i===0?1-(1-p)**1.6:p*p*(3-2*p))+(i%2?12:-12)*sin(p*Math.PI)];
-   if(growth>0){
-    for(let n=0;n<16;n++){
-     const a=n/16,b=Math.min(growth,(n+1)/16);
-     if(a>=b)break;
-     const [x0,y0]=branch(a),[x1,y1]=branch(b);
-     const r=(19-9*a)*(1+.09*sin(n*1.8+i));
-     c.beginPath();c.lineCap="round";c.lineWidth=r*2;c.strokeStyle="#452e26";c.moveTo(x0,y0);c.lineTo(x1,y1);c.stroke();
-     c.beginPath();c.lineWidth=r*.43;c.strokeStyle="#976745";c.moveTo(x0,y0-r*.55);c.lineTo(x1,y1-r*.55);c.stroke()
+  const base=grow(joint(-40,1100,bud,78),...root,4,58,-6);
+  const a=grow(base,445,650,4,49,-22),b=grow(a,759,475,5,39,34);
+  const d=grow(b,1070,365,5,29,-20),e=grow(d,1370,299,5,19,24);
+  const g=grow(a,544,411,4,27,-26),h=grow(b,849,249,4,26,-32);
+  const l=grow(base,376,773,3,44,16),m=grow(l,708,727,6,33,-29);
+  const o=grow(m,968,629,4,26,12),q=grow(o,1253,598,5,17,28);
+  const u=grow(l,626,901,5,29,25),v=grow(u,938,888,5,20,-28);
+  const w=grow(v,1219,942,5,15,12);
+  const left=grow(base,266,678,3,20,12),top=grow(d,1182,204,3,18,-20);
+  const mid=grow(o,1205,493,4,15,-9),low=grow(m,986,769,5,18,8);
+  const right=grow(e,1511,227,3,12,16);
+  const tips=[
+   [left,126,595],[left,290,507],[g,388,333],[g,545,245],[g,646,367],[h,759,124],
+   [h,965,144],[h,932,269],[top,1140,99],[top,1329,149],[right,1516,129],[right,1651,197],
+   [e,1618,313],[e,1476,407],[mid,1278,413],[mid,1427,479],[q,1578,540],[q,1612,620],
+   [q,1391,660],[low,1267,726],[low,1301,814],[m,753,608],[u,627,815],[v,909,803],
+   [v,1040,851],[w,1502,907],[w,1334,987],[u,826,987],[l,483,692],[g,592,454]
+  ];
+  for(const [n,[parent,X,Y]] of tips.entries()){
+   const len=Math.hypot(X-parent.x,Y-parent.y);
+   const t=seq(f,parent.time,parent.time+Math.max(3,len/54));
+   twig(parent.x,parent.y,X,Y,Math.min(parent.r*.59,11)*E(f,parent.time,parent.time+3),t,n%2?18:-22);
+   tags.push([n,X,Y,clock["tree-labels"].begin+(n*7%5)*4]);
+   if(n%3===0)continue;
+   const bloom=E(f,770+n%11,788+n%11);
+   const angle=Math.atan2(Y-parent.y,X-parent.x)+(n%2?1:-1)*1.12;
+   const k=.17+.065*(n%5);
+   const bend=k*(1-k)*((n%2?18:-22)*2+len*.095*sin(k*8+(parent.x+parent.y)*.09)+len*.018*sin(k*22+(parent.x+parent.y)*.09));
+   const bx=parent.x+(X-parent.x)*k-(Y-parent.y)*bend/len;
+   const by=parent.y+(Y-parent.y)*k+(X-parent.x)*bend/len;
+   place(bx,by,bloom*(.83+.47*sin(n*5)**2),angle+.12*sin(f*.13+n),()=>{
+    if(n%4===1){
+     for(let k=0;k<5;k++)dot(12*cos(k*TAU/5),12*sin(k*TAU/5),10,"#fff1e9");
+     dot(0,0,6,"#e99a46")
+    }else{
+     leaf(n%2?"#66772c":"#476531");
+     if(n%4===2)place(3,0,.75,-1.23,()=>leaf("#899339"))
     }
-   }
-   let x=tip,h=y;
-   for(let j=0;j<3;j++){
-    const u=792+j*337+rand()*42+64*sin(i*2.39+j*.82),v=y+rand()*34-17+18*sin(i*1.4+j*2);
-    const time=at+19+j*7;
-    twig(x,h,u,v,19-j*5,E(f,time,time+7),rand()*30-15);
-    x=u;h=v;
-    for(let k=0;k<2;k++){
-     const n=i*6+j*2+k,sign=k?1:-1;
-     const X=u+34+rand()*68,Y=y+sign*(40+rand()*17)+11*sin(i*1.8+j*1.3);
-     const t=time+7+k*1.5;
-     twig(u,v,X,Y,7,E(f,t,t+7),sign*(6+rand()*12));
-     tags.push([n,X,Y,t+7]);
-     const count=3+Math.floor(rand()*3);
-     for(let q=0;q<count;q++){
-      const a=2.56+rand()*1.15,dist=15+rand()*62;
-      const tx=X+cos(a)*dist,ty=Y+sin(a)*dist;
-      const shoot=E(f,t+7+q*.5,t+12+q*.5);
-      twig(X,Y,tx,ty,2.7,shoot,sign*4);
-      const size=.53+rand()*.86,color=["#374e32","#678346","#9baf58","#4a6b45","#b5853a"][Math.floor(rand()*5)];
-      place(tx,ty,size*shoot,a+sin(f*.092+n+q)*.23,()=>{
-       leaf(color);
-       if(q===0&&n%4===1){
-        for(let l=0;l<5;l++)dot(25+8*cos(l*TAU/5),-6+8*sin(l*TAU/5),6,"#fff0df");
-        dot(25,-6,4,"#e8a24d")
-       }
-      })
-     }
-    }
-   }
+   },bloom)
   }
   for(let i=0;i<10;i++){
    const t=seq(f,771+i*1.6,832+i*.6),a=i*2.39;
    place(75+((i*437)%1720)+83*sin(a+t*3),-48+t*1168,.55+.34*sin(a),a+t*5,()=>leaf(i%2?"#6f873e":"#ae9338"),.58*sin(t*Math.PI))
   }
   for(const [n,X,Y,reveal] of tags){
-   const t=out(f,reveal,reveal+7),v=1-E(f,819+n%6,827+n%6);
-   place(X,Y+10*(1-t),.9+.1*t,0,()=>{
-    c.font="600 25px 'Segoe UI', Arial";const w=Math.min(199,c.measureText(genealogy[n]).width);
-    block(-8,-22,w+32,44,"#f8ebd9",17);
-    dot(0,0,5,"#b55c18");
-    fitted(genealogy[n],14,-2,199,25,"#402d23",600,"left")
-   },t*v)
+   const t=out(f,reveal,reveal+7);
+   const offset=1-t;
+   place(X+(n%3===1?18*offset:0),Y+(n%3===0?16:-8)*offset,.9+.1*t,0,()=>{
+    dot(0,0,6,"#dd821d");
+    fitted(genealogy[n],12,-1,155,27,"#372521",600,"left")
+   },t)
   }
-  place(sx,sy,seed*(1-.26*travel),0,()=>{
-   block(-146,-40,292,80,"#f8ebd9",40);dot(-103,0,10,"#d98203");
-   fitted(campaign?client.brand:studio?"AIS":"Проект",12,0,191,42,"#462f22",600)
-  },seed*(1-E(f,818,831)));
- },1-end)
+  place(149,956,1,-.65,()=>{
+   fitted(campaign?client.brand:studio?"AIS":"Проект",0,0,152,42,"#fff1db",800)
+  },E(f,bud,bud+4));
+ });
+ if(end>0){
+  c.save();c.beginPath();c.rect(1920*(1-end),0,1920,1080);c.clip();
+  c.translate(1920*(1-end),0);finish(f,true);c.restore()
+ }
 }
 function bouquet(seed,back){
  const rand=random(seed);
@@ -972,7 +995,7 @@ function finish(f,backgroundOnly=false){
     c.strokeStyle="white";c.beginPath();c.arc(0,-37,43,-1.47,Math.PI*1.12*a-1.47);c.stroke();c.restore()
    }
   },a);
-  const letters=Array.from(client.brand);
+  const letters=AISStage.letters(client.brand);
   const title=letters.slice(0,Math.ceil(letters.length*seq(frame,935,955))).join("");
   if(title)place(960,644+40*(1-out(frame,937,947)),1,0,()=>fitted(title,0,0,1150,72,"white",700),E(frame,936,945));
   if(campaign&&client.host)place(960,728,1,0,()=>fitted(client.host,0,0,1170,36,ink),E(frame,942,955));

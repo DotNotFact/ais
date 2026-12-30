@@ -106,6 +106,16 @@ class Contribution(unittest.TestCase):
             with self.assertRaises(c.Refusal):
                 self.go("push","17")
 
+    def test_equivalent_working_directory_spelling(self):
+        # Windows runner TEMP can use a short 8.3 name. Model an equivalent
+        # spelling on every platform without requiring 8.3 support on the disk.
+        parent = Path.cwd()
+        (parent / "nested").mkdir()
+        with patch.object(Path, "cwd", return_value=parent / "nested" / ".."):
+            self.assertEqual(c.safe_path("первый файл.md"), "первый файл.md")
+            with self.assertRaises(c.Refusal):
+                c.safe_path("../первый файл.md")
+
     def test_single_file_checkpoint(self):
         self.go("checkpoint","17","-m","Первый шаг","--push","--","первый файл.md")
         self.assertIn(("git","--literal-pathspecs","add","--","первый файл.md"),self.calls)
@@ -159,6 +169,31 @@ class Contribution(unittest.TestCase):
                          "--body","Closes #17\n\n## Проверки и ограничения\n\ntests passed"))
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             c.parse(["merge","17"])
+
+
+class GitDiagnostic(unittest.TestCase):
+    def test_errors_distinguish_local_shell_and_login_without_leaking_details(self):
+        for command, message, expected in [
+            (("git", "push"), "NtCreateDirectoryObject 0xC0000022: Authentication failed", "sh.exe"),
+            (("gh", "api"), "Requires authentication (HTTP 401)", "gh auth status"),
+            (("git", "push"), "rejected (non-fast-forward)", "fetch"),
+            (("gh", "api"), "forbidden (HTTP 403)", "403"),
+            (("git", "push"), "other error", "состояние ветки"),
+        ]:
+            with self.subTest(message=message):
+                result = c.subprocess.CompletedProcess(command, 1, "", message+" PRIVATE_VALUE")
+                with patch.object(c.subprocess, "run", return_value=result), self.assertRaises(c.Refusal) as failure:
+                    c.run(*command)
+                self.assertIn(expected, str(failure.exception))
+                self.assertNotIn("PRIVATE_VALUE", str(failure.exception))
+
+    def test_timeout_does_not_repeat_or_echo_arguments(self):
+        timeout = c.subprocess.TimeoutExpired(["gh", "issue", "PRIVATE_VALUE"], 180)
+        with patch.object(c.subprocess, "run", side_effect=timeout) as invoke:
+            with self.assertRaises(c.Refusal) as failure:
+                c.run("gh", "issue", "PRIVATE_VALUE")
+            invoke.assert_called_once()
+            self.assertNotIn("PRIVATE_VALUE", str(failure.exception))
 
 
 if __name__ == "__main__":

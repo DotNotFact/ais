@@ -1,11 +1,19 @@
 // Original score, no samples. Beat times come from the same clock as the animation.
 import {sound as effects} from "./sound.mjs";
 const TAU=Math.PI*2, sin=Math.sin;
+// Offline instrumental review. Keep the same edit clock as the voice take.
+export function motionScore(board,direction){
+ const keyboard=AISStage.keyboard(board,true).slice();
+ for(const f of [42,47,52,58,66,76,90,96,103,115,162,171,175,179,721,725,729,733,737,746]){
+  keyboard.push({frame:board.outputFrame?.[f]??f,kind:f===103||f===746?"press":"type"});
+ }
+ return soundtrack({...direction.project,shots:direction.scenes,keyboard,motion:true},direction);
+}
 export function soundtrack(plan,brief){
  const sr=48000,frames=plan.frames,seconds=frames/plan.fps;
  const beat=60/brief.audio.bpm,start=brief.audio.offset/plan.fps;
  const n=Math.round(sr*seconds),mix=new Float32Array(n);
- const wav=effects(plan);
+ const wav=effects(plan,!!plan.motion);
  const frequency=pitch=>440*2**((pitch-69)/12);
  let seed=33979;
  function voice(time,duration,pitch,gain,kind,attack=.012){
@@ -41,7 +49,14 @@ export function soundtrack(plan,brief){
   });
   const rhythm=b===15?[0]:lift?[0,1.75,2.5]:[0,2];
   for(const a of rhythm)voice(time+a*beat,.74,root,.142,"bass",.023);
-  if(b>0&&b<15)for(const a of lift?[0,1,2,3]:[0,2])voice(time+a*beat,.32,30,.19,"kick",.007);
+  if(plan.motion){
+   for(const a of (b===14?[0,2]:[0,1,2,3])){
+    const at=time+a*beat;
+    voice(at,.36,30,a%2?.185:.29,"kick",.003);
+    if(a%2)voice(at,.115,0,.33,"air",.002);
+    voice(at+beat*.5,.063,0,.14,"air",.002);
+   }
+  }else if(b>0&&b<15)for(const a of lift?[0,1,2,3]:[0,2])voice(time+a*beat,.32,30,.19,"kick",.007);
   if(lift)for(const a of [1,3])voice(time+a*beat,.18,0,.114,"air");
   const notes=b===15?[74]:motif[b%4], offsets=[0,.75,1.5,2.75];
   notes.forEach((pitch,j)=>{
@@ -59,7 +74,7 @@ export function soundtrack(plan,brief){
  let filtered=0;
  for(let i=0;i<n;i++){
   filtered+=.12*(wav.readInt16LE(44+2*i)/32768-filtered);
-  const x=mix[i]+.18*filtered;
+  const x=mix[i]+(plan.motion?1.18*wav.readInt16LE(44+2*i)/32768:.18*filtered);
   const fade=Math.min(1,i/(.06*sr),(n-i)/(.84*sr));
   wav.writeInt16LE(Math.round(32767*Math.tanh(x*1.56)*fade),44+2*i)
  }

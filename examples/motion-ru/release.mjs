@@ -4,6 +4,7 @@ import {dirname,join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {issues,plan} from "./brief.mjs";
+import {failures,repairTasks} from "./performance.mjs";
 import {validate} from "./contract.mjs";
 import {checkSung,checkVoice} from "./audio-check.mjs";
 
@@ -25,6 +26,7 @@ export function geometryErrors(rows,expected){
  if(!Array.isArray(rows)||rows.length!==expected.project.frames)return ["incomplete frame coverage"];
  const bad=[];
  for(const page of expected.pages){
+  bad.push(...failures(rows,page));
   for(const [id,spec] of Object.entries(page.motion??{})){
    let first,moved=false;
    for(let f=spec.from;f<spec.to;f++){
@@ -160,10 +162,10 @@ export async function publish(dir,config,compile){
  const candidate=join(dir,"reviewed.mp4");
  copyFileSync(preview,candidate,constants.COPYFILE_EXCL);
  if(await digest(candidate)!==proof.previewSha256)throw Error("Preview changed");
- const run=(name)=>execFileSync(process.execPath,[fileURLToPath(new URL(name,import.meta.url)),candidate,JSON.stringify(name==="verify.mjs"?props.direction.scenes.map(s=>s.cue.frame):props.board.outputFrame??[])],
+ const run=(name,...args)=>execFileSync(process.execPath,[fileURLToPath(new URL(name,import.meta.url)),candidate,JSON.stringify(name==="verify.mjs"?props.direction.scenes.map(s=>s.cue.frame):props.board.outputFrame??[]),...args],
    {encoding:"utf8",windowsHide:true,timeout:90000});
  writeFileSync(join(dir,"measurements.log"),run("verify.mjs"));
- if(props.client.reference)writeFileSync(join(dir,"actions.json"),run("inspect-actions.mjs"));
+ writeFileSync(join(dir,"actions.json"),run("inspect-actions.mjs",props.client.reference?"reference":"campaign"));
  writeFileSync(join(dir,"release.json"),JSON.stringify({...proof,source},null,2),{flag:"wx"});
  renameSync(candidate,join(dir,"final.mp4"));
 }
@@ -171,5 +173,6 @@ export async function saveGeometry(dir,expected,collector){
  const rows=collector.report(),errors=geometryErrors(rows,expected);
  const previewSha256=await digest(join(dir,"preview.mp4"));
  writeFileSync(join(dir,"geometry.json"),JSON.stringify({revision:expected.revision,previewSha256,rows}));
- writeFileSync(join(dir,"review-status.json"),JSON.stringify({status:errors.length?"REWORK":"UNREVIEWED",previewSha256,errors},null,2));
+ const tasks=rows.length===expected.project.frames?repairTasks(expected,rows):[];
+ writeFileSync(join(dir,"review-status.json"),JSON.stringify({status:errors.length?"REWORK":"UNREVIEWED",previewSha256,errors,tasks},null,2));
 }

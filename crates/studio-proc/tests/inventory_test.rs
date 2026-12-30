@@ -12,7 +12,7 @@ use common::{sleeper_spec, temp_dir, test_config};
 
 #[test]
 fn list_processes_sees_real_spawned_child() {
-    // Ребёнок теста (cmd/ping) виден в живом выводе Win32_Process по своему PID —
+    // Ребёнок теста (cmd/PowerShell) виден в живом выводе Win32_Process по своему PID —
     // доказательство, что путь Get-CimInstance→CSV→ProcInfo работает на реальных данных.
     let dir = temp_dir("inventory-child");
     let cfg = test_config(&dir);
@@ -26,7 +26,7 @@ fn list_processes_sees_real_spawned_child() {
         .unwrap_or_else(|| panic!("ребёнок {} не найден в Win32_Process", child.pid()));
     assert_eq!(mine.name.to_lowercase(), "cmd.exe", "имя: {}", mine.name);
     assert!(
-        mine.command_line.to_lowercase().contains("ping"),
+        mine.command_line.to_lowercase().contains("start-sleep"),
         "командная строка: {}",
         mine.command_line
     );
@@ -35,7 +35,7 @@ fn list_processes_sees_real_spawned_child() {
 
 #[test]
 fn studio_processes_filters_by_roles_and_excludes_self() {
-    // Паритет Procs.cs:26–28: нераспознанные процессы (наш cmd/ping) и СВОЙ процесс
+    // Паритет Procs.cs:26–28: нераспознанные процессы (наш cmd/PowerShell) и СВОЙ процесс
     // в список студии не попадают; список сортируется по роли.
     let dir = temp_dir("studio-list");
     let cfg = test_config(&dir);
@@ -44,7 +44,7 @@ fn studio_processes_filters_by_roles_and_excludes_self() {
     let studio = studio_proc::studio_processes(&cfg).expect("список студии");
     assert!(
         studio.iter().all(|p| p.pid != child.pid()),
-        "cmd/ping — не роль студии (Procs.cs:53–71)"
+        "cmd/PowerShell — не роль студии (Procs.cs:53–71)"
     );
     assert!(
         studio.iter().all(|p| p.pid != std::process::id()),

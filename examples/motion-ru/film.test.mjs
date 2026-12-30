@@ -6,6 +6,25 @@ import {readFileSync} from "node:fs";
 import {jobs} from "./jobs.mjs";
 import {plan as makeBrief} from "./brief.mjs";
 import {synchronize} from "./beat-clock.mjs";
+test("local instrumental follows the edit without replacing an explicit song by default",async()=>{
+ const {prepare}=await import("./film.mjs");
+ const {motionScore}=await import("./score.mjs");
+ const config={topic:"AIS",brief:"+ais-local"};
+ assert.equal((await prepare(config)).direction.audio.track,"song.wav");
+ const {board,direction}=await prepare({...config,instrumental:true});
+ assert.equal(direction.audio.track,"score.wav");
+ const wav=motionScore(board,direction);
+ assert.equal(wav.length,44+48000*2*board.frames/board.fps);
+ const attack=frame=>{
+  let energy=0;
+  for(let i=0;i<240;i++){
+   const offset=44+2*(frame*1600+i);
+   energy+=Math.abs(wav.readInt16LE(offset)-wav.readInt16LE(offset-2));
+  }
+  return energy;
+ };
+ for(const f of [42,47,52])assert.ok(attack(f)>attack(f-1)*2);
+});
 test("every scene has distinct controlled motion and recipe scores fail closed",async()=>{
  const staging={...AISStage.score()};
  const modes=AISStage.ids.map(style=>AISStage.direct(AISStage.score(style)));
@@ -206,6 +225,30 @@ test("orbit staggers both waves and leaves room around the button",()=>{
  assert.ok(peak[0]>=469&&peak[0]<=472);
  assert.ok(tracks.spread.at(-1)[1]<3);
 });
+test("story fan brakes after opening and accelerates away from the button",()=>{
+ const {tracks}=JSON.parse(readFileSync(new URL("./direction.json",import.meta.url))).scenes.find(s=>s.id==="prompt");
+ const angles=new Map(tracks.spin);
+ const speed=(a,b)=>(angles.get(b)-angles.get(a))*180/Math.PI/(b-a);
+ assert.ok(speed(440,444)>9,"opening undershoots the 10–13 degree turn");
+ assert.ok(speed(455,464)>2&&speed(455,464)<4,"posters keep racing during the reading hold");
+ assert.ok(speed(475,479)<-8,"release needs a distinct reverse impulse");
+});
+test("submit turns ahead of the posters and remains visible through frame 480",()=>{
+ const camera=t=>AISStage.camera("story",t,1,0);
+ for(const [t,degrees] of [[435,12],[440,130],[444,215],[450,280],[467,360]])
+  assert.ok(Math.abs(camera(t).turn*360-degrees)<18,"arrow at "+t);
+ const y=t=>540-650*camera(t).lift;
+ assert.ok(y(480)>80&&y(480)<180&&y(484)<0);
+ assert.ok(y(485)>-55&&y(485)<0,"the upper edge should clip the disk");
+ assert.equal(camera(485).submitAlpha,1);
+ assert.equal(camera(490).submitAlpha,0);
+});
+test("the editor dips on the first beat and comes back before the error",()=>{
+ const {tracks}=JSON.parse(readFileSync(new URL("./direction.json",import.meta.url))).scenes.find(s=>s.id==="check");
+ const center=new Map(tracks.sheetY);
+ assert.ok(center.get(563)-center.get(555)>=80,"no visible downward beat");
+ assert.ok(Math.abs(center.get(581)-center.get(555))<=10,"editor did not settle");
+});
 test("repair completes before success, then progress builds a single cube",()=>{
  const at=f=>AISStage.repair(f,["abc null","abc file"]);
  assert.equal(at(548).text,"abc null");
@@ -300,5 +343,22 @@ test("title fragments land on the moving first row and then clear it",()=>{
     assert.ok(a.move<=b.move&&a.scale>=b.scale&&b.scale>0)
    }
   }
+ }
+});
+import {boundary} from "./boundary.mjs";
+test("boundary probe distinguishes a persistent cut from a one-frame flash",()=>{
+ const pixels=new Uint8Array(100*12).fill(20);
+ pixels.fill(200,600);
+ assert.deepEqual(boundary(pixels,100,6),{max:180,flash:0,at:null,blank:null});
+ pixels.fill(230,500,505);
+ pixels.fill(20,700,705);
+ assert.equal(boundary(pixels,100,6).blank,6);
+ for(const f of [3,5,6,7,9]){
+  pixels.fill(20);
+  pixels.fill(200,f*100,f*100+15);
+  const result=boundary(pixels,100,6);
+  assert.equal(result.at,f);
+  assert.equal(result.flash,.15);
+  assert.ok(result.max<52);
  }
 });

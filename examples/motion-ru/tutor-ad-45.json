@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "request_id": "tutor-reschedule-45",
+  "nickname": "english-lab",
+  "mode": "faceless",
+  "brief": {
+    "goal": "Дать ученику A2–B1 возможность самому перенести встречу по-английски и пригласить на пробную беседу",
+    "audience": "Русскоязычные взрослые A2–B1",
+    "languages": ["ru", "en"],
+    "opening": {
+      "A": "В четверг два созвона одновременно. Как перенести один?",
+      "B": "Встреча в четверг не подходит. Как вежливо предложить пятницу?"
+    },
+    "phrase": "Could we move our call to Friday?",
+    "translation": "Можем перенести наш созвон на пятницу?",
+    "call_to_action": "Хотите потренироваться? Напишите «созвон» репетитору.",
+    "timing_sec": {
+      "opening": [0, 7],
+      "phrase": [7, 19],
+      "translation_and_pause": [19, 38],
+      "call_to_action": [38, 45]
+    },
+    "visuals": "Показать наложение двух встреч. Выделить просьбу, перетащить карточку с четверга на пятницу. После перевода убрать подсказку и предложить понедельник. Дать время ответить и показать пример.",
+    "narration": "Чтение вопроса и фразы, перевод, самостоятельный ответ ученика, затем контрольная фраза и приглашение.",
+    "music": "none"
+  },
+  "assets": [],
+  "consent": {"face": false, "body": false, "voice": false, "scope": "Только два закрытых монтажных плана. Публикация не разрешена."},
+  "outputs": [
+    {"variant":"A","aspect_ratio":"9:16","resolution":"1080x1920","duration_sec":45,"subtitles":true},
+    {"variant":"B","aspect_ratio":"9:16","resolution":"1080x1920","duration_sec":45,"subtitles":true}
+  ],
+  "limits": {"max_variants":2,"max_gpu_minutes":0,"allow_paid":false}
+}

@@ -1,10 +1,9 @@
 // Offline comparison of the actual painter. No providers, assets or queue writes.
 import {prepare} from "./film.mjs";
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
-import {execFileSync} from "node:child_process";
+import {readAudit,galleryImage} from "./chromium-report.mjs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {pathToFileURL} from "node:url";
 const fixture={product:"Ваша библиотека",labels:["Книги","Главы","Пауза","Темп","Поиск","Звук"],cta:"Слушать"};
 const variants=[];
 for(const id of AISStage.ids){
@@ -61,11 +60,9 @@ try{
  const src=["geometry.js","staging.js","scenes.js"].map(p=>readFileSync(new URL(p,import.meta.url),"utf8")).join("\n");
  writeFileSync(path,"<pre></pre><script>"+src+"\ntry{document.querySelector('pre').textContent=JSON.stringify(("+
   compare.toString()+")("+JSON.stringify(variants).replaceAll("<","\\u003c")+"))}catch(e){document.querySelector('pre').textContent=JSON.stringify({error:e.message})}</script>");
- const chrome=process.env.AIS_CHROME||join(process.env.ProgramFiles,"Google/Chrome/Application/chrome.exe");
- const dom=execFileSync(chrome,["--headless","--disable-background-networking","--disable-sync","--no-first-run",
-  "--user-data-dir="+join(tmp,"profile"),"--dump-dom",pathToFileURL(path).href],{windowsHide:true,encoding:"utf8",maxBuffer:16000000,timeout:60000,stdio:["ignore","pipe","pipe"]});
- const report=JSON.parse(dom.match(/<pre>(.*?)<\/pre>/s)[1]);
+ const {report}=readAudit(tmp,path,60000);
  if(report.error)throw Error(report.error);
+ const image=galleryImage(report,variants.map(v=>v.id));
  console.log(report.results);
- if(process.argv[2])writeFileSync(process.argv[2],Buffer.from(report.image,"base64"),{flag:"wx"});
+ if(process.argv[2])writeFileSync(process.argv[2],image,{flag:"wx"});
 }finally{rmSync(tmp,{recursive:true,force:true,maxRetries:4})}

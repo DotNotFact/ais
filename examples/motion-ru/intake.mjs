@@ -4,6 +4,7 @@ import {get} from "node:https";
 import {isIP,BlockList} from "node:net";
 import {load} from "cheerio";
 import {createHash} from "node:crypto";
+import {expandRoles,explicitBrief} from "./patterns.mjs";
 
 const denied=new BlockList();
 for(const cidr of ["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.88.99.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/3"]){
@@ -63,6 +64,7 @@ export async function planFilm({topic,brief},read=page){
   const raw=brief.trim().slice(7).trim();
   let recipe;
   try{recipe=JSON.parse(raw)}catch{throw Error("recipe: ожидается один объект JSON")}
+  recipe=expandRoles(recipe);
   if(!recipe||!["cta,labels,product","cta,labels,product,stage","cta,labels,product,staging"].includes(Object.keys(recipe).sort().join(",")))
    throw Error("recipe: только product, labels, cta, stage или staging");
   if("stage" in recipe&&(typeof recipe.stage!=="string"||!AISStage.ids.includes(recipe.stage)))
@@ -91,6 +93,18 @@ export async function planFilm({topic,brief},read=page){
   if(!web.product&&!content.length)throw Error("Не найден заголовок. Добавьте описание после ссылки");
  }
  if(!content.length&&!web.product)throw Error("Нужно сообщение или ссылка");
+ // Expand the compact form only after URL and audio directives have been read.
+ if(!host&&content.length===1){
+  const compact=explicitBrief(content[0]);
+  if(compact){
+   const {product:title,labels:items,cta:call}=compact;
+   if(items.length!==6||items.some(x=>!x||x.length>12)||new Set(items.map(x=>x.toLowerCase())).size!==6)
+    throw Error("Для короткого брифа нужны шесть разных подписей до 12 знаков через запятую");
+   if(title.trim().length>33||call.length>22)
+    throw Error("Для короткого брифа сократите заголовок до 33 знаков и призыв до 22");
+   content.splice(0,1,title,items.join("|"),call);
+  }
+ }
  const brand=fit(web.brand||clean(topic).split(/[\\/]/).at(-1),19);
  const product=fit(content[0]||web.product,33);
  const labels=(content[1]?.split("|")||web.labels||[]).map(t=>fit(t,18)).filter(Boolean).slice(0,6);

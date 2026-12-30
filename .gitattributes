@@ -13,3 +13,5 @@
 *.sh   text eol=lf
 .githooks/* text eol=lf
 *.bat  text eol=crlf
+# Bundled skill examples, not Studio application code.
+.agents/skills/diagram-design/assets/example-*.html linguist-vendored

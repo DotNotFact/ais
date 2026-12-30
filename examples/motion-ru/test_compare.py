@@ -1,4 +1,8 @@
 import unittest
+import tempfile
+from pathlib import Path
+
+import compare
 
 import numpy as np
 
@@ -88,6 +92,43 @@ class MotionTest(unittest.TestCase):
         self.assertEqual(now["status"], "REWORK")
         self.assertEqual(now["scenes"][0]["regressions"], ["ритм"])
 
+    def test_short_regression_hidden_by_scene_average(self):
+        before = measure(self.x, self.x, self.scenes, 0)
+        now = measure(self.x, self.x, self.scenes, 0)
+        # A burst in the middle of an otherwise improved scene.
+        for row in before["frames"]:
+            row[3] = .04
+        before["scenes"][0]["drift"] = .04
+        for row in now["frames"][21:30]:
+            row[3] = .2
+        now["scenes"][0]["drift"] = .03
+        guard_versions(now, before)
+        self.assertEqual(now["status"], "REWORK")
+        self.assertEqual(now["scenes"][0]["localRegression"],
+                         dict(start=21, end=30, drift=.2, previous=.04))
+        guard_versions(now, now)
+        self.assertNotIn("localRegression", now["scenes"][0])
+
+    def test_local_guard_respects_limit_and_margin(self):
+        for old, new in [(.04, .055), (.06, .065), (.09, .08)]:
+            with self.subTest(old=old, new=new):
+                before = measure(self.x, self.x, self.scenes, 0)
+                now = measure(self.x, self.x, self.scenes, 0)
+                for report, drift in [(before, old), (now, new)]:
+                    for row in report["frames"][-9:]:
+                        row[3] = drift
+                guard_versions(now, before)
+                self.assertEqual(now["scenes"][0]["regressions"], [])
+
+    def test_local_guard_never_combines_two_cuts(self):
+        cuts = [dict(id="a", start=0, end=30), dict(id="b", start=30, end=60)]
+        before = measure(self.x, self.x, cuts, 0)
+        now = measure(self.x, self.x, cuts, 0)
+        for row in now["frames"][26:34]:
+            row[3] = .1
+        guard_versions(now, before)
+        self.assertEqual(now["status"], "VISUAL_REVIEW")
+
     def test_matching_version_and_different_cuts(self):
         before = measure(self.x, self.x, self.scenes, 0)
         now = measure(self.x, self.x, self.scenes, 0)
@@ -97,3 +138,41 @@ class MotionTest(unittest.TestCase):
         before["scenes"][0]["end"] -= 1
         with self.assertRaises(ValueError):
             guard_versions(now, before)
+
+    def test_measure_preserves_unrounded_drift(self):
+        film = np.roll(self.x, 3, axis=0)
+        scene = measure(self.x, film, self.scenes, 0)["scenes"][0]
+        a, b = compare.features(self.x)[2], compare.features(film)[2]
+        expected = float(np.linalg.norm(a-b, axis=-1).mean(axis=(1, 2)).mean())
+        self.assertNotEqual(expected, round(expected, 4))
+        self.assertEqual(scene["driftRaw"], expected)
+        self.assertEqual(scene["drift"], round(expected, 4))
+
+    def test_exact_drift_catches_regression_hidden_by_rounding(self):
+        before = measure(self.x, self.x, self.scenes, 0)
+        now = measure(self.x, self.x, self.scenes, 0)
+        for report, drift in [(before, .040001), (now, .045049)]:
+            report["scenes"][0].update(drift=round(drift, 4), driftRaw=drift)
+        guard_versions(now, before)
+        self.assertEqual(now["status"], "REWORK")
+        self.assertEqual(now["scenes"][0]["regressions"], ["направление"])
+
+    def test_baseline_must_have_distinct_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = [Path(tmp)/name for name in ("source", "preview", "old")]
+            for path, data in zip(files, (b"source", b"preview", b"old")):
+                path.write_bytes(data)
+            hashes = compare.input_hashes(*files)
+            self.assertEqual(len(set(hashes.values())), 3)
+            for original in files[:2]:
+                files[2].write_bytes(original.read_bytes())
+                with self.assertRaises(ValueError):
+                    compare.input_hashes(*files)
+
+    def test_reports_require_matching_inputs(self):
+        for key in ("referenceSha256", "directionSha256", "crop", "skip", "fps"):
+            before = measure(self.x, self.x, self.scenes, 0)
+            now = measure(self.x, self.x, self.scenes, 0)
+            before[key] = "different"
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                guard_versions(now, before)

@@ -78,3 +78,10 @@ pnpm-debug.log*
 Thumbs.db
 .vs/
 .idea/
+
+# Portable user storage. Keep manifests, examples and test fixtures tracked.
+/models/
+/library/
+/cache/
+/private/
+/renders/

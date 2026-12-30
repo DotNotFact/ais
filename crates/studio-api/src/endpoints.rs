@@ -1330,6 +1330,21 @@ fn handle_run(f: &ReadFacade, guard: &Guard, req: &Request) -> Result<Response, 
                 &json!({ "error": err.to_string(), "id": Value::Null, "group": Value::Null }),
             ))
         }
+        Err(ApiError::Queue(
+            err @ (studio_queue::QueueError::RequestConflict
+            | studio_queue::QueueError::InvalidRequestId),
+        )) => {
+            guard.record("http", "dashboard", "run", &audit_args, "refused");
+            let code = if matches!(err, studio_queue::QueueError::RequestConflict) {
+                409
+            } else {
+                400
+            };
+            Ok(Response::json(
+                code,
+                &json!({"error":err.to_string(),"id":Value::Null,"group":Value::Null}),
+            ))
+        }
         Err(ApiError::Queue(err)) => Err(HttpError::Internal(format!("очередь: {err}"))),
         Err(ApiError::Settings(err)) => Err(HttpError::Internal(format!("настройки: {err}"))),
         Err(ApiError::Review(err)) => Err(HttpError::Internal(format!("сравнение: {err}"))),

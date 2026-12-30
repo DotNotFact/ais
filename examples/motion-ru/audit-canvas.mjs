@@ -4,10 +4,9 @@ import {geometryErrors} from "./release.mjs";
 import {inspect,samples} from "./inspect-actions.mjs";
 import {treeProbe,crossings} from "./tree-audit.mjs";
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
-import {execFileSync} from "node:child_process";
+import {readAudit,frameBytes} from "./chromium-report.mjs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {pathToFileURL} from "node:url";
 const mode=process.argv[2],demo=["--recipe","--direct","--result"].includes(mode);
 const fixture={product:"От идеи до премьеры",labels:["Кадры","Текст","Цвет","Звук","Голос","Рендер"],cta:"Создать ролик"};
 const brief=mode==="--recipe"?"+recipe\n"+JSON.stringify(fixture):[fixture.product,fixture.labels.join("|"),fixture.cta].join("\n");
@@ -62,7 +61,7 @@ try{
   for(const a of r.issues)x.first[a.kind]??={f,text:a.text};
  }
  const invalid=(${geometryErrors.toString()})(rows,{project:direction.project,pages:direction.scenes});
- const actions=(${inspect.toString()})(rgb);
+ const actions=(${inspect.toString()})(rgb,client.reference?"reference":"campaign");
  // 80 arm segments + trunk + 4 fork joints + 15 limbs + 30 shoots.
  if(branches.length!==130)invalid.push("tree/skeleton/"+branches.length);
  const collisions=(${crossings.toString()})(branches);
@@ -89,16 +88,16 @@ try{
   const first=replay.findIndex((v,i)=>v!==treePixels[i]);
   invalid.push("tree/seek/799/"+first+"/"+treePixels[first]+"/"+replay[first])
  }
- if(client.reference)for(const id of actions.missing)invalid.push("action/"+id+"/"+actions.signals[id]);
+ for(const id of actions.missing)invalid.push("action/"+id+"/"+actions.signals[id]);
  output.textContent=JSON.stringify(invalid.length?{...results,error:invalid.slice(0,10)}:results);
  if(opening.length)document.body.appendChild(document.createElement("code")).textContent=opening.join("");
  }catch(e){output.textContent=JSON.stringify({error:e.message})}
  </script>`);
- const chrome=process.env.AIS_CHROME||join(process.env.ProgramFiles,"Google/Chrome/Application/chrome.exe");
- const dom=execFileSync(chrome,["--headless","--disable-background-networking","--disable-sync","--no-first-run",
-  "--user-data-dir="+join(folder,"profile"),"--dump-dom",pathToFileURL(html).href],{windowsHide:true,encoding:"utf8",maxBuffer:16000000,timeout:120000,stdio:["ignore","pipe","pipe"]});
- if(process.argv[3])writeFileSync(process.argv[3],Buffer.from(dom.match(/<code>(.*?)<\/code>/s)[1],"base64"),{flag:"wx"});
- const report=JSON.parse(dom.match(/<pre>(.*?)<\/pre>/s)?.[1]??"null");
+ const {dom,report}=readAudit(folder,html,120000);
+ if(process.argv[3]&&(!report.error||Array.isArray(report.error))){
+  const frames=process.argv[4]==="--full"?props.board.frames:props.direction.scenes[1].end;
+  writeFileSync(process.argv[3],frameBytes(dom,frames),{flag:"wx"});
+ }
  console.log(JSON.stringify(report,null,2));
  if(!report||report.error||Object.values(report).reduce((n,x)=>n+x.frames,0)!==props.board.frames||
   Object.values(report).some(x=>!x.labels||x.failures))process.exitCode=1;

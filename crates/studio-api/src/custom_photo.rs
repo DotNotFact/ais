@@ -40,9 +40,20 @@ fn cache_lock() -> std::sync::MutexGuard<'static, HashMap<VerifyKey, String>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+// На Windows persist_noclobber вызывает Win32 напрямую. У длинного профиля
+// оба пути должны быть в расширенном формате. Имя файла не разрешаем как ссылку.
+fn publish_path(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+        return Ok(dir.canonicalize()?.join(name));
+    }
+    Ok(path.to_owned())
+}
+
 /// Публикуем без перезаписи чужого файла и без второй копии весов.
 fn publish_new(temp: tempfile::TempPath, dest: &Path) -> Result<()> {
-    temp.persist_noclobber(dest).map_err(|e| Error::Io(e.error))
+    temp.persist_noclobber(publish_path(dest)?)
+        .map_err(|e| Error::Io(e.error))
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -452,7 +463,7 @@ fn publish(s: &Settings, pair: &Pair, source: &Path, text: &str) -> Result<()> {
         check_path(s, &partial)?;
         fs::create_dir_all(s.data_dir().join("partial"))?;
         write_new(&partial, File::open(source)?)?;
-        let partial = tempfile::TempPath::try_from_path(partial)?;
+        let partial = tempfile::TempPath::try_from_path(publish_path(&partial)?)?;
         if checkpoint::inspect(&mut File::open(&partial)?)? != pair.model {
             return Err(Error::Bad(
                 "Модель менялась при копировании. Повторите импорт.",
@@ -465,7 +476,7 @@ fn publish(s: &Settings, pair: &Pair, source: &Path, text: &str) -> Result<()> {
     if !wf.try_exists()? {
         let tmp = base(s).join(format!("{}.part", nonce()));
         write_new(&tmp, text.as_bytes())?;
-        publish_new(tempfile::TempPath::try_from_path(tmp)?, &wf)?;
+        publish_new(tempfile::TempPath::try_from_path(publish_path(&tmp)?)?, &wf)?;
     }
     graph(s, pair)?;
     Ok(())

@@ -8,6 +8,8 @@
 //! SKIP — только окружение (Ollama и nvidia-smi не запущены, опциональные файлы
 //! отсутствуют): честно «ПРОПУЩЕНО: …», не PASS.
 
+mod external;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -126,6 +128,11 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
         .join("@remotion")
         .join("cli")
         .join("remotion-cli.js");
+    let ci = external::ci_mode(
+        std::env::var("GITHUB_ACTIONS").as_deref().ok(),
+        std::env::var("AIS_SELFTEST_PROFILE").as_deref().ok(),
+        full,
+    );
     for (name, path, optional) in [
         ("Python ComfyUI", settings.comfy_python(), false),
         ("Python озвучки", settings.tts_python(), false),
@@ -160,18 +167,7 @@ pub fn run(settings_path: &Path, full: bool, only: Option<&str>) -> i32 {
         ),
         ("шаблон уроков Remotion", remotion, true),
     ] {
-        let exists = path.exists();
-        let detail = path.display().to_string();
-        push(
-            &mut rows,
-            if exists {
-                Row::ok(name, detail)
-            } else if optional {
-                Row::skip(name, detail)
-            } else {
-                Row::fail(name, detail)
-            },
-        );
+        push(&mut rows, external::check(name, &path, optional, ci));
     }
 
     // ── Секция 2: рецепты (графы, промпты, модели) + плагины ──
