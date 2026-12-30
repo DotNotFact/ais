@@ -129,23 +129,92 @@ def workflow_names(read=read_public):
     return [dict(workflow=n, version=release["info"]["version"]) for n in sorted(set(names))]
 
 
+def _strings(items):
+    return isinstance(items, list) and all(isinstance(s, str) for s in items)
+
+
+def _cached(path, tag):
+    try:
+        data = json.loads(path.read_bytes())
+        stamp = dt.datetime.fromisoformat(data["fetched"])
+        rows = data["candidates"]
+        if (stamp.tzinfo is None or data["tag"] != tag or not isinstance(rows, list) or not rows):
+            raise ValueError("invalid snapshot")
+        if tag == "workflows":
+            if not all(re.fullmatch(r"[\w.-]+", item["workflow"]) for item in rows):
+                raise ValueError("invalid workflow name")
+        else:
+            previous = data.get("previous", [])
+            for item in rows + previous:
+                if (not REPO.fullmatch(item["repo"]) or ".." in item["repo"]
+                        or not _strings(item.get("tags", []))
+                        or not _strings(item.get("licenses", []))
+                        or (item.get("revision") is not None
+                            and not re.fullmatch("[a-f0-9]{40}", item["revision"]))):
+                    raise ValueError("invalid candidate")
+            for item in previous:
+                if not item["revision"] or dt.datetime.fromisoformat(item["seen"]).tzinfo is None:
+                    raise ValueError("invalid history")
+        return data
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
+
+
+def _model_rows(tag, items):
+    rows = []
+    for item in items:
+        if (not REPO.fullmatch(item["id"]) or ".." in item["id"]
+                or item.get("pipeline_tag") != tag):
+            continue
+        tags = item.get("tags", [])
+        sha = item.get("sha")
+        if not _strings(tags) or (sha is not None and not re.fullmatch("[a-f0-9]{40}", sha)):
+            raise ValueError("invalid metadata")
+        rows.append(dict(repo=item["id"], revision=sha, gated=item.get("gated"),
+                         modified=item.get("lastModified"), tags=tags,
+                         licenses=[t[8:] for t in tags if t.startswith("license:")]))
+    return rows
+
+
+def _history(rows, old):
+    """Keep the last distinct pinned revision per repository still in this result."""
+    if not old:
+        return []
+    fresh = {row["repo"]: row["revision"] for row in rows}
+    previous = {}
+    for item in old["candidates"] + old.get("previous", []):
+        repo = item["repo"]
+        if (repo in fresh and item.get("revision") and item["revision"] != fresh[repo]
+                and repo not in previous):
+            previous[repo] = dict(item, seen=item.get("seen", old["fetched"]))
+    return list(previous.values())
+
+
+def matches(row, term="", language="", style="", license_id=""):
+    """Match exact declared tags, never infer rights from a name or popularity."""
+    tags = {tag.casefold() for tag in row.get("tags", [])}
+    licenses = {label.casefold() for label in row.get("licenses", [])}
+    lang, kind = language.casefold(), style.casefold()
+    return (term.casefold() in row["repo"].casefold()
+            and (not lang or lang in tags or f"language:{lang}" in tags)
+            and (not kind or kind in tags or f"style:{kind}" in tags)
+            and (not license_id or license_id.casefold() in licenses))
+
+
 def snapshot(tag, refresh=False, fetch=online, cache=CACHE, workflows=workflow_names):
     if tag != "workflows" and not any(tag in g["tags"] for g in GOALS.values()):
         raise ValueError("unknown tag")
     path = cache / (tag + ".json")
+    old = _cached(path, tag)
     error = None
     if refresh:
         try:
-            rows = workflows() if tag == "workflows" else []
-            for item in (() if tag == "workflows" else fetch(tag)):
-                if not REPO.fullmatch(item["id"]) or item.get("pipeline_tag") != tag:
-                    continue
-                rows.append(dict(repo=item["id"], revision=item.get("sha"), gated=item.get("gated"),
-                                 modified=item.get("lastModified"),
-                                 licenses=[t[8:] for t in item.get("tags", []) if t.startswith("license:")]))
+            rows = workflows() if tag == "workflows" else _model_rows(tag, fetch(tag))
             if not rows:
                 raise ValueError("empty response")
             data = dict(tag=tag, fetched=dt.datetime.now(dt.timezone.utc).isoformat(), candidates=rows)
+            if tag != "workflows":
+                data["previous"] = _history(rows, old)
             cache.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=cache, delete=False, mode="w", encoding="utf8") as f:
                 json.dump(data, f)
@@ -153,15 +222,9 @@ def snapshot(tag, refresh=False, fetch=online, cache=CACHE, workflows=workflow_n
             return dict(data, source="live")
         except Exception as exc:
             error = type(exc).__name__
-    try:
-        data = json.loads(path.read_bytes())
-        key = "workflow" if tag == "workflows" else "repo"
-        if (data.get("tag") != tag or not isinstance(data["candidates"], list)
-                or not all(isinstance(item.get(key), str) for item in data["candidates"])):
-            raise ValueError("wrong cache")
-        return dict(data, source="cache", refresh_error=error)
-    except (OSError, ValueError, AttributeError, KeyError):
-        return dict(tag=tag, source="unavailable", candidates=[], refresh_error=error)
+    if old:
+        return dict(old, source="cache", refresh_error=error)
+    return dict(tag=tag, source="unavailable", candidates=[], refresh_error=error)
 
 
 def main():
@@ -170,6 +233,9 @@ def main():
     parser.add_argument("--templates", type=Path)
     parser.add_argument("--models", type=Path)
     parser.add_argument("--match", default="")
+    parser.add_argument("--language", default="", help="Exact language tag, e.g. ru")
+    parser.add_argument("--style", default="", help="Exact style tag")
+    parser.add_argument("--license", default="", help="Exact declared license id")
     parser.add_argument("--refresh", action="store_true", help="Update public Hugging Face metadata only")
     parser.add_argument("--refresh-workflows", action="store_true", help="Inspect PyPI template wheel names")
     args = parser.parse_args()
@@ -179,7 +245,11 @@ def main():
     if args.models and not args.templates or any(p and not p.is_dir() for p in (args.models, args.templates)):
         parser.error("Проверьте папки. Для --models укажите --templates.")
     term = args.match.casefold()
-    picks, other = local(goals, args.templates, args.models, term)
+    filters = dict(language=args.language, style=args.style, license_id=args.license)
+    filtered = any(filters.values())
+    if filtered and args.refresh_workflows:
+        parser.error("Фильтры метаданных доступны только для моделей.")
+    picks, other = ([], []) if filtered else local(goals, args.templates, args.models, term)
     sources = []
     refresh = args.refresh
     for goal in goals:
@@ -187,15 +257,17 @@ def main():
             block = snapshot(tag, refresh)
             if block.get("refresh_error"):
                 refresh = False
-            block["candidates"] = [c for c in block["candidates"] if term in c["repo"].casefold()]
+            for key in ("candidates", "previous"):
+                block[key] = [c for c in block.get(key, []) if matches(c, term, **filters)]
             sources.append(block)
-    published = snapshot("workflows", args.refresh_workflows)
+    published = (dict(source="not_applicable", candidates=[]) if filtered
+                 else snapshot("workflows", args.refresh_workflows))
     prefixes = tuple(p for g in goals for p in GOALS[g]["prefixes"])
     published["candidates"] = [c for c in published["candidates"]
                                if c["workflow"].startswith(prefixes) and term in c["workflow"].casefold()
                                and re.fullmatch(r"[\w.-]+",c["workflow"])
                                and (not args.templates or not (args.templates / (c["workflow"]+".json")).is_file())]
-    report = dict(status="REVIEW_ONLY", goals=goals, shortlist=picks,
+    report = dict(status="REVIEW_ONLY", goals=goals, filters=filters, shortlist=picks,
                   other_template_names=other, recent=sources, published_templates=published)
     sys.stdout.buffer.write((json.dumps(report, ensure_ascii=False, indent=2)+"\n").encode())
     failed = args.refresh and any(s["source"] != "live" for s in sources)
