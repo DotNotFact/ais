@@ -129,6 +129,8 @@ jobs:
       # Selftest порта (секции 0–5): без живых движков — SKIP по отсутствующему
       # окружению допустим, FAIL — нет (как локальный гейт selftest в verify.ps1).
       - name: Selftest
+        env:
+          AIS_SELFTEST_PROFILE: github-hosted
         run: cargo run --release -q -p studio-cli -- selftest
 
       # Задача P1.1 плана восстановления (docs/TODO_PATH.md, 09.12.2026): гейт
