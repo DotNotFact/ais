@@ -10,10 +10,13 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 import stat
+from zipfile import ZipFile
 
 if __package__:
+    from . import package_portable as packaging
     from . import portable_audit as audit
 else:
+    import package_portable as packaging
     import portable_audit as audit
 
 
@@ -179,6 +182,61 @@ class PortableAudit(unittest.TestCase):
                 errors = self.release()
                 self.assertIn("config", {e["code"] for e in errors})
                 self.assertNotIn("do-not-echo", str(errors))
+
+    def test_build_verified_zip_from_explicit_inputs(self):
+        cli = self.put("ais.exe", b"cli")
+        ui = self.put("ais-ui.exe", b"ui")
+        self.put("settings.json", b'{"api_key":"fixture-secret"}')
+        self.put("cache/personal.bin")
+        output = self.root.parent / "ais-win-x64.zip"
+
+        report = packaging.build_package(self.root, output)
+        self.assertEqual(report["sha256"], hashlib.sha256(output.read_bytes()).hexdigest())
+        with ZipFile(output) as package:
+            self.assertCountEqual(
+                package.namelist(), ["ais.exe", "ais-ui.exe", "LICENSE", "OFL.txt", "portable.txt"]
+            )
+            self.assertEqual(package.read("portable.txt"), b"")
+            for source in (cli, ui, *audit.LICENSES.values()):
+                self.assertEqual(package.read(source.name), source.read_bytes())
+
+    def test_bad_build_artifact_fails_without_exposing_zip(self):
+        self.put("ais.exe", b"cli")
+        self.put("ais-ui.exe", b"")
+        output = self.root.parent / "ais-win-x64.zip"
+        proc = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).with_name("package_portable.py")), self.root, output],
+            capture_output=True, timeout=15, check=False,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(b'"code": "content", "path": "ais-ui.exe"', proc.stderr)
+        self.assertFalse(output.exists())
+
+    def test_zip_gate_rejects_bad_archive_using_original_pins(self):
+        self.put("ais.exe", b"cli")
+        self.put("ais-ui.exe", b"ui")
+        output = self.root.parent / "ais-win-x64.zip"
+        report = packaging.build_package(self.root, output)
+        self.manifest.write_text(json.dumps(report["files"]), encoding="utf-8")
+        with ZipFile(output) as package:
+            original = {name: package.read(name) for name in package.namelist()}
+
+        cases = [
+            ({name: data for name, data in original.items() if name != "ais-ui.exe"}, "inventory"),
+            (original | {"settings.json": b'{"api_key":"fixture-secret"}'}, "inventory"),
+            (original | {"ais-ui.exe": b"changed"}, '"digest"'),
+            (original | {"portable.txt": b" "}, '"digest"'),
+        ]
+        for index, (files, error) in enumerate(cases):
+            with self.subTest(error=error, index=index):
+                candidate = self.root.parent / f"candidate-{index}.zip"
+                with ZipFile(candidate, "x") as package:
+                    for name, contents in files.items():
+                        package.writestr(name, contents)
+                extracted = self.root.parent / f"extracted-{index}"
+                extracted.mkdir()
+                with self.assertRaisesRegex(ValueError, error):
+                    packaging.verify_archive(candidate, extracted, self.manifest)
 
 
 if __name__ == "__main__":

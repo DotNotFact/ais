@@ -1,7 +1,4 @@
-# Релиз студии (спящий актив до появления remote): по тегу vX.Y.Z собирает
-# release-бинарники windows-x64 и публикует GitHub Release с exe-файлами.
-# Секреты не нужны (GITHUB_TOKEN выдаёт runner); сторонние actions не используем —
-# релиз создаётся предустановленным gh CLI.
+# Windows x64 release from an existing version tag.
 name: Release
 
 on:
@@ -19,10 +16,13 @@ concurrency:
 jobs:
   release:
     name: build + publish (windows-x64)
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -30,32 +30,25 @@ jobs:
           shared-key: release-windows
 
       - name: Build (release)
-        run: cargo build --release
+        run: cargo build --release --locked
 
-      # ROOT (26.12.2026, docs/decisions.md): чистый старт не создаёт settings.json и
-      # каталоги хранилища — smoke-selftest'у нужен явный профиль с временным AiRoot.
-      - name: Smoke profile (temp AiRoot)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build and verify the portable ZIP
         shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'ais-selftest-root'
-          New-Item -ItemType Directory -Force -Path (Join-Path $root 'data') | Out-Null
-          (@{ AiRoot = $root } | ConvertTo-Json -Compress) |
-            Set-Content -Path 'target\settings.json' -Encoding utf8NoBOM
+        run: python -B tools/package_portable.py target/release "ais-$env:GITHUB_REF_NAME-win-x64.zip"
 
-      - name: Smoke (selftest без движков)
-        run: cargo run --release -q -p studio-cli -- selftest
-
-      - name: Package artifacts
+      - name: Smoke the verified portable ZIP
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\ais.exe dist\ais.exe
-          Copy-Item target\release\ais-ui.exe dist\ais-ui.exe
-          Compress-Archive -Path dist\* -DestinationPath ais-$env:GITHUB_REF_NAME-win-x64.zip -Force
+        env:
+          AIS_SELFTEST_PROFILE: github-hosted
+        run: ./harness/smoke-portable.ps1 -Archive "ais-$env:GITHUB_REF_NAME-win-x64.zip" -TemporaryRoot $env:RUNNER_TEMP
 
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/ais.exe dist/ais-ui.exe ais-$env:GITHUB_REF_NAME-win-x64.zip --title $env:GITHUB_REF_NAME --generate-notes
+          gh release create $env:GITHUB_REF_NAME target/release/ais.exe target/release/ais-ui.exe "ais-$env:GITHUB_REF_NAME-win-x64.zip" --verify-tag --title $env:GITHUB_REF_NAME --generate-notes
