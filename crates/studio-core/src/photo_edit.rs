@@ -2,7 +2,9 @@
 //! Принимает готовый результат очереди. Никакого ввода-вывода или запуска движков.
 use std::{collections::VecDeque, num::NonZeroUsize};
 
+mod detail;
 mod selection;
+pub use detail::{Comparison, Estimate, Method, Plan, Rates};
 pub use selection::{Mode, Selection};
 
 pub type Pixel = [u8; 4];
@@ -11,6 +13,14 @@ pub type Pixel = [u8; 4];
 pub enum EditError {
     #[error("Размеры не совпадают. Используйте маску и результат в размере исходника.")]
     Dimensions,
+    #[error("Выделение пустое. Отметьте область правки.")]
+    Empty,
+    #[error("Для детализации выберите увеличение от двух раз.")]
+    Scale,
+    #[error("Превышен лимит расчёта. Уменьшите выделение или масштаб.")]
+    Budget,
+    #[error("Область уже изменена. Повторите сравнение с новой версией.")]
+    Stale,
     #[error("Изменён пиксель ({x}, {y}) вне маски. Отклоните эту версию.")]
     Outside { x: usize, y: usize },
 }
@@ -172,6 +182,10 @@ impl Photo {
                 *pixel = next;
             }
         }
+        Ok(self.remember(delta))
+    }
+
+    fn remember(&mut self, delta: Vec<(usize, Pixel)>) -> usize {
         let changed = delta.len();
         if changed != 0 {
             if self.history.len() == self.history_limit.get() {
@@ -179,7 +193,7 @@ impl Photo {
             }
             self.history.push_back(delta);
         }
-        Ok(changed)
+        changed
     }
 
     /// Восстанавливает все четыре канала. Возвращает false при пустой истории.
