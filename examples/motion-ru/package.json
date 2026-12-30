@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "node --test tests.mjs film.test.mjs brief.test.mjs geometry.test.mjs director.test.mjs release.test.mjs media-brief.test.mjs network.test.mjs performance.test.mjs speech.test.mjs eval.test.mjs"
+    "test": "node --test chromium-report.test.mjs tests.mjs film.test.mjs brief.test.mjs geometry.test.mjs director.test.mjs release.test.mjs media-brief.test.mjs network.test.mjs performance.test.mjs speech.test.mjs eval.test.mjs"
   },
   "dependencies": {
     "remotion": "4.0.550",
