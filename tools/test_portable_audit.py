@@ -1,0 +1,185 @@
+"""Read-only inventory and portable release acceptance, offline fixtures."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+import stat
+
+if __package__:
+    from . import portable_audit as audit
+else:
+    import portable_audit as audit
+
+
+class PortableAudit(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "Студия 01"
+        self.root.mkdir()
+        self.manifest = self.root.parent / "release.json"
+
+    def put(self, name, data=b"x"):
+        file = self.root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return file
+
+    def audit(self, *args, status=0):
+        proc = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).with_name("portable_audit.py")), *args],
+            capture_output=True, timeout=15, check=False,
+        )
+        self.assertEqual(proc.returncode, status, proc.stderr + proc.stdout)
+        return json.loads(proc.stdout)
+
+    def test_inventory(self):
+        self.put("ComfyUI/models/a.safetensors", b"first")
+        self.put("models/b.gguf", b"first")
+        self.put("models/c.onnx", b"other")
+        self.put("ComfyUI/app.exe")
+        self.put("data/projects.json")
+        self.put("output/a.png")
+        self.put("cache/a.ckpt")
+        self.put("models/odd.xyz")
+
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in self.root.rglob("*")}
+        before = snapshot()
+        plan = self.audit("inventory", self.root, "--destination", self.root.parent)
+        self.assertGreater(plan["destination_free_bytes"], 0)
+        self.audit("inventory", self.root, "--destination", self.root / "missing", status=2)
+        self.assertEqual(snapshot(), before)
+        self.assertGreater(plan["free_bytes"], 0)
+        self.assertEqual(plan["bytes"], dict(weights=15, engines=1, personal=1,
+                                             output=1, temporary=1, unknown=1))
+        self.assertIn("models/odd.xyz", plan["unknown"])
+        self.assertEqual(len(plan["duplicates"]), 1)
+        self.assertEqual(plan["duplicates"][0]["sha256"], hashlib.sha256(b"first").hexdigest())
+        self.assertEqual(len(plan["duplicates"][0]["paths"]), 2)
+        self.assertEqual(len(plan["hardlinks"]), 0)
+        self.assertEqual(len(plan["external_weights"]), 3)
+
+    def test_hardlink_identity(self):
+        st = SimpleNamespace(st_ino=8, st_dev=1, st_size=12)
+        report = {}
+        with patch.object(audit, "files", return_value=[("a.gguf", st), ("b.gguf", st)]):
+            audit.inventory(self.root, report)
+        self.assertEqual(report["hardlinks"], [["a.gguf", "b.gguf"]])
+        self.assertEqual(report["duplicates"], [])
+        self.assertEqual(report["external_weights"], [dict(path="a.gguf", bytes=12)])
+
+    def test_reparse_attribute_ignored_before_descent(self):
+        self.put("loop/hidden.gguf")
+        real = Path.lstat
+
+        def fake(path):
+            if path.name == "loop":
+                return SimpleNamespace(st_mode=stat.S_IFDIR,
+                                       st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            if path.name == "hidden.gguf":
+                self.fail("followed a junction")
+            return real(path)
+
+        report = dict(links=[], errors=[])
+        with patch.object(Path, "lstat", fake):
+            audit.inventory(self.root, report)
+        self.assertEqual(report["links"], ["loop"])
+        self.assertEqual(report["external_weights"], [])
+
+    def test_junction_or_symlink(self):
+        loop = self.root / "loop"
+        if os.name == "nt":
+            created = subprocess.run(
+                ["pwsh", "-NoProfile", "-Command",
+                 "New-Item -ItemType Junction -Path $env:AIS_TEST_LOOP -Target $env:AIS_TEST_BASE -ErrorAction Stop"],
+                env=dict(os.environ, AIS_TEST_LOOP=str(loop), AIS_TEST_BASE=str(self.root)),
+                capture_output=True, timeout=15, check=False,
+            )
+            if created.returncode:
+                self.skipTest("junction creation unavailable")
+        else:
+            loop.symlink_to(self.root, target_is_directory=True)
+        try:
+            self.assertEqual(self.audit("inventory", self.root)["links"], ["loop"])
+            self.audit("inventory", loop, status=2)
+            self.audit("inventory", loop / "loop", status=2)
+        finally:
+            if os.name == "nt":
+                loop.rmdir()
+            else:
+                loop.unlink()
+
+    def package(self):
+        self.put("ais.exe")
+        for name, reference in audit.LICENSES.items():
+            self.put(name, reference.read_bytes())
+        self.put("portable.txt", b"")
+        self.put("settings.json", b'{"Models":"./models"}')
+        self.pin()
+
+    def pin(self):
+        hashes = {p.relative_to(self.root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in self.root.rglob("*") if p.is_file()}
+        self.manifest.write_text(json.dumps(hashes), encoding="utf8")
+
+    def release(self, status=1):
+        return self.audit("release", self.root, self.manifest, status=status)["errors"]
+
+    def test_pinned_license_must_match_source(self):
+        self.package()
+        self.put("OFL.txt", b"unrelated license")
+        self.pin()
+        self.assertIn("license", {e["code"] for e in self.release()})
+
+    def test_changed_after_enumeration(self):
+        model = self.put("a.gguf", b"first")
+        metadata = model.lstat()
+        model.write_bytes(b"second")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            audit.read_file(model, metadata)
+
+    def test_release(self):
+        self.package()
+        self.assertEqual(self.release(0), [])
+        self.put("ais.exe", b"changed")
+        self.put("private/family.jpg")
+        (self.root / "cache").mkdir()
+        self.put("unknown.dll")
+        self.put("README.md")
+        errors = self.release()
+        for code in ("digest", "forbidden", "extra"):
+            self.assertIn(code, {e["code"] for e in errors})
+        self.pin()
+        self.release(2)
+
+    def test_missing_license_and_manifest_traversal(self):
+        self.put("ais.exe")
+        self.pin()
+        self.assertIn("missing", {e["code"] for e in self.release()})
+        self.manifest.write_text(json.dumps({"../other": "0"*64}), encoding="utf8")
+        self.release(2)
+
+    def test_reject_unsafe_settings_even_if_pinned(self):
+        self.package()
+        for value in (r'{"path":"D:\\Personal"}', '{"x":["/home/admin"]}',
+                      '{"x":"../private"}', '{"api_key":"do-not-echo"}',
+                      '{"x":"x","x":"y"}', '{'):
+            with self.subTest(value=value):
+                self.put("settings.json", value.encode())
+                self.pin()
+                errors = self.release()
+                self.assertIn("config", {e["code"] for e in errors})
+                self.assertNotIn("do-not-echo", str(errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,7 +16,7 @@ import {createHash} from "node:crypto";
 import {copyFileSync} from "node:fs";
 import {publish,collectFrames,saveGeometry} from "./release.mjs";
 import {sound as foley} from "./sound.mjs";
-import {soundtrack} from "./score.mjs";
+import {motionScore,soundtrack} from "./score.mjs";
 const here=dirname(fileURLToPath(import.meta.url));
 export function compile(client){
  client.staging=AISStage.score(client.stage,client.staging);
@@ -29,6 +29,10 @@ export function compile(client){
  board.shots[4].caption=client.studio?"Что снимем в AIS?":client.reference?"Что создадим сегодня?":client.product;
  board.shots[5].caption=client.studio?"Реклама летней коллекции":client.reference?"Ролик о путешествии к морю":client.cta;
  board.shots[8].caption=client.brand;
+ if(client.reference){
+  const {editorLines}=globalThis.filmCopy(client);
+  board.repairLine=[editorLines(1)[9],editorLines(0)[9]];
+ }
  if(!client.reference){
   direction.project.name=client.brand;
   direction.project.source=client.host||"Бриф заказчика";
@@ -62,7 +66,11 @@ export function compile(client){
     scene.cue.frame=Math.round(Math.max(first,Math.min(last,Math.round(scene.cue.frame/beat)))*beat);
    }
   }
-  const focuses=["Столько идей","Эскизы и дубли","Бриф и сценарий","В одной студии","Что снимем в AIS?","Очередь рендера","Сборка кадра","Структура проекта","От идеи до премьеры"];
+  if(client.instrumental){
+   direction.audio.track="score.wav";
+   direction.audio.rights="Синтез AIS по сетке долей. Исходная песня исключена из микса. Проверить права на голос.";
+  }
+  const focuses=["Так много идей","Эскизы и дубли","Бриф и сценарий","В одной студии","Что снимем в AIS?","Очередь рендера","Сборка кадра","Структура проекта","От идеи до премьеры"];
   direction.scenes.forEach((s,i)=>{s.focus=focuses[i];s.layers[1].asset=s.focus});
  }
  direction.scenes[8].layers[1].enter.action="Три смены фразы по одной оси, сборка знака, посадка названия";
@@ -94,14 +102,15 @@ export function mux(dir,temp,props){
  const audioPlan={...direction.project,shots:direction.scenes,keyboard:AISStage.keyboard(props.board,client.reference)};
  const bed=join(temp,"score.wav");
  const args=["-v","error","-nostdin","-n","-i",join(temp,"video.mp4")];
- if(!client.song)writeFileSync(bed,soundtrack(audioPlan,direction));
+ const useSong=client.song&&!client.instrumental;
+ if(!useSong)writeFileSync(bed,client.instrumental?motionScore(props.board,direction):soundtrack(audioPlan,direction));
  const stems=join(dir,"audio");
- args.push("-f","wav","-i",client.song?stem(join(stems,"song.wav"),length,true):bed);
+ args.push("-f","wav","-i",useSong?stem(join(stems,"song.wav"),length,true):bed);
  if(client.voice)args.push("-f","wav","-i",stem(join(stems,"voice.wav"),length,false));
  let audio=client.voice?
   "[2:a]aresample=48000,highpass=f=75,apad,atrim=duration="+length+",loudnorm=I=-18:TP=-3:LRA=8,aresample=48000,asplit=2[v][ctrl];[1:a][ctrl]sidechaincompress=threshold=0.045:ratio=2:attack=70:release=520[bed];[bed][v]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-2.5:LRA=9,aresample=48000[out]":
   "[1:a]loudnorm=I=-16:TP=-2.5:LRA=9,aresample=48000[out]";
- if(client.song){
+ if(useSong){
   const keys=join(temp,"keyboard.wav");
   writeFileSync(keys,foley(audioPlan,true));
   args.push("-f","wav","-i",keys);
@@ -126,8 +135,8 @@ export function mux(dir,temp,props){
  const report=spawnSync(process.execPath,[join(here,"verify.mjs"),target,JSON.stringify(props.direction.scenes.map(s=>s.cue.frame))],{windowsHide:true,timeout:90000,encoding:"utf8"});
  writeFileSync(join(dir,"measurements.log"),"First AAC "+level+" LUFS "+peak+" dBTP\n"+(report.stdout||"")+(report.stderr||""));
  if(report.status!==0)throw Error("Проверка ролика не пройдена. См. measurements.log");
- if(client.reference){
-  const inspection=spawnSync(process.execPath,[join(here,"inspect-actions.mjs"),target,JSON.stringify(props.board.outputFrame??[])],{windowsHide:true,timeout:90000,encoding:"utf8"});
+ {
+  const inspection=spawnSync(process.execPath,[join(here,"inspect-actions.mjs"),target,JSON.stringify(props.board.outputFrame??[]),client.reference?"reference":"campaign"],{windowsHide:true,timeout:90000,encoding:"utf8"});
   writeFileSync(join(dir,"actions.json"),inspection.stdout||"{}");
   if(inspection.status!==0)throw Error("Проверка действий не пройдена. См. actions.json");
  }
@@ -154,6 +163,7 @@ export async function prepare(config){
  client.studio=studio;
  client.sung=sung;
  client.local=local;
+ if(local&&config.instrumental===true)client.instrumental=true;
  client.voice=studio||config.voice===true;
  client.song=studio||config.song===true;
  client.reference=studio||config.brief.startsWith("+reference\n");

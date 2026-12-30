@@ -79,8 +79,8 @@ fn seed_projects_file(settings: &Settings) {
 /// # Errors
 ///
 /// Непривязанный профиль (settings.json отсутствует, ROOT 26.12.2026) — отказ ДО любых
-/// записей в хранилище. `ensure_dirs` (logs/runs) и `queue.load` (запись нормализованного
-/// `queue.json`) — старт без каталогов/очереди не имеет смысла.
+/// записей в хранилище. Недоступные каталоги и повреждённый снимок без
+/// пригодной резервной копии блокируют старт.
 pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
     let settings = Settings::load(settings_path);
     if let Some(warning) = settings.load_warning() {
@@ -110,8 +110,10 @@ pub fn prepare(settings_path: &Path) -> anyhow::Result<Daemon> {
     for entry in facade.broken_recipes() {
         eprintln!("recipes.json: {} — {}", entry.what, entry.why);
     }
+    // Владелец порта и worker.lock ещё не определён. Восстановление Running → Waiting
+    // допустимо в памяти, но до первой мутации нельзя перезаписывать живую очередь.
     queue
-        .load(&|payload: &Value| facade.restore(payload))
+        .load_snapshot(&|payload: &Value| facade.restore(payload))
         .context("демон: не удалось прочитать queue.json")?;
     // free_pc (7.5): proc-kill колбэк в фасад — api proc не зовёт (decisions 08.12),
     // закрывает только роли ComfyUI/Озвучка (C# FreeAll; тот же отбор, что `free` CLI).
@@ -369,6 +371,41 @@ mod tests {
         let mut head = String::new();
         reader.read_line(&mut head)?;
         Ok(head)
+    }
+
+    #[test]
+    fn late_start_cannot_reset_the_owners_running_job() -> anyhow::Result<()> {
+        let root = temp_root("late-owner");
+        let profile = root.join("settings.json");
+        // Реальный занятый порт без гонки между проверкой и повторным bind.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        std::fs::write(
+            &profile,
+            serde_json::json!({
+                "AiRoot": root, "DaemonPort": listener.local_addr()?.port(), "ToolPolicy":"never"
+            })
+            .to_string(),
+        )?;
+        let first = prepare(&profile)?;
+        let job = serde_json::json!({"recipe":"photo", "topic":"Урок", "text":"Friday"});
+        let item = first.facade.enqueue(job.as_object().expect("payload"))?;
+        first.facade.queue_arc().mark_running(&item.id)?;
+        let path = first.settings.queue_file();
+        let before = std::fs::read(&path)?;
+
+        let second = prepare(&profile)?;
+        assert!(bind(&second).is_err(), "порт владельца уже занят");
+        assert!(
+            std::fs::read(&path)? == before,
+            "prepare изменил живую очередь"
+        );
+        let desktop = studio_api::read::open_app(&profile);
+        assert_eq!(desktop.queue_snapshot().rows.len(), 1);
+        assert!(
+            std::fs::read(&path)? == before,
+            "open_app изменил живую очередь"
+        );
+        Ok(())
     }
 
     #[test]

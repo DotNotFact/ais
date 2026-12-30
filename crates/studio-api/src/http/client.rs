@@ -94,7 +94,63 @@ pub struct Client {
     daemon_log: PathBuf,
 }
 
+/// Поля ответа HTTP для наблюдения за очередью. Не формат файла queue.json.
+#[derive(Debug, PartialEq, serde::Deserialize)]
+pub struct RemoteQueue {
+    pub revision: u64,
+    pub running: bool,
+    pub rows: Vec<RemoteJob>,
+}
+
+/// Статус остаётся строкой для совместимости с новыми версиями демона.
+#[derive(Debug, PartialEq, serde::Deserialize)]
+pub struct RemoteJob {
+    /// Могло отсутствовать в ответе старого демона: default (пустой vec), иначе
+    /// новый клиент ломает `make`/`ps`/`queue_status` при рассинхроне версий (ревью 30.12, P1).
+    #[serde(default)]
+    pub result_ids: Vec<String>,
+    pub request_id: Option<String>,
+    pub retry_of: Option<String>,
+    pub id: String,
+    pub topic: String,
+    pub status: String,
+    pub runnable: bool,
+    pub stage: Option<String>,
+    pub percent: Option<f64>,
+    pub total: Option<f64>,
+    pub error: Option<String>,
+    pub files: Vec<String>,
+}
+
+/// Результат одного опроса. При разрыве клиент уже получил полный актуальный снимок.
+#[derive(Debug, PartialEq, Eq)]
+pub enum QueueChange {
+    Unchanged,
+    Live,
+    Committed,
+    Resynced,
+}
+
 impl Client {
+    /// Сравнивает с последним успешным снимком. При ошибке сохраняет позицию клиента.
+    ///
+    /// # Errors
+    /// Передаёт ошибку чтения снимка.
+    pub fn poll_queue(&self, current: &mut RemoteQueue) -> Result<QueueChange, ClientError> {
+        let next = self.queue_snapshot()?;
+        let change = if next == *current {
+            return Ok(QueueChange::Unchanged);
+        } else if next.revision == current.revision {
+            QueueChange::Live
+        } else if current.revision.checked_add(1) == Some(next.revision) {
+            QueueChange::Committed
+        } else {
+            QueueChange::Resynced
+        };
+        *current = next;
+        Ok(change)
+    }
+
     /// Клиент по настройкам студии: порт — из конфига (AGENTS.md: числа не хардкодятся);
     /// таймаут — [`bridge_timeout`] (покрывает серверный handler-бюджет + запас на 503).
     #[must_use]
@@ -127,6 +183,21 @@ impl Client {
     #[must_use]
     pub fn origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
+    }
+
+    /// Снимок владельца очереди без открытия локального хранилища или запуска демона.
+    ///
+    /// # Errors
+    /// Ошибка связи, неожиданный статус HTTP или несовместимый формат снимка.
+    pub fn queue_snapshot(&self) -> Result<RemoteQueue, ClientError> {
+        let (code, body) = self.get_json("/api/queue/state")?;
+        if code != 200 {
+            return Err(ClientError::Protocol(format!(
+                "снимок очереди: HTTP {code}"
+            )));
+        }
+        serde_json::from_value(body)
+            .map_err(|e| ClientError::Protocol(format!("снимок очереди: {e}")))
     }
 
     /// `GET path` → (статус, JSON-тело). Не-JSON/пустое тело → [`Value::Null`].
@@ -389,6 +460,21 @@ mod tests {
     fn url_encode_escapes_non_id_chars() {
         assert_eq!(url_encode("8cd10000"), "8cd10000", "id как есть");
         assert_eq!(url_encode("a b&c"), "a%20b%26c");
+    }
+
+    /// Ответ старого демона может не содержать `result_ids`: `serde(default)` → пустой vec,
+    /// иначе `make`/`ps`/`queue_status` ломаются при рассинхроне версий (ревью 30.12, P1).
+    #[test]
+    fn remote_job_tolerates_missing_result_ids() {
+        let json =
+            r#"{"id":"8cd10000","topic":"photo","status":"done","runnable":false,"files":[]}"#;
+        let job: RemoteJob =
+            serde_json::from_str(json).expect("отсутствие result_ids не должно ломать разбор");
+        assert!(
+            job.result_ids.is_empty(),
+            "старший демон без result_ids → пустой vec"
+        );
+        assert_eq!(job.id, "8cd10000");
     }
 
     /// Таймаут моста = `max(api, handler)` после нормализации `Limits` (≤ 0 → дефолты

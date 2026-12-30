@@ -268,3 +268,22 @@ fn publish_never_overwrites_a_concurrent_install() {
     assert_eq!(fs::read(dest).unwrap(), b"other");
     assert!(!staged.exists());
 }
+
+#[test]
+fn publish_into_long_profile_preserves_existing_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut profile = dir.path().to_owned();
+    while profile.as_os_str().len() < 280 {
+        profile.push("Длинный профиль студии");
+    }
+    fs::create_dir_all(&profile).unwrap();
+    let dest = profile.join("model");
+    let staged = profile.join("candidate");
+    for content in [b"first", b"other"] {
+        fs::write(&staged, content).unwrap();
+        let temp = tempfile::TempPath::try_from_path(publish_path(&staged).unwrap()).unwrap();
+        assert_eq!(publish_new(temp, &dest).is_ok(), content == b"first");
+        assert_eq!(fs::read(&dest).unwrap(), b"first");
+        assert!(!staged.exists());
+    }
+}

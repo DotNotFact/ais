@@ -48,7 +48,10 @@ class Checkpoint(unittest.TestCase):
                 with patch.object(c, "run", local), patch.object(c,"api",metadata):
                     c.execute(SimpleNamespace(action="start",number=19))
                     name = "План ролика.md"
-                    Path(name).write_text("Первая сцена\n", encoding="utf-8")
+                    # newline='\n' — иначе на Windows write_text (newline=None) переводит
+                    # '\n' в os.linesep (CRLF), и git diff --cached --check в checkpoint
+                    # считает '\r' концевым пробелом (exit 2) — тест падал на Windows.
+                    Path(name).write_text("Первая сцена\n", encoding="utf-8", newline="\n")
                     c.execute(SimpleNamespace(action="checkpoint",number=19,
                                              message="Бриф",files=[name],push=True))
                 head = git("git", "rev-parse", "HEAD")

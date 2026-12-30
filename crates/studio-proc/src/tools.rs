@@ -33,6 +33,82 @@ pub struct ToolOutput {
     pub stderr: String,
 }
 
+// MSRV 1.85: std::process::Child не отдаёт дескриптор первичного потока
+// до Rust 1.100. У только что созданного CREATE_SUSPENDED ребёнка ровно
+// один поток. При неоднозначности не возобновляем ничего.
+fn resume_new_child(child: &mut std::process::Child) -> std::io::Result<()> {
+    use std::io::Error;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
+        THREAD_SUSPEND_RESUME,
+    };
+    let pid = child.id();
+    // SAFETY: снимок принадлежит текущему вызову. OwnedHandle закрывает его
+    // также на всех ветках отказа. Размер entry задаётся перед чтением.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: успешное создание передало нам единственный дескриптор снимка.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = THREADENTRY32::default();
+    let mut id = None;
+    let mut first = true;
+    loop {
+        entry.dwSize = crate::sys::size_u32::<THREADENTRY32>();
+        // SAFETY: snapshot жив, буфер записи соответствует THREADENTRY32.
+        let ok = unsafe {
+            if first {
+                first = false;
+                Thread32First(snapshot.as_raw_handle(), &raw mut entry)
+            } else {
+                Thread32Next(snapshot.as_raw_handle(), &raw mut entry)
+            }
+        };
+        if ok == 0 {
+            let e = Error::last_os_error();
+            if e.raw_os_error() != i32::try_from(ERROR_NO_MORE_FILES).ok() {
+                return Err(e);
+            }
+            break;
+        }
+        if entry.th32OwnerProcessID == pid && id.replace(entry.th32ThreadID).is_some() {
+            return Err(Error::other("неоднозначный первичный поток"));
+        }
+    }
+    let id = id.ok_or_else(|| Error::other("не найден первичный поток"))?;
+    // SAFETY: только поток нашего приостановленного дочернего процесса.
+    let handle = unsafe {
+        OpenThread(
+            THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+            0,
+            id,
+        )
+    };
+    if handle.is_null() {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: валидный дескриптор передаётся одному владельцу.
+    let thread = unsafe { OwnedHandle::from_raw_handle(handle) };
+    // SAFETY: проверяем принадлежность по открытому дескриптору и что
+    // исходный ребёнок ещё жив, исключая переиспользование идентификатора.
+    if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != pid || child.try_wait()?.is_some()
+    {
+        return Err(Error::other("поток не принадлежит запущенному инструменту"));
+    }
+    // SAFETY: child привязан к Job, открытый дескриптор проверен выше.
+    match unsafe { ResumeThread(thread.as_raw_handle()) } {
+        1 => Ok(()),
+        u32::MAX => Err(Error::last_os_error()),
+        _ => Err(Error::other("неожиданное состояние первичного потока")),
+    }
+}
+
 /// Запустить инструмент с аргументами, дождаться выхода до `timeout`.
 ///
 /// # Errors
@@ -40,18 +116,39 @@ pub struct ToolOutput {
 /// [`ProcError::ToolStart`] — запуск не удался (нет файла/прав);
 /// [`ProcError::ToolTimeout`] — не завершился за `timeout` (убит).
 pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutput, ProcError> {
+    use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+    // Собственный Job на короткоживущий вызов. taskkill сам вызывается через
+    // run_tool, поэтому рекурсивно использовать его для очистки нельзя.
+    let job = crate::Job::create(&crate::JobLimits::default())?;
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // SAFETY-нейтрально: creation_flags — значение для CreateProcessW внутри std.
-        .creation_flags(CREATE_NO_WINDOW);
+        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     let mut child = cmd.spawn().map_err(|e| ProcError::ToolStart {
         exe: exe.to_string(),
         reason: e.to_string(),
     })?;
+    // SAFETY: Child владеет обоими дескрипторами. Пока главный поток остановлен,
+    // утилита не может породить потомков за пределами Job.
+    if let Err(e) = unsafe { job.assign(child.as_raw_handle(), child.id()) } {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    if let Err(e) = resume_new_child(&mut child) {
+        let reason = e.to_string();
+        drop(job);
+        let _ = child.wait();
+        return Err(ProcError::ToolStart {
+            exe: exe.to_string(),
+            reason,
+        });
+    }
     // Чтение труб — в потоках: инструмент, пишущий > буфера pipes, не зависнет,
     // пока мы ждём выхода (иначе — дедлок «читаем после wait»).
     let stdout_reader = child.stdout.take().map(spawn_reader);
@@ -62,16 +159,7 @@ pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutpu
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() >= timeout {
-                    // Дерево целиком: прямой kill() оставляет внука (напр. ping из cmd)
-                    // с унаследованными pipe — join_reader тогда ждёт EOF до естественного
-                    // конца внука (наблюдалось 29 с вместо таймаута 300 мс). Константы
-                    // здесь — потолки самого убийства (конфиг килл-дерева — у manager).
-                    let _ = crate::sys::kill_tree(
-                        child.id(),
-                        Duration::from_secs(3),
-                        Duration::from_secs(10),
-                    );
-                    let _ = child.kill();
+                    drop(job);
                     let _ = child.wait();
                     join_reader(stdout_reader);
                     join_reader(stderr_reader);
@@ -83,12 +171,7 @@ pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutpu
                 std::thread::sleep(Duration::from_millis(POLL_MS));
             }
             Err(e) => {
-                let _ = crate::sys::kill_tree(
-                    child.id(),
-                    Duration::from_secs(3),
-                    Duration::from_secs(10),
-                );
-                let _ = child.kill();
+                drop(job);
                 let _ = child.wait();
                 join_reader(stdout_reader);
                 join_reader(stderr_reader);
@@ -99,6 +182,8 @@ pub fn run_tool(exe: &str, args: &[&str], timeout: Duration) -> Result<ToolOutpu
             }
         }
     };
+    // И после штатного выхода внук может удерживать открытый конец трубы.
+    drop(job);
     let stdout = join_reader(stdout_reader);
     let stderr = join_reader(stderr_reader);
     Ok(ToolOutput {
@@ -266,6 +351,31 @@ mod tests {
     }
 
     #[test]
+    fn run_tool_does_not_wait_for_inherited_pipe_after_parent_exit() {
+        let start = Instant::now();
+        let out = run_tool(
+            "cmd.exe",
+            &[
+                "/d",
+                "/c",
+                "start",
+                "/b",
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep",
+                "-Seconds",
+                "30",
+            ],
+            Duration::from_secs(5),
+        )
+        .expect("родитель завершился штатно");
+        assert_eq!(out.code, 0);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
     fn run_tool_nonzero_code_is_reported_not_hidden() {
         // cmd /c exit 3 — код виден вызывающему (не глотаем).
         let out = run_tool("cmd.exe", &["/c", "exit", "3"], Duration::from_secs(10))
@@ -291,15 +401,27 @@ mod tests {
     #[test]
     fn run_tool_timeout_kills_and_errors() {
         // Реальный спящий ребёнок: таймаут — ошибка, процесс убит (сирот не оставить),
-        // и функция возвращается БЫСТРО: прямой kill только cmd оставлял внука ping
-        // с унаследованными pipe — join ждал EOF ~29 с (регрессия, пинится замером ниже).
+        // и функция возвращается БЫСТРО: прямой kill только cmd оставлял внука
+        // с унаследованными pipe — join ждал EOF ~30 с. Start-Sleep, в отличие от
+        // ping, не завершится немедленно при недоступном сетевом стеке.
         let start = Instant::now();
         let err = run_tool(
             "cmd.exe",
-            &["/c", "ping", "-n", "30", "127.0.0.1"],
+            &[
+                "/d",
+                "/c",
+                "powershell.exe",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Start-Sleep",
+                "-Seconds",
+                "30",
+            ],
             Duration::from_millis(300),
         )
-        .expect_err("ping -n 30 не успеет за 300 мс");
+        .expect_err("Start-Sleep на 30 с не успеет за 300 мс");
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "таймаут обязан срабатывать быстро, не ждать внука: {:?}",

@@ -146,6 +146,9 @@ pub struct StepView {
 /// `<design_system>`:211) и таблицу вкладки «Очередь».
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueRow {
+    pub result_ids: Vec<String>,
+    pub request_id: Option<String>,
+    pub retry_of: Option<String>,
     /// 8 hex-символов (Queue.cs:30; parity-map:56).
     pub id: String,
     /// Позиция в очереди: 1-based порядковый номер (порядок queue.json / снимка).
@@ -219,6 +222,7 @@ pub struct StatusCounts {
 /// Снимок очереди (Queue.cs:162–164 `Snapshot` + состояние ▶).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueSnapshot {
+    pub revision: u64,
     /// Состояние «▶ запущено» (Queue.cs:69 `Running`) — только чтение; ▶ нажимает владелец.
     pub running: bool,
     pub rows: Vec<QueueRow>,
@@ -1460,13 +1464,13 @@ impl ReadFacade {
     #[allow(clippy::cast_possible_truncation)] // C# (int)waitAhead: усечение как в оригинале.
     #[allow(clippy::too_many_lines)] // Строки + второй проход остатков/стартов (Dashboard.cs:529-587) одной операцией.
     pub fn queue_snapshot(&self) -> QueueSnapshot {
-        let items = self.queue.snapshot();
+        let (revision, items, running, groups) = self.queue.versioned_snapshot();
         let mut counts = StatusCounts::default();
         let mut rows: Vec<QueueRow> = items
             .iter()
             .enumerate()
             .map(|(idx, it)| {
-                let row = self.row_for(idx, it);
+                let row = self.row_for(idx, it, running, &groups);
                 match &row.status {
                     QueueStatus::Known(KnownQueueStatus::Waiting) => counts.waiting += 1,
                     QueueStatus::Known(KnownQueueStatus::Running) => counts.running += 1,
@@ -1565,7 +1569,8 @@ impl ReadFacade {
             }
         }
         QueueSnapshot {
-            running: self.queue.running(),
+            revision,
+            running,
             rows,
             counts,
             left_sec,
@@ -1576,7 +1581,7 @@ impl ReadFacade {
     /// Строка задачи снимка: `position` — 1-based порядковый номер; ETA/VRAM/заголовок —
     /// из рецепта по ключу (recipes.json); тема/ключ — из job, у error-карточки — из payload.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // Шаги/варианты малы; (int) как C#.
-    fn row_for(&self, idx: usize, it: &QueueItem) -> QueueRow {
+    fn row_for(&self, idx: usize, it: &QueueItem, running: bool, groups: &[String]) -> QueueRow {
         let recipe_key = match &it.job {
             Some(job) => job.recipe.key.clone(),
             None => payload_str(it, "recipe"),
@@ -1630,13 +1635,14 @@ impl ReadFacade {
         }
         let runnable = it.status == "waiting"
             && (it.auto
-                || self.queue.running()
-                || self
-                    .queue
-                    .running_groups()
+                || running
+                || groups
                     .iter()
                     .any(|group| group.eq_ignore_ascii_case(&it.group)));
         QueueRow {
+            result_ids: crate::results::result_ids(it),
+            request_id: it.request_id.clone(),
+            retry_of: it.retry_of.clone(),
             id: it.id.clone(),
             position: idx + 1,
             status: QueueStatus::from_raw(&it.status),
@@ -4862,8 +4868,8 @@ impl ReadFacade {
     /// Восстановление Job из payload при `JobQueue::load` (Queue.cs:73/89 builder — C#
     /// передаёт `BuildJob`). Err → error-карточка (Queue.cs:106; parity-map:38,50).
     ///
-    /// Владелец вызывает при старте: `queue.load(&|v| facade.restore(v))`
-    /// (паритет Program.cs:56 — Load при старте).
+    /// При старте до получения права записи на очередь вызывается
+    /// `queue.load_snapshot(&|v| facade.restore(v))`.
     ///
     /// # Errors
     ///
@@ -4902,7 +4908,7 @@ impl ReadFacade {
     ///
     /// См. [`Self::enqueue_inner`].
     pub fn enqueue(&self, payload: &Map<String, Value>) -> Result<QueueItem, ApiError> {
-        self.enqueue_inner(payload, false)
+        self.enqueue_inner(payload, None)
     }
 
     // ── Постановка (единая точка входа — BuildJob) ──
@@ -4928,8 +4934,22 @@ impl ReadFacade {
     fn enqueue_inner(
         &self,
         payload: &Map<String, Value>,
-        start_now: bool,
+        retry_of: Option<&str>,
     ) -> Result<QueueItem, ApiError> {
+        let start_now = retry_of.is_some();
+        let receipt = if let Some(key) = payload.get("request_id") {
+            use sha2::{Digest, Sha256};
+            let key = key.as_str().ok_or(QueueError::InvalidRequestId)?;
+            let mut original = Value::Object(payload.clone());
+            original.sort_all_objects();
+            let digest = format!("{:x}", Sha256::digest(original.to_string().as_bytes()));
+            if let Some(existing) = self.queue.replay(key, &digest)? {
+                return Ok(existing);
+            }
+            Some((key, digest))
+        } else {
+            None
+        };
         // C# Enqueue (Program.cs:188): BuildJob — единая точка входа.
         let job = self.build_payload(payload)?;
 
@@ -4960,10 +4980,21 @@ impl ReadFacade {
             .map_or_else(|| self.settings_lock().rewrite_mode.clone(), str::to_string);
 
         // Постановка через API очереди владельца (прямых записей queue.json из фасада нет).
-        let item = self
-            .queue
-            .add(Some(job), mode, Value::Object(p), group, auto, now_iso())?;
-        Ok(item)
+        let mut item = QueueItem::new(
+            String::new(),
+            Some(job),
+            mode,
+            Value::Object(p),
+            group,
+            auto,
+            now_iso(),
+        );
+        item.retry_of = retry_of.map(str::to_owned);
+        if let Some((key, digest)) = receipt {
+            item.request_id = Some(key.to_owned());
+            item.request_digest = Some(digest);
+        }
+        Ok(self.queue.submit(item)?)
     }
 
     /// Повторить задачу (`RetryItem`, Program.cs:327–333): payload оригинала клоном,
@@ -4984,7 +5015,8 @@ impl ReadFacade {
             _ => Map::new(),
         };
         payload.insert("group".to_string(), Value::String(item.group.clone()));
-        self.enqueue_inner(&payload, true)
+        payload.remove("request_id");
+        self.enqueue_inner(&payload, Some(id))
     }
 
     /// «Снова» на error-карточке (C# Dashboard «↻ Снова» → `RetryItem`, Program.cs:342–348):
@@ -5528,7 +5560,9 @@ pub fn open_app(settings_path: &Path) -> Arc<ReadFacade> {
         Ok(()) => {
             let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
             let facade = ReadFacade::open(settings.clone(), Arc::clone(&queue));
-            match queue.load(&|payload| facade.restore(payload)) {
+            // Ещё не получены порт и worker.lock. Второе окно не должно сохранять
+            // восстановленные статусы поверх очереди работающего демона.
+            match queue.load_snapshot(&|payload| facade.restore(payload)) {
                 Ok(()) => return Arc::new(facade),
                 Err(err) => err.to_string(),
             }
@@ -7572,6 +7606,25 @@ mod tests {
         owner_load(&facade, &q2);
         let it = q2.find(&i1.id).expect("элемент найден");
         assert!(!it.auto, "после перезапуска auto=false");
+    }
+
+    #[test]
+    fn replay_does_not_require_the_original_file() {
+        let (f, queue, facade) = full_setup("receipt");
+        let doc = f.settings.data_dir().join("input.md");
+        fs::write(
+            &doc,
+            "Текст отдельного учебного фильма для проверки повторной отправки.",
+        )
+        .unwrap();
+        let payload = serde_json::json!({"recipe":"film-test","topic":"Ponial","name":"03-Threading/Lock",
+            "textFile":doc,"request_id":"file-test"});
+        let payload = payload.as_object().unwrap();
+        let item = facade.enqueue(payload).unwrap();
+        fs::rename(&doc, doc.with_extension("archived")).unwrap();
+        assert!(facade.build_payload(payload).is_err());
+        assert_eq!(facade.enqueue(payload).unwrap().id, item.id);
+        assert_eq!(queue.snapshot().len(), 1);
     }
 
     #[test]

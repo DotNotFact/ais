@@ -44,7 +44,10 @@ mod response;
 mod router;
 mod server;
 
-pub use client::{Client, ClientError, daemon_log_path, ensure_daemon, url_encode};
+pub use client::{
+    Client, ClientError, QueueChange, RemoteJob, RemoteQueue, daemon_log_path, ensure_daemon,
+    url_encode,
+};
 pub use error::HttpError;
 pub use request::{Method, Request};
 pub use response::Response;

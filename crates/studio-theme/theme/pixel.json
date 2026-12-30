@@ -46,7 +46,13 @@
     "impl": "precomputed sprite, не шейдер"
   },
   "spacing": { "grid_px": 2, "steps_px": [2, 4, 8, 12, 16, 24, 32] },
-  "border": { "outline_px": 1, "radius_max_px": 4 },
+  "border": {
+    "outline_px": 1,
+    "radius_rem": { "xs": 0.125, "sm": 0.25, "md": 0.5, "lg": 0.75 },
+    "pill_px": 999,
+    "circle_ratio": 0.5
+  },
+  "ui_scale_percent": [100, 125, 150],
   "shadow": { "outer": "soft", "inner_top": true, "apply_to": "popup_only" },
   "type": {
     "family": "Fira Code",

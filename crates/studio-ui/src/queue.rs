@@ -155,6 +155,9 @@ mod tests {
     /// Минимальная строка очереди под предикаты (поля-заглушки; интересует только статус).
     fn row(status: QueueStatus) -> QueueRow {
         QueueRow {
+            result_ids: Vec::new(),
+            request_id: None,
+            retry_of: None,
             id: "a1b2c3d4".to_owned(),
             position: 1,
             status,

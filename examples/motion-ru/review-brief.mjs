@@ -4,6 +4,7 @@ import {join} from "node:path";
 import {compile,prepare} from "./film.mjs";
 import {plan,issues,writePlan} from "./brief.mjs";
 import {geometryErrors,evidenceHash} from "./release.mjs";
+import {repairTasks} from "./performance.mjs";
 const [mode,dir,path]=process.argv.slice(2);
 if(!dir||!["plan","direct","draft","check"].includes(mode)||!path)throw Error("plan REQUEST NEW_FOLDER | direct REQUEST ANSWERS | draft JOB NEW_FOLDER | check JOB METRICS");
 const load=file=>JSON.parse(readFileSync(file,"utf8"));
@@ -33,6 +34,8 @@ if(mode==="direct"){
  if(metrics.previewSha256!==digest||answers.previewSha256!==digest)errors.unshift("preview identity unverified");
  console.log(JSON.stringify({status:errors.length?"REWORK":"NEEDS_INDEPENDENT_REVIEW",previewSha256:digest,
   evidenceSha256:errors.length?null:evidenceHash(job,answers,metrics,geometry),
+ tasks:geometry.revision===expected.revision&&geometry.previewSha256===digest&&Array.isArray(geometry.rows)?
+  repairTasks(expected,geometry.rows,metrics.previewSha256===digest?metrics.scenes:[]):[],
  count:errors.length,blockers:errors.filter(x=>!x.includes("/")||x.includes("comparison")),items:errors},null,2));
  if(errors.length)process.exitCode=1;
 }

@@ -71,6 +71,7 @@ fn queue_add_under_held_lock_is_explicit_error() {
         .expect("замок queue.json захватывается");
 
     let before = queue.snapshot().len();
+    let revision = queue.versioned_snapshot().0;
     // add: минимальный payload без Job (error-карточка допустима — restore не зовётся).
     let payload = serde_json::json!({ "topic": "тест замка", "kind": "image" });
     let err = queue
@@ -92,6 +93,7 @@ fn queue_add_under_held_lock_is_explicit_error() {
         before,
         "отказ записи не меняет состояние очереди"
     );
+    assert_eq!(queue.versioned_snapshot().0, revision);
     drop(lock);
     let _ = fs::remove_dir_all(&d);
 }

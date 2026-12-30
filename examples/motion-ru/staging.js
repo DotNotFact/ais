@@ -94,8 +94,11 @@ globalThis.AISStage=(()=>{
  function camera(id,t,spread,spin){
   const p=resolve(id);
   return {angle:p.angle*spin,scale:1+(spread-1)*p.zoom,
-   lift:ramp(t,473,481),shutter:p.layout==="orbit"
-    ?14*(1-ramp(t,441,451))+7*(1-ramp(t,465,470))+13*ramp(t,472,480)
+   turn:p.layout==="orbit" ? .68*ramp(t,433,447)+.32*ramp(t,440,467) : ramp(t,430,469),
+   lift:p.layout==="orbit" ? .8*ramp(t,474,483)+.2*ramp(t,481,491) : ramp(t,473,481),
+   submitAlpha:p.layout==="orbit"?1-ramp(t,485,490):1-ramp(t,476,483),
+   shutter:p.layout==="orbit"
+    ?9*(1-ramp(t,441,451))+7*(1-ramp(t,465,470))+13*ramp(t,472,480)
     :12*(1-ramp(t,441,451))+3*(1-ramp(t,465,470))+8*ramp(t,472,480)}
  }
  const scenes=Object.freeze(["idea","question","network","iris","prompt","build","check","tree","final"]);
@@ -158,10 +161,22 @@ globalThis.AISStage=(()=>{
   for(let f=376;f<=385;f++)if(typed(entry,f)!==typed(entry,f-1))events.push({frame:f,kind:"type"});
   events.push({frame:board.clock.press.contact,kind:"press"});
   if(editor){
-   for(let f=586;f<613;f+=2)events.push({frame:f,kind:"repair"});
+   // A mechanical click marks a newly accepted glyph, not the cycling noise glyph.
+   if(board.repairLine){
+    let cursor=repair(585,board.repairLine).cursor;
+    for(let frame=586;frame<613;frame++){
+     const next=repair(frame,board.repairLine).cursor;
+     if(next>cursor)events.push({frame,kind:"repair"});
+     cursor=next;
+    }
+   }
    events.push({frame:613,kind:"accept"});
   }
   return events;
  }
- return Object.freeze({describe,letters,fragments,transfer,pairFocus,ring,keyboard,typed,repair,cardBounds,cardWindow,card,camera,resolve,ramp,score,direct,scenes,ids:Object.freeze(Object.keys(presets))})
+ // Keep the peak on the requested frame. Spread exposure across adjacent frames.
+ function lightEnvelope(elapsed){
+  return [.22,.44,.68,.55,.245,.04][elapsed+2]??0
+ }
+ return Object.freeze({describe,letters,fragments,transfer,pairFocus,ring,keyboard,typed,repair,lightEnvelope,cardBounds,cardWindow,card,camera,resolve,ramp,score,direct,scenes,ids:Object.freeze(Object.keys(presets))})
 })();

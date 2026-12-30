@@ -418,36 +418,7 @@ impl<S: EngineSink> Worker<S> {
         // даже когда задача упала.
         drop(guard);
         match outcome {
-            Ok(output) => {
-                // Бюджет по факту прогона (F9): токены и деньги. Перерасход -
-                // error-карточка, а не done.
-                let used = output.tokens_in.saturating_add(output.tokens_out);
-                let cost = self.run_cost_micro(&output);
-                if let Some(error) = budget_overrun(budget, used, cost) {
-                    self.queue.mark_error(&item.id, error.clone())?;
-                    self.write_telemetry(&item, &job, seconds, &[], Some(&error), &output);
-                    return Ok(Step::Failed { id: item.id, error });
-                }
-                // Live.Stage(4, «готово», 100) перед done (Program.cs:1004).
-                {
-                    let mut live = self
-                        .live
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    live.finish(&item.id);
-                }
-                let files: Vec<String> = output
-                    .files
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect();
-                self.queue.mark_done_files(&item.id, files.clone())?;
-                self.write_telemetry(&item, &job, seconds, &files, None, &output);
-                Ok(Step::Done {
-                    id: item.id,
-                    files: output.files,
-                })
-            }
+            Ok(output) => self.finish_done(&item, &job, budget, seconds, output),
             Err(error) => {
                 self.queue.mark_error(&item.id, error.clone())?;
                 self.write_telemetry(
@@ -461,6 +432,54 @@ impl<S: EngineSink> Worker<S> {
                 Ok(Step::Failed { id: item.id, error })
             }
         }
+    }
+
+    /// Завершение удачного прогона: бюджет-проверка → Live.finish → mark →
+    /// телеметрия. Вынесено из `step` под лимит строк крейта (clippy
+    /// `too_many_lines`); поведение не изменено. Телеметрия ПЕРЕД переносом
+    /// mark-результата: при Err(Cancelled) (гонка pause→cancel→finish) расход
+    /// токенов/денег не теряется (ревью 30.12, P2).
+    fn finish_done(
+        &self,
+        item: &studio_queue::QueueItem,
+        job: &BuiltJob,
+        budget: Option<studio_core::budget::Budget>,
+        seconds: u64,
+        output: SinkOutput,
+    ) -> Result<Step, WorkerError> {
+        // Бюджет по факту прогона (F9): токены и деньги. Перерасход -
+        // error-карточка, а не done.
+        let used = output.tokens_in.saturating_add(output.tokens_out);
+        let cost = self.run_cost_micro(&output);
+        if let Some(error) = budget_overrun(budget, used, cost) {
+            self.queue.mark_error(&item.id, error.clone())?;
+            self.write_telemetry(item, job, seconds, &[], Some(&error), &output);
+            return Ok(Step::Failed {
+                id: item.id.clone(),
+                error,
+            });
+        }
+        // Live.Stage(4, «готово», 100) перед done (Program.cs:1004).
+        {
+            let mut live = self
+                .live
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            live.finish(&item.id);
+        }
+        let files: Vec<String> = output
+            .files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let mark_result = self.queue.mark_done_files(&item.id, files.clone());
+        let mark_err = mark_result.as_ref().err().map(ToString::to_string);
+        self.write_telemetry(item, job, seconds, &files, mark_err.as_deref(), &output);
+        mark_result?;
+        Ok(Step::Done {
+            id: item.id.clone(),
+            files: output.files,
+        })
     }
 
     /// Запись истории прогона (C# `Telemetry.Write`): best-effort — сбой диска

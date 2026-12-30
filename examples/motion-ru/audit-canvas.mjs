@@ -62,7 +62,7 @@ try{
   for(const a of r.issues)x.first[a.kind]??={f,text:a.text};
  }
  const invalid=(${geometryErrors.toString()})(rows,{project:direction.project,pages:direction.scenes});
- const actions=(${inspect.toString()})(rgb);
+ const actions=(${inspect.toString()})(rgb,client.reference?"reference":"campaign");
  // 80 arm segments + trunk + 4 fork joints + 15 limbs + 30 shoots.
  if(branches.length!==130)invalid.push("tree/skeleton/"+branches.length);
  const collisions=(${crossings.toString()})(branches);
@@ -89,7 +89,7 @@ try{
   const first=replay.findIndex((v,i)=>v!==treePixels[i]);
   invalid.push("tree/seek/799/"+first+"/"+treePixels[first]+"/"+replay[first])
  }
- if(client.reference)for(const id of actions.missing)invalid.push("action/"+id+"/"+actions.signals[id]);
+ for(const id of actions.missing)invalid.push("action/"+id+"/"+actions.signals[id]);
  output.textContent=JSON.stringify(invalid.length?{...results,error:invalid.slice(0,10)}:results);
  if(opening.length)document.body.appendChild(document.createElement("code")).textContent=opening.join("");
  }catch(e){output.textContent=JSON.stringify({error:e.message})}

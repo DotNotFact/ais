@@ -4,6 +4,19 @@ import {readFileSync} from "node:fs";
 import {validate} from "./contract.mjs";
 import {actionList,chapters} from "./actions.mjs";
 import {inspect,samples} from "./inspect-actions.mjs";
+
+test("campaign probes follow the wide title without accepting the narrow rails",()=>{
+ const rgb=Buffer.alloc(samples.length*640*360*3);
+ for(const x of [688,1232]){
+  for(let y=90;y<430;y+=3){
+   const i=(samples.indexOf(59)*640*360+Math.floor(y/3)*640+Math.floor(x/3))*3;
+   rgb.fill(255,i,i+3);
+  }
+ }
+ assert.equal(inspect(rgb,"campaign").missing.some(k=>k.startsWith("rail-")),false);
+ assert.ok(inspect(rgb,"reference").missing.includes("rail-756"));
+ assert.throws(()=>inspect(rgb,"unknown"));
+});
 import {crossings} from "./tree-audit.mjs";
 import {vocalMap} from "./audio-check.mjs";
 import {mediaBrief} from "./media-brief.mjs";
@@ -148,4 +161,20 @@ test("preview voice planning cannot start a provider",()=>{
  assert.doesNotMatch(src,/SpeechSynthesizer|Invoke-RestMethod|Start-Process|ais make/i);
  const repair=jobs(board,"tree");
  assert.deepEqual(repair.filter(n=>!n.reuseVerified).map(n=>n.id),["shot/tree","join/check/tree","join/tree/final","proof","review"]);
+});
+test("pre-dock wave needs a crest and an advancing tip",()=>{
+ const rgb=Buffer.alloc(samples.length*640*360*3);
+ for(const [f,end] of [[125,795],[133,1515]]){
+  const paint=(x,y)=>{
+   const i=(samples.indexOf(f)*640*360+Math.floor(y/3)*640+Math.floor(x/3))*3;
+   rgb.fill(255,i,i+3);
+  };
+  for(let x=150;x<=end;x+=3)paint(x,540);
+  assert.ok(inspect(rgb).missing.includes("crest-"+f));
+  for(let x=240;x<340;x+=3)paint(x,500);
+  const result=inspect(rgb);
+  for(const key of ["crest-","wave-","tip-"])assert.ok(!result.missing.includes(key+f));
+  for(let x=end;x<end+200;x+=3)paint(x,540);
+  assert.ok(inspect(rgb).missing.includes("tip-"+f));
+ }
 });
