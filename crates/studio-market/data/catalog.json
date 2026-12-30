@@ -4,6 +4,11 @@
   "kits": [
     {
       "id": "ais.photo.flux2-klein",
+      "rewrite": {
+        "base_id": "model.flux2-klein-4b",
+        "context_bytes": 4096,
+        "adapters": []
+      },
       "function": "Images",
       "version": "1.0.0",
       "name": "Фото — FLUX.2 klein 4B (ComfyUI)",
@@ -87,6 +92,11 @@
     },
     {
       "id": "ais.photo.z-image-turbo",
+      "rewrite": {
+        "base_id": "model.z-image-turbo-6b",
+        "context_bytes": 4096,
+        "adapters": []
+      },
       "function": "Images",
       "version": "1.0.0",
       "name": "Фото — Z-Image Turbo 6B (ComfyUI)",
