@@ -27,7 +27,7 @@ def plan(raw):
         for step in STEPS:
             start, end = brief["timing_sec"][step]
             clip = {"id": step, "in": start * FPS, "out": end * FPS}
-            scenes.append(clip)
+            scenes.append({**clip, "text": texts[step]})
             if output["subtitles"]:
                 captions.append({**clip, "id": "sub." + step, "scene": step,
                                  "text": texts[step]})

@@ -13,13 +13,24 @@ class LessonTimeline(unittest.TestCase):
         self.assertEqual(report["status"], "PREVIEW_ONLY")
         a, b = report["variants"]
         self.assertEqual(a["frames"], 450)
-        self.assertEqual(a["tracks"]["scenes"], b["tracks"]["scenes"])
+        self.assertEqual(a["tracks"]["scenes"][1:], b["tracks"]["scenes"][1:])
         first, second = [v["tracks"]["subtitles"] for v in (a, b)]
         self.assertNotEqual(first[0]["text"], second[0]["text"])
         self.assertEqual(first[1:], second[1:])
         self.assertEqual([(c["in"], c["out"]) for c in first],
                          [(0, 90), (90, 240), (240, 360), (360, 450)])
         self.assertEqual(a["tracks"]["voice"], [])
+
+    def test_no_subtitles_keeps_the_script_and_variant(self):
+        obj = json.loads(SAMPLE)
+        for output in obj["outputs"]:
+            output["subtitles"] = False
+        a, b = [v["tracks"] for v in plan(json.dumps(obj).encode())["variants"]]
+        self.assertEqual(a["subtitles"], [])
+        self.assertEqual(b["subtitles"], [])
+        self.assertNotEqual(a["scenes"][0]["text"], b["scenes"][0]["text"])
+        self.assertEqual(a["scenes"][1]["text"], obj["brief"]["phrase"])
+        self.assertEqual(a["scenes"][1:], b["scenes"][1:])
 
     def test_no_bypass_of_request_policy(self):
         for key in ["voice", "body", "face"]:
