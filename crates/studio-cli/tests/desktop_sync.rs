@@ -145,6 +145,9 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
     let files = vec![file.to_string_lossy().into_owned()];
     queue.mark_done_files(&id, files.clone()).unwrap();
 
+    let saved = client.queue_snapshot().unwrap();
+    assert_eq!(saved.rows[0].result_ids.len(), 1);
+    let version = &saved.rows[0].result_ids[0];
     for (i, owner) in [facade, read::open_app(&path)].into_iter().enumerate() {
         let window = open_shell(cx, owner.clone());
         cx.update_window(window, |_, w, cx| {
@@ -160,7 +163,15 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
             assert!(w.find_all("result-1").is_empty());
         })
         .unwrap();
-        assert_eq!(owner.queue_snapshot().counts.done, 1);
+        let local = owner.queue_snapshot();
+        assert_eq!(local.counts.done, 1);
+        let source = local.result(version).unwrap();
+        assert_eq!(source.job.id, id);
+        assert_eq!(source.path, files[0]);
+        let draft = source.draft().unwrap();
+        assert_eq!(draft["text"], "Двор");
+        assert_eq!(draft["enqueue"], true);
+        assert!(!draft.contains_key("request_id"));
         let reader = if i == 0 {
             client.clone()
         } else {
@@ -172,6 +183,7 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
         assert_eq!(view.revision, remote.revision + 1);
         assert_eq!(view.rows[0].id, id);
         assert_eq!(view.rows[0].files, files);
+        assert_eq!(view.rows[0].result_ids, saved.rows[0].result_ids);
         assert!(owner.queue_arc().next_runnable().is_none());
     }
 }

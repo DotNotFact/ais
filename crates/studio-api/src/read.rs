@@ -146,6 +146,7 @@ pub struct StepView {
 /// `<design_system>`:211) и таблицу вкладки «Очередь».
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueRow {
+    pub result_ids: Vec<String>,
     pub request_id: Option<String>,
     pub retry_of: Option<String>,
     /// 8 hex-символов (Queue.cs:30; parity-map:56).
@@ -1639,6 +1640,7 @@ impl ReadFacade {
                     .iter()
                     .any(|group| group.eq_ignore_ascii_case(&it.group)));
         QueueRow {
+            result_ids: crate::results::result_ids(it),
             request_id: it.request_id.clone(),
             retry_of: it.retry_of.clone(),
             id: it.id.clone(),

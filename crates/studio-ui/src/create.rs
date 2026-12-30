@@ -323,6 +323,7 @@ mod tests {
     /// Строка очереди фикстуры для защиты от дубля (разрыв №2 аудита 15.12).
     fn row_fixture(status: QueueStatus, topic: &str, text: &str) -> QueueRow {
         QueueRow {
+            result_ids: Vec::new(),
             request_id: None,
             retry_of: None,
             id: "aaaa1111".to_string(),

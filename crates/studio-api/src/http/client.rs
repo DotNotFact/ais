@@ -105,6 +105,7 @@ pub struct RemoteQueue {
 /// Статус остаётся строкой для совместимости с новыми версиями демона.
 #[derive(Debug, PartialEq, serde::Deserialize)]
 pub struct RemoteJob {
+    pub result_ids: Vec<String>,
     pub request_id: Option<String>,
     pub retry_of: Option<String>,
     pub id: String,
