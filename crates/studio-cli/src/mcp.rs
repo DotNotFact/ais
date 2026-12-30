@@ -32,6 +32,8 @@ pub fn run(settings_path: &Path) -> anyhow::Result<()> {
     let stdout = io::stdout();
     // BufReader<Stdin> вместо StdinLock: elicitation читает stdin из reader-потока,
     // а MutexGuard<StdinRaw> — не Send.
+    // На части версий stable этой проверки ещё нет. Область ограничена одним let.
+    #[allow(unknown_lints)]
     #[allow(
         clippy::bufreader_stdin,
         reason = "McpServer::serve requires Send + static. StdinLock cannot cross threads."
