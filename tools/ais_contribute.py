@@ -100,7 +100,7 @@ def safe_path(raw):
         info = path.lstat()
         require(not path.is_symlink() and not (getattr(info, "st_file_attributes", 0) & 0x400),
                 "Ссылки, junction и reparse points исключены.")
-    require(path.is_file() and path.resolve().is_relative_to(Path.cwd())
+    require(path.is_file() and path.resolve(strict=True).is_relative_to(Path.cwd().resolve(strict=True))
             and path.suffix.casefold() not in DENY_EXT and path.stat().st_size <= 2_000_000,
             "Разрешены только отдельные исходные файлы до 2 МБ.")
     data = path.read_bytes()

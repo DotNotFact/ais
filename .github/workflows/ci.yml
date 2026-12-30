@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -41,6 +42,10 @@ jobs:
           python -B -m unittest discover -s tests -p test_handoff.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tests -p test_ais_checkpoint.py -v
+      - name: Verify the shipped handoff against Git history
+        env:
+          PYTHONUTF8: "1"
+        run: python -B tools/ais_handoff.py
   motion:
     runs-on: ubuntu-latest
     defaults:

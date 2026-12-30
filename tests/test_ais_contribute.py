@@ -106,6 +106,16 @@ class Contribution(unittest.TestCase):
             with self.assertRaises(c.Refusal):
                 self.go("push","17")
 
+    def test_equivalent_working_directory_spelling(self):
+        # Windows runner TEMP can use a short 8.3 name. Model an equivalent
+        # spelling on every platform without requiring 8.3 support on the disk.
+        parent = Path.cwd()
+        (parent / "nested").mkdir()
+        with patch.object(Path, "cwd", return_value=parent / "nested" / ".."):
+            self.assertEqual(c.safe_path("первый файл.md"), "первый файл.md")
+            with self.assertRaises(c.Refusal):
+                c.safe_path("../первый файл.md")
+
     def test_single_file_checkpoint(self):
         self.go("checkpoint","17","-m","Первый шаг","--push","--","первый файл.md")
         self.assertIn(("git","--literal-pathspecs","add","--","первый файл.md"),self.calls)
