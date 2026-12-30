@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import sys
 import numpy as np
 
 FPS = 30
@@ -134,9 +135,18 @@ def check(path):
     return report
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("videos", nargs="+", type=Path)
-    reports = {str(p):check(p) for p in parser.parse_args().videos}
+    args = parser.parse_args()
+    try:
+        reports = {str(p): check(p) for p in args.videos}
+    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, subprocess.SubprocessError) as err:
+        print(f"Visibility check failed: {err}", file=sys.stderr)
+        return 1
     print(json.dumps(reports, indent=2))
-    raise SystemExit(int(any(r["failures"] for v in reports.values() for r in v.values())))
+    return int(any(r["failures"] for v in reports.values() for r in v.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

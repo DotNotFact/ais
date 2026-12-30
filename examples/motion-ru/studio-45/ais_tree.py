@@ -5,6 +5,7 @@ from math import dist, isfinite
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 HERE = Path(__file__).resolve().parent
 FPS = 30
@@ -109,23 +110,32 @@ def sample(video):
                 for name, (x,y,X,Y) in regions.items()} for f, im in zip(frames, images)}
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--video', action='store_true', help='Sample existing MP4 via ffmpeg')
     parser.add_argument('--details', action='store_true')
     args = parser.parse_args()
-    geo = geometry((HERE/'master.cjs').read_text(encoding='utf8'))
-    variant = HERE/'master-tree.cjs'
-    if variant.exists():
-        new_geo = geometry(variant.read_text(encoding='utf8'), revised=True)
-        if geo != new_geo:
-            raise ValueError('Tree coordinates or names changed')
-        result = dict(before=measure(geo), after_source=measure(new_geo, True))
-    else:
-        result = dict(before=measure(geo), after_simulated=measure(geo, True))
-    if not args.details:
-        for report in result.values():
-            report.pop('labels')
-    if args.video:
-        result['before_dark_pixels'] = sample(HERE/'master-video.mp4')
+    try:
+        geo = geometry((HERE/'master.cjs').read_text(encoding='utf8'))
+        variant = HERE/'master-tree.cjs'
+        if variant.exists():
+            new_geo = geometry(variant.read_text(encoding='utf8'), revised=True)
+            if geo != new_geo:
+                raise ValueError('Tree coordinates or names changed')
+            result = dict(before=measure(geo), after_source=measure(new_geo, True))
+        else:
+            result = dict(before=measure(geo), after_simulated=measure(geo, True))
+        if not args.details:
+            for report in result.values():
+                report.pop('labels')
+        if args.video:
+            result['before_dark_pixels'] = sample(HERE/'master-video.mp4')
+    except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, subprocess.SubprocessError) as err:
+        print(f'Tree check failed: {err}', file=sys.stderr)
+        return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
