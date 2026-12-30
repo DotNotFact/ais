@@ -466,10 +466,14 @@ mod tests {
     /// иначе `make`/`ps`/`queue_status` ломаются при рассинхроне версий (ревью 30.12, P1).
     #[test]
     fn remote_job_tolerates_missing_result_ids() {
-        let json = r#"{"id":"8cd10000","topic":"photo","status":"done","runnable":false,"files":[]}"#;
+        let json =
+            r#"{"id":"8cd10000","topic":"photo","status":"done","runnable":false,"files":[]}"#;
         let job: RemoteJob =
             serde_json::from_str(json).expect("отсутствие result_ids не должно ломать разбор");
-        assert!(job.result_ids.is_empty(), "старший демон без result_ids → пустой vec");
+        assert!(
+            job.result_ids.is_empty(),
+            "старший демон без result_ids → пустой vec"
+        );
         assert_eq!(job.id, "8cd10000");
     }
 
