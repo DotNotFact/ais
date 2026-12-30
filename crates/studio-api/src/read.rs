@@ -4862,8 +4862,8 @@ impl ReadFacade {
     /// Восстановление Job из payload при `JobQueue::load` (Queue.cs:73/89 builder — C#
     /// передаёт `BuildJob`). Err → error-карточка (Queue.cs:106; parity-map:38,50).
     ///
-    /// Владелец вызывает при старте: `queue.load(&|v| facade.restore(v))`
-    /// (паритет Program.cs:56 — Load при старте).
+    /// При старте до получения права записи на очередь вызывается
+    /// `queue.load_snapshot(&|v| facade.restore(v))`.
     ///
     /// # Errors
     ///
@@ -5528,7 +5528,9 @@ pub fn open_app(settings_path: &Path) -> Arc<ReadFacade> {
         Ok(()) => {
             let queue = Arc::new(JobQueue::default_with_file(settings.queue_file()));
             let facade = ReadFacade::open(settings.clone(), Arc::clone(&queue));
-            match queue.load(&|payload| facade.restore(payload)) {
+            // Ещё не получены порт и worker.lock. Второе окно не должно сохранять
+            // восстановленные статусы поверх очереди работающего демона.
+            match queue.load_snapshot(&|payload| facade.restore(payload)) {
                 Ok(()) => return Arc::new(facade),
                 Err(err) => err.to_string(),
             }
