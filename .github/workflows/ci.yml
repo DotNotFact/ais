@@ -72,6 +72,7 @@ jobs:
         run: cargo build --release
 
       - name: Test (workspace)
+        id: workspace_tests
         run: cargo test --workspace
 
       # ROOT (26.12.2026, docs/decisions.md): чистый старт больше не создаёт settings.json
@@ -96,7 +97,10 @@ jobs:
       # зависимостей по deny.toml (лицензии/advisories/bans/sources). Версия
       # закреплена для детерминизма; политика — инж. стандарт 4 RUST-STUDIO-BOOTSTRAP.md.
       - name: Install cargo-deny
+        id: install_deny
+        if: ${{ !cancelled() && steps.workspace_tests.outcome == 'success' }}
         run: cargo install cargo-deny --locked --version 0.22.3
 
       - name: Dependency gate (cargo-deny)
+        if: ${{ !cancelled() && steps.install_deny.outcome == 'success' }}
         run: cargo deny check
