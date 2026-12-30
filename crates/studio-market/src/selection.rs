@@ -179,7 +179,7 @@ fn check_dimension(
 /// Требования включают все обязательные комплекты той же функции.
 /// Повтор ссылки и ромб зависимостей не увеличивают место на диске.
 pub(crate) struct Requirements<'a> {
-    kits: Vec<&'a Kit>,
+    pub(crate) kits: Vec<&'a Kit>,
     pub(crate) components: Vec<&'a KitComponent>,
 }
 
@@ -234,6 +234,8 @@ pub(crate) fn requirements<'a>(
                 ready.insert(&c.id);
                 if let Some(first) = files.insert(&c.id, c) {
                     if first.kind != c.kind
+                        || first.license != c.license
+                        || first.platforms != c.platforms
                         || first.version != c.version
                         || first.source != c.source
                         || first.sha256 != c.sha256
