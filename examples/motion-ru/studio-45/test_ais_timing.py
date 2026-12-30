@@ -2,6 +2,9 @@
 import unittest
 from ais_timing import HERE, audit, source_windows
 
+# Synthetic probe metadata; the label only pins the report's video field.
+VIDEO = "fixture.mp4"
+
 
 class Timing(unittest.TestCase):
     def setUp(self):
@@ -11,7 +14,8 @@ class Timing(unittest.TestCase):
                          frames=[dict(pts=i * 512, duration=512) for i in range(1350)])
 
     def test_strict_boundaries_and_last_frame(self):
-        result = audit(self.source, self.data, trace=True)
+        result = audit(self.source, self.data, VIDEO, trace=True)
+        self.assertEqual(result["video"], VIDEO)
         self.assertEqual([x["frames"] for x in result["overlaps"].values()], [30, 47, 24, 60, 17, 26])
         trace = result["trace"]
         self.assertEqual(trace[159]["layers"], ["intro"])
@@ -25,15 +29,15 @@ class Timing(unittest.TestCase):
         for value in (None, 511 * 512, 512 * 512 + 1):
             self.data["frames"][512]["pts"] = value
             with self.assertRaisesRegex(ValueError, "frame 512"):
-                audit(self.source, self.data)
+                audit(self.source, self.data, VIDEO)
 
     def test_final_duration_and_truncation(self):
         self.data["frames"][-1]["duration"] = 511
         with self.assertRaisesRegex(ValueError, "frame 1349"):
-            audit(self.source, self.data)
+            audit(self.source, self.data, VIDEO)
         self.data["frames"].pop()
         with self.assertRaisesRegex(ValueError, "1350"):
-            audit(self.source, self.data)
+            audit(self.source, self.data, VIDEO)
 
     def test_full_dispatch_required(self):
         for old, new in (("tree(b-28", "tree(b-80"),

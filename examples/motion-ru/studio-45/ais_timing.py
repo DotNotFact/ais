@@ -103,7 +103,7 @@ def probe(video):
     return json.loads(run.stdout)
 
 
-def audit(source, metadata, trace=False):
+def audit(source, metadata, video, trace=False):
     windows = source_windows(source)
     stream, = metadata["streams"]
     tick = Fraction(stream["time_base"])
@@ -133,9 +133,11 @@ def audit(source, metadata, trace=False):
             raise ValueError(f"missing overlap {a}/{b}")
         joins[f"{a}/{b}"] = dict(start=start, stop=stop, frames=stop-start,
                                  pts=[frames[j]["pts"] for j in (start-1, start, stop-1, stop)])
-    report = dict(frames=len(frames), seconds=45, fps=FPS, time_base=str(tick),
-                  first_pts=frames[0]["pts"], last_pts=frames[-1]["pts"],
-                  windows=windows, overlaps=joins)
+    # The video label keeps per-video timing reports distinguishable, as in
+    # compare.json and visibility.json.
+    report = dict(video=str(video), frames=len(frames), seconds=45, fps=FPS,
+                  time_base=str(tick), first_pts=frames[0]["pts"],
+                  last_pts=frames[-1]["pts"], windows=windows, overlaps=joins)
     if trace:
         report["trace"] = records
     return report
@@ -148,7 +150,8 @@ def main():
     parser.add_argument("--trace", action="store_true", help="include each decoded frame PTS")
     args = parser.parse_args()
     try:
-        result = audit(args.master.read_text(encoding="utf-8"), probe(args.video), args.trace)
+        result = audit(args.master.read_text(encoding="utf-8"), probe(args.video),
+                       args.video, args.trace)
     except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError, subprocess.SubprocessError) as err:
         print(f"Timing check failed: {err}", file=sys.stderr)
         return 1
