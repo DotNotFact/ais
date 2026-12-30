@@ -1,0 +1,58 @@
+{
+  "before": {
+    "origin": 28.0,
+    "speed": 500,
+    "root_terminal_frame": 1051,
+    "root_distance_frame": 1053,
+    "early": 30,
+    "largest_lead_frames": 106,
+    "largest_lead_label": "Кривые",
+    "all_tips_window": [
+      1115,
+      1175
+    ],
+    "all_tips_seconds": 2.0,
+    "all_full_window": [
+      1115,
+      1175
+    ],
+    "all_full_seconds": 2.0
+  },
+  "after_source": {
+    "origin": 25.5,
+    "speed": 390,
+    "root_terminal_frame": 1007,
+    "root_distance_frame": 1010,
+    "early": 0,
+    "largest_lead_frames": 0,
+    "largest_lead_label": null,
+    "all_tips_window": [
+      1088,
+      1175
+    ],
+    "all_tips_seconds": 2.9,
+    "all_full_window": [
+      1097,
+      1175
+    ],
+    "all_full_seconds": 2.6
+  },
+  "before_dark_pixels": {
+    "1035": {
+      "late_label": 521,
+      "root": 0
+    },
+    "1055": {
+      "late_label": 521,
+      "root": 6176
+    },
+    "1120": {
+      "late_label": 647,
+      "root": 8060
+    },
+    "1174": {
+      "late_label": 631,
+      "root": 7904
+    }
+  }
+}
