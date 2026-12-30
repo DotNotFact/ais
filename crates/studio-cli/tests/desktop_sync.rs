@@ -340,10 +340,18 @@ fn concurrent_submission_replay_cancel_and_explicit_retry() {
     let queue = owner.queue_arc();
     queue.cancel(id).unwrap();
     let cancelled = client.queue_snapshot().unwrap();
-    queue.mark_running(id).unwrap();
-    queue.mark_done_files(id, vec!["late.png".into()]).unwrap();
-    queue.mark_error(id, "late".into()).unwrap();
-    queue.mark_done(id).unwrap();
+    assert!(!queue.try_claim(id).unwrap());
+    assert!(matches!(
+        queue.mark_running(id),
+        Err(studio_queue::QueueError::Cancelled)
+    ));
+    for outcome in [
+        queue.mark_done_files(id, vec!["late.png".into()]),
+        queue.mark_error(id, "late".into()),
+        queue.mark_done(id),
+    ] {
+        assert!(matches!(outcome, Err(studio_queue::QueueError::Cancelled)));
+    }
     assert_eq!(cancelled.rows[0].status, "cancelled");
     assert_eq!(client.queue_snapshot().unwrap(), cancelled);
     let restored = read::open_app(&path);
@@ -357,4 +365,9 @@ fn concurrent_submission_replay_cancel_and_explicit_retry() {
     assert_eq!(after.rows.len(), 2);
     assert_eq!(after.rows[1].retry_of.as_deref(), Some(id));
     assert_eq!(after.rows[1].request_id, None);
+    restored.queue_arc().clear_finished().unwrap();
+    let after_clear = read::open_app(&path);
+    let read_back = serve(&after_clear);
+    assert_eq!(read_back.post_json("/api/run", &payload).unwrap().0, 409);
+    assert_eq!(read_back.queue_snapshot().unwrap().rows.len(), 1);
 }

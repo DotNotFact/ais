@@ -22,9 +22,11 @@ use crate::item::{
 /// Ошибки очереди — только thiserror (AGENTS.md: в либах unwrap/expect/panic запрещены).
 #[derive(Debug, Error)]
 pub enum QueueError {
+    #[error("задача отменена до запуска")]
+    Cancelled,
     #[error("request_id должен быть непустой строкой без пробелов по краям")]
     InvalidRequestId,
-    #[error("request_id уже занят другим запросом")]
+    #[error("request_id уже использован для другой или удалённой задачи")]
     RequestConflict,
     /// Ошибка чтения/записи queue.json (путь → причина).
     #[error("не удалось прочитать очередь {path}: {source}")]
@@ -101,6 +103,7 @@ pub struct JobQueue {
 
 #[derive(Debug, Default)]
 struct Inner {
+    accepted: std::collections::BTreeSet<String>,
     revision: u64,
     items: Vec<QueueItem>,
     running: Running,
@@ -234,6 +237,43 @@ impl JobQueue {
         ))
     }
 
+    /// Повтор доставки не требует повторного чтения исходных файлов.
+    ///
+    /// # Errors
+    /// Ключ некорректен, содержимое изменилось или карточка уже удалена.
+    pub fn replay(&self, key: &str, digest: &str) -> Result<Option<QueueItem>, QueueError> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::lookup_request(&inner, key, digest)
+    }
+
+    fn lookup_request(
+        inner: &Inner,
+        key: &str,
+        digest: &str,
+    ) -> Result<Option<QueueItem>, QueueError> {
+        if key.is_empty() || key.trim() != key {
+            return Err(QueueError::InvalidRequestId);
+        }
+        if let Some(it) = inner
+            .items
+            .iter()
+            .find(|it| it.request_id.as_deref() == Some(key))
+        {
+            return if it.request_digest.as_deref() == Some(digest) {
+                Ok(Some(it.clone()))
+            } else {
+                Err(QueueError::RequestConflict)
+            };
+        }
+        if inner.accepted.contains(key) {
+            return Err(QueueError::RequestConflict);
+        }
+        Ok(None)
+    }
+
     /// Проверка ключа и запись под одним замком. Идентификатор назначает только очередь.
     ///
     /// # Errors
@@ -244,19 +284,12 @@ impl JobQueue {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(key) = &item.request_id {
-            if key.is_empty() || key.trim() != key || item.request_digest.is_none() {
-                return Err(QueueError::InvalidRequestId);
-            }
-            if let Some(original) = inner
-                .items
-                .iter()
-                .find(|it| it.request_id.as_ref() == Some(key))
-            {
-                return if item.request_digest == original.request_digest {
-                    Ok(original.clone())
-                } else {
-                    Err(QueueError::RequestConflict)
-                };
+            let digest = item
+                .request_digest
+                .as_deref()
+                .ok_or(QueueError::InvalidRequestId)?;
+            if let Some(original) = Self::lookup_request(&inner, key, digest)? {
+                return Ok(original);
             }
         }
         item.id = self.new_id();
@@ -442,6 +475,18 @@ impl JobQueue {
         let before_running = inner.running.flag;
         let before_groups = inner.running_groups.clone();
         // Queue.cs:109: InsertRange без дублей по id (MINOR-4: НЕ clear()).
+        let mut accepted = root
+            .get("acceptedRequests")
+            .cloned()
+            .map(serde_json::from_value::<std::collections::BTreeSet<String>>)
+            .transpose()
+            .map_err(|e| QueueError::Corrupt {
+                reason: e.to_string(),
+            })?
+            .unwrap_or_default();
+        accepted.extend(loaded.iter().filter_map(|it| it.request_id.clone()));
+        let previous_keys = inner.accepted.clone();
+        inner.accepted.extend(accepted);
         let previous = inner.revision;
         inner.revision = previous.max(
             root.get("revision")
@@ -462,6 +507,7 @@ impl JobQueue {
         }
         // Queue.cs:112: Save() после Load — под тем же замком (save_locked), без окна гонки.
         if let Err(e) = self.save_locked(&mut inner) {
+            inner.accepted = previous_keys;
             inner.revision = previous;
             inner.items = before_items;
             inner.running.flag = before_running;
@@ -517,7 +563,9 @@ impl JobQueue {
             .ok_or_else(|| QueueError::Corrupt {
                 reason: "исчерпаны ревизии очереди".into(),
             })?;
-        let doc = serde_json::json!({ "revision":revision, "running": false, "runningGroups": [], "items": items });
+        let mut accepted = inner.accepted.clone();
+        accepted.extend(inner.items.iter().filter_map(|it| it.request_id.clone()));
+        let doc = serde_json::json!({ "acceptedRequests":accepted, "revision":revision, "running": false, "runningGroups": [], "items": items });
         let text = serde_json::to_string_pretty(&doc).map_err(|e| QueueError::Corrupt {
             reason: e.to_string(),
         })?;
@@ -580,6 +628,7 @@ impl JobQueue {
                 source: e,
             });
         }
+        inner.accepted = accepted;
         inner.revision = revision;
         Ok(())
     }
@@ -642,7 +691,7 @@ impl JobQueue {
             .iter()
             .any(|it| it.id == id && it.status == STATUS_CANCELLED)
         {
-            return Ok(());
+            return Err(QueueError::Cancelled);
         }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner.items.iter().find(|it| it.id == id).map(|it| {
@@ -693,7 +742,7 @@ impl JobQueue {
             .iter()
             .any(|it| it.id == id && it.status == STATUS_CANCELLED)
         {
-            return Ok(());
+            return Err(QueueError::Cancelled);
         }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner
@@ -735,7 +784,7 @@ impl JobQueue {
             .iter()
             .any(|it| it.id == id && it.status == STATUS_CANCELLED)
         {
-            return Ok(());
+            return Err(QueueError::Cancelled);
         }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner
@@ -778,7 +827,7 @@ impl JobQueue {
             .iter()
             .any(|it| it.id == id && it.status == STATUS_CANCELLED)
         {
-            return Ok(());
+            return Err(QueueError::Cancelled);
         }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner

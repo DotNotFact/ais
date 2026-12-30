@@ -4935,6 +4935,19 @@ impl ReadFacade {
         retry_of: Option<&str>,
     ) -> Result<QueueItem, ApiError> {
         let start_now = retry_of.is_some();
+        let receipt = if let Some(key) = payload.get("request_id") {
+            use sha2::{Digest, Sha256};
+            let key = key.as_str().ok_or(QueueError::InvalidRequestId)?;
+            let mut original = Value::Object(payload.clone());
+            original.sort_all_objects();
+            let digest = format!("{:x}", Sha256::digest(original.to_string().as_bytes()));
+            if let Some(existing) = self.queue.replay(key, &digest)? {
+                return Ok(existing);
+            }
+            Some((key, digest))
+        } else {
+            None
+        };
         // C# Enqueue (Program.cs:188): BuildJob — единая точка входа.
         let job = self.build_payload(payload)?;
 
@@ -4975,16 +4988,9 @@ impl ReadFacade {
             now_iso(),
         );
         item.retry_of = retry_of.map(str::to_owned);
-        if let Some(key) = payload.get("request_id") {
-            use sha2::{Digest, Sha256};
-            let key = key.as_str().ok_or(QueueError::InvalidRequestId)?;
-            let mut original = Value::Object(payload.clone());
-            original.sort_all_objects();
+        if let Some((key, digest)) = receipt {
             item.request_id = Some(key.to_owned());
-            item.request_digest = Some(format!(
-                "{:x}",
-                Sha256::digest(original.to_string().as_bytes())
-            ));
+            item.request_digest = Some(digest);
         }
         Ok(self.queue.submit(item)?)
     }
@@ -7598,6 +7604,25 @@ mod tests {
         owner_load(&facade, &q2);
         let it = q2.find(&i1.id).expect("элемент найден");
         assert!(!it.auto, "после перезапуска auto=false");
+    }
+
+    #[test]
+    fn replay_does_not_require_the_original_file() {
+        let (f, queue, facade) = full_setup("receipt");
+        let doc = f.settings.data_dir().join("input.md");
+        fs::write(
+            &doc,
+            "Текст отдельного учебного фильма для проверки повторной отправки.",
+        )
+        .unwrap();
+        let payload = serde_json::json!({"recipe":"film-test","topic":"Ponial","name":"03-Threading/Lock",
+            "textFile":doc,"request_id":"file-test"});
+        let payload = payload.as_object().unwrap();
+        let item = facade.enqueue(payload).unwrap();
+        fs::rename(&doc, doc.with_extension("archived")).unwrap();
+        assert!(facade.build_payload(payload).is_err());
+        assert_eq!(facade.enqueue(payload).unwrap().id, item.id);
+        assert_eq!(queue.snapshot().len(), 1);
     }
 
     #[test]
