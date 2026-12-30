@@ -19,6 +19,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  git-checkpoint:
+    name: Git checkpoint and handoff (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify the local origin, branch isolation and handoff
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -B -m unittest discover -s tests -p test_ais_contribute.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tests -p test_handoff.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s tests -p test_ais_checkpoint.py -v
   motion:
     runs-on: ubuntu-latest
     defaults:
