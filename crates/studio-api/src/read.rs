@@ -1460,13 +1460,13 @@ impl ReadFacade {
     #[allow(clippy::cast_possible_truncation)] // C# (int)waitAhead: усечение как в оригинале.
     #[allow(clippy::too_many_lines)] // Строки + второй проход остатков/стартов (Dashboard.cs:529-587) одной операцией.
     pub fn queue_snapshot(&self) -> QueueSnapshot {
-        let items = self.queue.snapshot();
+        let (items, running, groups) = self.queue.snapshot_with_controls();
         let mut counts = StatusCounts::default();
         let mut rows: Vec<QueueRow> = items
             .iter()
             .enumerate()
             .map(|(idx, it)| {
-                let row = self.row_for(idx, it);
+                let row = self.row_for(idx, it, running, &groups);
                 match &row.status {
                     QueueStatus::Known(KnownQueueStatus::Waiting) => counts.waiting += 1,
                     QueueStatus::Known(KnownQueueStatus::Running) => counts.running += 1,
@@ -1565,7 +1565,7 @@ impl ReadFacade {
             }
         }
         QueueSnapshot {
-            running: self.queue.running(),
+            running,
             rows,
             counts,
             left_sec,
@@ -1576,7 +1576,7 @@ impl ReadFacade {
     /// Строка задачи снимка: `position` — 1-based порядковый номер; ETA/VRAM/заголовок —
     /// из рецепта по ключу (recipes.json); тема/ключ — из job, у error-карточки — из payload.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // Шаги/варианты малы; (int) как C#.
-    fn row_for(&self, idx: usize, it: &QueueItem) -> QueueRow {
+    fn row_for(&self, idx: usize, it: &QueueItem, running: bool, groups: &[String]) -> QueueRow {
         let recipe_key = match &it.job {
             Some(job) => job.recipe.key.clone(),
             None => payload_str(it, "recipe"),
@@ -1630,10 +1630,8 @@ impl ReadFacade {
         }
         let runnable = it.status == "waiting"
             && (it.auto
-                || self.queue.running()
-                || self
-                    .queue
-                    .running_groups()
+                || running
+                || groups
                     .iter()
                     .any(|group| group.eq_ignore_ascii_case(&it.group)));
         QueueRow {

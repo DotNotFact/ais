@@ -93,7 +93,7 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
     let root = dir.path();
     let (path, exe) = portable_profile(root);
     let facade = read::open_app(&path);
-    let _cli = serve(&facade);
+    let client = serve(&facade);
     let id = enqueue(&exe, root, "Урок", false);
     let queue = facade.queue_arc();
     queue.mark_running(&id).unwrap();
@@ -106,6 +106,13 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
         "Сэмплинг".clone_into(&mut p.stage_text);
     }
     cx.update(gpui_kit::init);
+    let remote = client.queue_snapshot().unwrap();
+    assert_eq!(remote.rows.len(), 1);
+    assert_eq!(remote.rows[0].id, id);
+    assert_eq!(remote.rows[0].percent, Some(67.));
+    assert_eq!(remote.rows[0].stage.as_deref(), Some("Сэмплинг"));
+    assert_eq!(remote.rows[0].status, "running");
+    assert_eq!(remote.rows[0].total, Some(70.3));
     let middle = open_shell(cx, facade.clone());
     cx.update_window(middle, |_, w, _| {
         let el = w.find("workspace-progress");
@@ -124,7 +131,7 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
     let files = vec![file.to_string_lossy().into_owned()];
     queue.mark_done_files(&id, files.clone()).unwrap();
 
-    for owner in [facade, read::open_app(&path)] {
+    for (i, owner) in [facade, read::open_app(&path)].into_iter().enumerate() {
         let window = open_shell(cx, owner.clone());
         cx.update_window(window, |_, w, cx| {
             assert!(w.find_all("workspace-progress").is_empty());
@@ -139,9 +146,15 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
             assert!(w.find_all("result-1").is_empty());
         })
         .unwrap();
-        let view = owner.queue_snapshot();
+        assert_eq!(owner.queue_snapshot().counts.done, 1);
+        let reader = if i == 0 {
+            client.clone()
+        } else {
+            serve(&owner)
+        };
+        let view = reader.queue_snapshot().unwrap();
         assert_eq!(view.rows.len(), 1);
-        assert_eq!(view.counts.done, 1);
+        assert_eq!(view.rows[0].status, "done");
         assert_eq!(view.rows[0].id, id);
         assert_eq!(view.rows[0].files, files);
         assert!(owner.queue_arc().next_runnable().is_none());

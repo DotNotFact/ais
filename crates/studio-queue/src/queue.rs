@@ -159,6 +159,20 @@ impl JobQueue {
             .clone()
     }
 
+    /// Список и условия запуска одной версии, без повторного захвата замка на каждую строку.
+    #[must_use]
+    pub fn snapshot_with_controls(&self) -> (Vec<QueueItem>, bool, Vec<String>) {
+        let state = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            state.items.clone(),
+            state.running.flag,
+            state.running_groups.clone(),
+        )
+    }
+
     /// Элементы очереди (снимок; Queue.cs:162–164 `Snapshot`).
     #[must_use]
     pub fn snapshot(&self) -> Vec<QueueItem> {

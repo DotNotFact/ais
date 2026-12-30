@@ -94,6 +94,27 @@ pub struct Client {
     daemon_log: PathBuf,
 }
 
+/// Поля ответа HTTP для наблюдения за очередью. Не формат файла queue.json.
+#[derive(Debug, serde::Deserialize)]
+pub struct RemoteQueue {
+    pub running: bool,
+    pub rows: Vec<RemoteJob>,
+}
+
+/// Статус остаётся строкой для совместимости с новыми версиями демона.
+#[derive(Debug, serde::Deserialize)]
+pub struct RemoteJob {
+    pub id: String,
+    pub topic: String,
+    pub status: String,
+    pub runnable: bool,
+    pub stage: Option<String>,
+    pub percent: Option<f64>,
+    pub total: Option<f64>,
+    pub error: Option<String>,
+    pub files: Vec<String>,
+}
+
 impl Client {
     /// Клиент по настройкам студии: порт — из конфига (AGENTS.md: числа не хардкодятся);
     /// таймаут — [`bridge_timeout`] (покрывает серверный handler-бюджет + запас на 503).
@@ -127,6 +148,21 @@ impl Client {
     #[must_use]
     pub fn origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.addr.port())
+    }
+
+    /// Снимок владельца очереди без открытия локального хранилища или запуска демона.
+    ///
+    /// # Errors
+    /// Ошибка связи, неожиданный статус HTTP или несовместимый формат снимка.
+    pub fn queue_snapshot(&self) -> Result<RemoteQueue, ClientError> {
+        let (code, body) = self.get_json("/api/queue/state")?;
+        if code != 200 {
+            return Err(ClientError::Protocol(format!(
+                "снимок очереди: HTTP {code}"
+            )));
+        }
+        serde_json::from_value(body)
+            .map_err(|e| ClientError::Protocol(format!("снимок очереди: {e}")))
     }
 
     /// `GET path` → (статус, JSON-тело). Не-JSON/пустое тело → [`Value::Null`].
