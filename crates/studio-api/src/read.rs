@@ -146,6 +146,8 @@ pub struct StepView {
 /// `<design_system>`:211) и таблицу вкладки «Очередь».
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueRow {
+    pub request_id: Option<String>,
+    pub retry_of: Option<String>,
     /// 8 hex-символов (Queue.cs:30; parity-map:56).
     pub id: String,
     /// Позиция в очереди: 1-based порядковый номер (порядок queue.json / снимка).
@@ -1637,6 +1639,8 @@ impl ReadFacade {
                     .iter()
                     .any(|group| group.eq_ignore_ascii_case(&it.group)));
         QueueRow {
+            request_id: it.request_id.clone(),
+            retry_of: it.retry_of.clone(),
             id: it.id.clone(),
             position: idx + 1,
             status: QueueStatus::from_raw(&it.status),
@@ -4902,7 +4906,7 @@ impl ReadFacade {
     ///
     /// См. [`Self::enqueue_inner`].
     pub fn enqueue(&self, payload: &Map<String, Value>) -> Result<QueueItem, ApiError> {
-        self.enqueue_inner(payload, false)
+        self.enqueue_inner(payload, None)
     }
 
     // ── Постановка (единая точка входа — BuildJob) ──
@@ -4928,8 +4932,9 @@ impl ReadFacade {
     fn enqueue_inner(
         &self,
         payload: &Map<String, Value>,
-        start_now: bool,
+        retry_of: Option<&str>,
     ) -> Result<QueueItem, ApiError> {
+        let start_now = retry_of.is_some();
         // C# Enqueue (Program.cs:188): BuildJob — единая точка входа.
         let job = self.build_payload(payload)?;
 
@@ -4960,10 +4965,28 @@ impl ReadFacade {
             .map_or_else(|| self.settings_lock().rewrite_mode.clone(), str::to_string);
 
         // Постановка через API очереди владельца (прямых записей queue.json из фасада нет).
-        let item = self
-            .queue
-            .add(Some(job), mode, Value::Object(p), group, auto, now_iso())?;
-        Ok(item)
+        let mut item = QueueItem::new(
+            String::new(),
+            Some(job),
+            mode,
+            Value::Object(p),
+            group,
+            auto,
+            now_iso(),
+        );
+        item.retry_of = retry_of.map(str::to_owned);
+        if let Some(key) = payload.get("request_id") {
+            use sha2::{Digest, Sha256};
+            let key = key.as_str().ok_or(QueueError::InvalidRequestId)?;
+            let mut original = Value::Object(payload.clone());
+            original.sort_all_objects();
+            item.request_id = Some(key.to_owned());
+            item.request_digest = Some(format!(
+                "{:x}",
+                Sha256::digest(original.to_string().as_bytes())
+            ));
+        }
+        Ok(self.queue.submit(item)?)
     }
 
     /// Повторить задачу (`RetryItem`, Program.cs:327–333): payload оригинала клоном,
@@ -4984,7 +5007,8 @@ impl ReadFacade {
             _ => Map::new(),
         };
         payload.insert("group".to_string(), Value::String(item.group.clone()));
-        self.enqueue_inner(&payload, true)
+        payload.remove("request_id");
+        self.enqueue_inner(&payload, Some(id))
     }
 
     /// «Снова» на error-карточке (C# Dashboard «↻ Снова» → `RetryItem`, Program.cs:342–348):

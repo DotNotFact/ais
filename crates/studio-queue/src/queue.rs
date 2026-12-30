@@ -22,6 +22,10 @@ use crate::item::{
 /// Ошибки очереди — только thiserror (AGENTS.md: в либах unwrap/expect/panic запрещены).
 #[derive(Debug, Error)]
 pub enum QueueError {
+    #[error("request_id должен быть непустой строкой без пробелов по краям")]
+    InvalidRequestId,
+    #[error("request_id уже занят другим запросом")]
+    RequestConflict,
     /// Ошибка чтения/записи queue.json (путь → причина).
     #[error("не удалось прочитать очередь {path}: {source}")]
     Io {
@@ -219,12 +223,46 @@ impl JobQueue {
         auto: bool,
         added: String,
     ) -> Result<QueueItem, QueueError> {
-        let id = self.new_id();
-        let item = QueueItem::new(id, job, mode, payload, group, auto, added);
+        self.submit(QueueItem::new(
+            String::new(),
+            job,
+            mode,
+            payload,
+            group,
+            auto,
+            added,
+        ))
+    }
+
+    /// Проверка ключа и запись под одним замком. Идентификатор назначает только очередь.
+    ///
+    /// # Errors
+    /// Конфликт ключа или отказ сохранения.
+    pub fn submit(&self, mut item: QueueItem) -> Result<QueueItem, QueueError> {
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(key) = &item.request_id {
+            if key.is_empty() || key.trim() != key || item.request_digest.is_none() {
+                return Err(QueueError::InvalidRequestId);
+            }
+            if let Some(original) = inner
+                .items
+                .iter()
+                .find(|it| it.request_id.as_ref() == Some(key))
+            {
+                return if item.request_digest == original.request_digest {
+                    Ok(original.clone())
+                } else {
+                    Err(QueueError::RequestConflict)
+                };
+            }
+        }
+        item.id = self.new_id();
+        while inner.items.iter().any(|it| it.id == item.id) {
+            item.id = self.new_id();
+        }
         inner.items.push(item.clone());
         // Мутация и откат под одним замком (save_locked): гонки отката с чужой правкой нет.
         if let Err(e) = self.save_locked(&mut inner) {
@@ -599,6 +637,13 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner
+            .items
+            .iter()
+            .any(|it| it.id == id && it.status == STATUS_CANCELLED)
+        {
+            return Ok(());
+        }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner.items.iter().find(|it| it.id == id).map(|it| {
             (
@@ -643,6 +688,13 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner
+            .items
+            .iter()
+            .any(|it| it.id == id && it.status == STATUS_CANCELLED)
+        {
+            return Ok(());
+        }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner
             .items
@@ -678,6 +730,13 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner
+            .items
+            .iter()
+            .any(|it| it.id == id && it.status == STATUS_CANCELLED)
+        {
+            return Ok(());
+        }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner
             .items
@@ -714,6 +773,13 @@ impl JobQueue {
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner
+            .items
+            .iter()
+            .any(|it| it.id == id && it.status == STATUS_CANCELLED)
+        {
+            return Ok(());
+        }
         // Снапшот затронутого элемента до мутации — откат при Err(save), как в cancel().
         let snapshot = inner
             .items

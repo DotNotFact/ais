@@ -311,3 +311,50 @@ fn cli_progress_and_cancel_follow_the_shared_queue(cx: &mut gpui_kit::TestAppCon
     assert_eq!(done.files, files);
     assert_eq!(fs::read_to_string(file).unwrap(), "Тест очереди");
 }
+
+#[test]
+fn concurrent_submission_replay_cancel_and_explicit_retry() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _exe) = portable_profile(dir.path());
+    let owner = read::open_app(&path);
+    let client = serve(&owner);
+    let payload = json!({"recipe":"photo","topic":"Дом","text":"Весенний сад у дома","enqueue":true,"request_id":"studio-test"});
+    let submit = || client.post_json("/api/run", &payload).unwrap();
+    let (first, second) = std::thread::scope(|scope| {
+        let other = scope.spawn(submit);
+        (submit(), other.join().unwrap())
+    });
+    assert_eq!(first.0, 200, "{first:?}");
+    assert_eq!(second, first);
+    let id = first.1["id"].as_str().unwrap();
+    let snapshot = client.queue_snapshot().unwrap();
+    assert_eq!(snapshot.rows.len(), 1);
+    assert_eq!(snapshot.rows[0].request_id.as_deref(), Some("studio-test"));
+    let mut changed = payload.clone();
+    changed["text"] = json!("Другая задача");
+    assert_eq!(client.post_json("/api/run", &changed).unwrap().0, 409);
+    changed["request_id"] = json!("");
+    assert_eq!(client.post_json("/api/run", &changed).unwrap().0, 400);
+    assert_eq!(client.queue_snapshot().unwrap(), snapshot);
+    let queue = owner.queue_arc();
+    queue.cancel(id).unwrap();
+    let cancelled = client.queue_snapshot().unwrap();
+    queue.mark_running(id).unwrap();
+    queue.mark_done_files(id, vec!["late.png".into()]).unwrap();
+    queue.mark_error(id, "late".into()).unwrap();
+    queue.mark_done(id).unwrap();
+    assert_eq!(cancelled.rows[0].status, "cancelled");
+    assert_eq!(client.queue_snapshot().unwrap(), cancelled);
+    let restored = read::open_app(&path);
+    let observer = serve(&restored);
+    let reordered = json!({"request_id":"studio-test","enqueue":true,"text":"Весенний сад у дома","topic":"Дом","recipe":"photo"});
+    assert_eq!(observer.post_json("/api/run", &reordered).unwrap(), first);
+    assert_eq!(observer.queue_snapshot().unwrap(), cancelled);
+    let retry = restored.retry_item(id).unwrap();
+    assert_ne!(retry.id, id);
+    let after = observer.queue_snapshot().unwrap();
+    assert_eq!(after.rows.len(), 2);
+    assert_eq!(after.rows[1].retry_of.as_deref(), Some(id));
+    assert_eq!(after.rows[1].request_id, None);
+}
