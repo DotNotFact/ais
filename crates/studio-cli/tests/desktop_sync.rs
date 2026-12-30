@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 use studio_api::{
-    http::{Client, HttpServer},
+    http::{Client, HttpServer, QueueChange},
     read,
 };
 use studio_ui::Shell;
@@ -94,9 +94,22 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
     let (path, exe) = portable_profile(root);
     let facade = read::open_app(&path);
     let client = serve(&facade);
+    let mut cursor = client.queue_snapshot().unwrap();
+    let mut late = client.queue_snapshot().unwrap();
     let id = enqueue(&exe, root, "Урок", false);
+    assert_eq!(
+        client.poll_queue(&mut cursor).unwrap(),
+        QueueChange::Committed
+    );
+    assert_eq!(cursor.rows[0].id, id);
+    assert_eq!(
+        client.poll_queue(&mut cursor).unwrap(),
+        QueueChange::Unchanged
+    );
     let queue = facade.queue_arc();
     queue.mark_running(&id).unwrap();
+    assert_eq!(client.poll_queue(&mut late).unwrap(), QueueChange::Resynced);
+    assert_eq!(late.rows[0].status, "running");
     {
         let live = facade.live_progress_arc();
         let mut p = live.lock().unwrap();
@@ -106,7 +119,8 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
         "Сэмплинг".clone_into(&mut p.stage_text);
     }
     cx.update(gpui_kit::init);
-    let remote = client.queue_snapshot().unwrap();
+    assert_eq!(client.poll_queue(&mut late).unwrap(), QueueChange::Live);
+    let remote = late;
     assert_eq!(remote.rows.len(), 1);
     assert_eq!(remote.rows[0].id, id);
     assert_eq!(remote.rows[0].percent, Some(67.));
@@ -155,6 +169,7 @@ fn late_shell_shows_cli_progress_then_a_single_persisted_result(cx: &mut gpui_ki
         let view = reader.queue_snapshot().unwrap();
         assert_eq!(view.rows.len(), 1);
         assert_eq!(view.rows[0].status, "done");
+        assert_eq!(view.revision, remote.revision + 1);
         assert_eq!(view.rows[0].id, id);
         assert_eq!(view.rows[0].files, files);
         assert!(owner.queue_arc().next_runnable().is_none());

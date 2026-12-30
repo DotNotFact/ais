@@ -95,14 +95,15 @@ pub struct Client {
 }
 
 /// Поля ответа HTTP для наблюдения за очередью. Не формат файла queue.json.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, PartialEq, serde::Deserialize)]
 pub struct RemoteQueue {
+    pub revision: u64,
     pub running: bool,
     pub rows: Vec<RemoteJob>,
 }
 
 /// Статус остаётся строкой для совместимости с новыми версиями демона.
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, PartialEq, serde::Deserialize)]
 pub struct RemoteJob {
     pub id: String,
     pub topic: String,
@@ -115,7 +116,35 @@ pub struct RemoteJob {
     pub files: Vec<String>,
 }
 
+/// Результат одного опроса. При разрыве клиент уже получил полный актуальный снимок.
+#[derive(Debug, PartialEq, Eq)]
+pub enum QueueChange {
+    Unchanged,
+    Live,
+    Committed,
+    Resynced,
+}
+
 impl Client {
+    /// Сравнивает с последним успешным снимком. При ошибке сохраняет позицию клиента.
+    ///
+    /// # Errors
+    /// Передаёт ошибку чтения снимка.
+    pub fn poll_queue(&self, current: &mut RemoteQueue) -> Result<QueueChange, ClientError> {
+        let next = self.queue_snapshot()?;
+        let change = if next == *current {
+            return Ok(QueueChange::Unchanged);
+        } else if next.revision == current.revision {
+            QueueChange::Live
+        } else if current.revision.checked_add(1) == Some(next.revision) {
+            QueueChange::Committed
+        } else {
+            QueueChange::Resynced
+        };
+        *current = next;
+        Ok(change)
+    }
+
     /// Клиент по настройкам студии: порт — из конфига (AGENTS.md: числа не хардкодятся);
     /// таймаут — [`bridge_timeout`] (покрывает серверный handler-бюджет + запас на 503).
     #[must_use]

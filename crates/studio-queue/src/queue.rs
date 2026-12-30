@@ -97,6 +97,7 @@ pub struct JobQueue {
 
 #[derive(Debug, Default)]
 struct Inner {
+    revision: u64,
     items: Vec<QueueItem>,
     running: Running,
     /// Группы, которые идут (Queue.cs:65 `runningGroups`).
@@ -162,11 +163,19 @@ impl JobQueue {
     /// Список и условия запуска одной версии, без повторного захвата замка на каждую строку.
     #[must_use]
     pub fn snapshot_with_controls(&self) -> (Vec<QueueItem>, bool, Vec<String>) {
+        let (_, items, running, groups) = self.versioned_snapshot();
+        (items, running, groups)
+    }
+
+    /// Ревизия и данные принадлежат одной успешной записи.
+    #[must_use]
+    pub fn versioned_snapshot(&self) -> (u64, Vec<QueueItem>, bool, Vec<String>) {
         let state = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         (
+            state.revision,
             state.items.clone(),
             state.running.flag,
             state.running_groups.clone(),
@@ -218,7 +227,7 @@ impl JobQueue {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         inner.items.push(item.clone());
         // Мутация и откат под одним замком (save_locked): гонки отката с чужой правкой нет.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             // C# save-ошибки проглатывает (decisions.md); здесь Err — контракт: откатываем
             // push, иначе задача «не поставлена», но висит в памяти (TODO 3.3).
             inner.items.retain(|i| i.id != item.id);
@@ -395,6 +404,12 @@ impl JobQueue {
         let before_running = inner.running.flag;
         let before_groups = inner.running_groups.clone();
         // Queue.cs:109: InsertRange без дублей по id (MINOR-4: НЕ clear()).
+        let previous = inner.revision;
+        inner.revision = previous.max(
+            root.get("revision")
+                .and_then(Value::as_u64)
+                .unwrap_or_default(),
+        );
         for l in loaded {
             if !inner.items.iter().any(|i| i.id == l.id) {
                 inner.items.push(l);
@@ -408,7 +423,8 @@ impl JobQueue {
             return Ok(());
         }
         // Queue.cs:112: Save() после Load — под тем же замком (save_locked), без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
+            inner.revision = previous;
             inner.items = before_items;
             inner.running.flag = before_running;
             inner.running_groups = before_groups;
@@ -435,11 +451,11 @@ impl JobQueue {
     /// [`QueueError::Io`] — ошибка записи/переименования.
     fn save(&self) -> Result<(), QueueError> {
         // MINOR-1: держим замок на всю сериализацию + запись (C# lock(gate) Queue.cs:118).
-        let inner = self
+        let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.save_locked(&inner)
+        self.save_locked(&mut inner)
     }
 
     /// Запись под уже удержанным замком: мутация + save + откат — одна критическая секция,
@@ -449,7 +465,7 @@ impl JobQueue {
     /// AIS-10: запись защищена ещё и межпроцессным замком (`<queue.json>.lock`,
     /// [`studio_core::filelock`]) — занятой замок → [`QueueError::Locked`], запись не
     /// выполняется.
-    fn save_locked(&self, inner: &Inner) -> Result<(), QueueError> {
+    fn save_locked(&self, inner: &mut Inner) -> Result<(), QueueError> {
         if self.file.as_os_str().is_empty() {
             return Err(QueueError::Io {
                 path: "queue.json".into(),
@@ -457,7 +473,13 @@ impl JobQueue {
             });
         }
         let items: Vec<Value> = inner.items.iter().map(QueueItem::to_json).collect();
-        let doc = serde_json::json!({ "running": false, "runningGroups": [], "items": items });
+        let revision = inner
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| QueueError::Corrupt {
+                reason: "исчерпаны ревизии очереди".into(),
+            })?;
+        let doc = serde_json::json!({ "revision":revision, "running": false, "runningGroups": [], "items": items });
         let text = serde_json::to_string_pretty(&doc).map_err(|e| QueueError::Corrupt {
             reason: e.to_string(),
         })?;
@@ -520,6 +542,7 @@ impl JobQueue {
                 source: e,
             });
         }
+        inner.revision = revision;
         Ok(())
     }
 
@@ -596,7 +619,7 @@ impl JobQueue {
             it.error = None;
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, started, finished, error)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -632,7 +655,7 @@ impl JobQueue {
             it.finished = Some(now);
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, finished)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -668,7 +691,7 @@ impl JobQueue {
             it.files = files;
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, finished, files)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -702,7 +725,7 @@ impl JobQueue {
             it.error = Some(error);
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, error)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -735,7 +758,7 @@ impl JobQueue {
             }
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, finished)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -784,7 +807,7 @@ impl JobQueue {
         // Save только в ветке успешной мутации (reason.is_none()) — откат только там же.
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
         if reason.is_none() {
-            if let Err(e) = self.save_locked(&inner) {
+            if let Err(e) = self.save_locked(&mut inner) {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = snapshot.0;
                     it.auto = snapshot.1;
@@ -880,7 +903,7 @@ impl JobQueue {
             it.status = STATUS_WAITING.to_string();
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             inner.running.flag = before_running;
             inner.running_groups = before_groups;
             for (id, status) in before_statuses {
@@ -931,7 +954,7 @@ impl JobQueue {
             it.auto = false;
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             inner.running.flag = before_running;
             inner.running_groups = before_groups;
             for (id, auto) in before_autos {
@@ -969,7 +992,7 @@ impl JobQueue {
             }
         }
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, auto)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -1023,7 +1046,7 @@ impl JobQueue {
         it.finished = None;
         it.error = None;
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             if let Some((status, started, finished, error)) = snapshot {
                 if let Some(it) = inner.items.iter_mut().find(|it| it.id == id) {
                     it.status = status;
@@ -1093,7 +1116,7 @@ impl JobQueue {
         // Save только если порядок изменился (changed) — откат только в этой ветке,
         // под тем же замком, что и мутация (save_locked) — без окна гонки.
         if changed {
-            if let Err(e) = self.save_locked(&inner) {
+            if let Err(e) = self.save_locked(&mut inner) {
                 inner.items = before;
                 return Err(e);
             }
@@ -1117,7 +1140,7 @@ impl JobQueue {
             .items
             .retain(|it| !(it.id == id && it.status != STATUS_RUNNING));
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             inner.items = before;
             return Err(e);
         }
@@ -1143,7 +1166,7 @@ impl JobQueue {
             )
         });
         // Save и откат под тем же замком, что и мутация (save_locked) — без окна гонки.
-        if let Err(e) = self.save_locked(&inner) {
+        if let Err(e) = self.save_locked(&mut inner) {
             inner.items = before;
             return Err(e);
         }
@@ -1198,7 +1221,7 @@ impl JobQueue {
         // Queue.cs:339: Save() только если что-то изменилось. Save и откат под тем же
         // замком (save_locked) — чужую успешную правку откат не топчет.
         if changed {
-            if let Err(e) = self.save_locked(&inner) {
+            if let Err(e) = self.save_locked(&mut inner) {
                 inner.items = before;
                 return Err(e);
             }

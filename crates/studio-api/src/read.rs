@@ -219,6 +219,7 @@ pub struct StatusCounts {
 /// Снимок очереди (Queue.cs:162–164 `Snapshot` + состояние ▶).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QueueSnapshot {
+    pub revision: u64,
     /// Состояние «▶ запущено» (Queue.cs:69 `Running`) — только чтение; ▶ нажимает владелец.
     pub running: bool,
     pub rows: Vec<QueueRow>,
@@ -1460,7 +1461,7 @@ impl ReadFacade {
     #[allow(clippy::cast_possible_truncation)] // C# (int)waitAhead: усечение как в оригинале.
     #[allow(clippy::too_many_lines)] // Строки + второй проход остатков/стартов (Dashboard.cs:529-587) одной операцией.
     pub fn queue_snapshot(&self) -> QueueSnapshot {
-        let (items, running, groups) = self.queue.snapshot_with_controls();
+        let (revision, items, running, groups) = self.queue.versioned_snapshot();
         let mut counts = StatusCounts::default();
         let mut rows: Vec<QueueRow> = items
             .iter()
@@ -1565,6 +1566,7 @@ impl ReadFacade {
             }
         }
         QueueSnapshot {
+            revision,
             running,
             rows,
             counts,
