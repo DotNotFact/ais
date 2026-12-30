@@ -1,0 +1,34 @@
+{
+  "AIS-studio.mp4": {
+    "button": {
+      "frames": 195,
+      "minimum": 0.9883720930232558,
+      "worst_frame": 603,
+      "threshold": 0.94,
+      "failures": []
+    },
+    "last_line": {
+      "frames": 161,
+      "minimum": 0.022727272727272728,
+      "worst_frame": 801,
+      "threshold": 0.01,
+      "failures": []
+    }
+  },
+  "master-video.mp4": {
+    "button": {
+      "frames": 195,
+      "minimum": 0.9883720930232558,
+      "worst_frame": 603,
+      "threshold": 0.94,
+      "failures": []
+    },
+    "last_line": {
+      "frames": 161,
+      "minimum": 0.023809523809523808,
+      "worst_frame": 799,
+      "threshold": 0.01,
+      "failures": []
+    }
+  }
+}

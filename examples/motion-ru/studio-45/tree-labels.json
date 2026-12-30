@@ -1,0 +1,464 @@
+{
+  "before": {
+    "origin": 28.0,
+    "speed": 500,
+    "root_terminal_frame": 1051,
+    "root_distance_frame": 1053,
+    "early": 30,
+    "largest_lead_frames": 106,
+    "largest_lead_label": "Кривые",
+    "all_tips_window": [
+      1115,
+      1175
+    ],
+    "all_tips_seconds": 2.0,
+    "all_full_window": [
+      1115,
+      1175
+    ],
+    "all_full_seconds": 2.0,
+    "labels": [
+      {
+        "name": "Бриф",
+        "branch_frame": 1068,
+        "label_frame": 1008,
+        "full_frame": 1016,
+        "lead_frames": 60
+      },
+      {
+        "name": "Сайт",
+        "branch_frame": 1068,
+        "label_frame": 1016,
+        "full_frame": 1025,
+        "lead_frames": 52
+      },
+      {
+        "name": "Идея",
+        "branch_frame": 1084,
+        "label_frame": 1025,
+        "full_frame": 1034,
+        "lead_frames": 59
+      },
+      {
+        "name": "Формат",
+        "branch_frame": 1082,
+        "label_frame": 1012,
+        "full_frame": 1020,
+        "lead_frames": 70
+      },
+      {
+        "name": "Тон",
+        "branch_frame": 1080,
+        "label_frame": 1021,
+        "full_frame": 1029,
+        "lead_frames": 59
+      },
+      {
+        "name": "Слоган",
+        "branch_frame": 1095,
+        "label_frame": 1008,
+        "full_frame": 1016,
+        "lead_frames": 87
+      },
+      {
+        "name": "Эскизы",
+        "branch_frame": 1095,
+        "label_frame": 1016,
+        "full_frame": 1025,
+        "lead_frames": 79
+      },
+      {
+        "name": "Сцены",
+        "branch_frame": 1093,
+        "label_frame": 1025,
+        "full_frame": 1034,
+        "lead_frames": 68
+      },
+      {
+        "name": "Камера",
+        "branch_frame": 1103,
+        "label_frame": 1012,
+        "full_frame": 1020,
+        "lead_frames": 91
+      },
+      {
+        "name": "Маски",
+        "branch_frame": 1104,
+        "label_frame": 1021,
+        "full_frame": 1029,
+        "lead_frames": 83
+      },
+      {
+        "name": "Кривые",
+        "branch_frame": 1114,
+        "label_frame": 1008,
+        "full_frame": 1016,
+        "lead_frames": 106
+      },
+      {
+        "name": "Свет",
+        "branch_frame": 1115,
+        "label_frame": 1016,
+        "full_frame": 1025,
+        "lead_frames": 99
+      },
+      {
+        "name": "Музыка",
+        "branch_frame": 1112,
+        "label_frame": 1025,
+        "full_frame": 1034,
+        "lead_frames": 87
+      },
+      {
+        "name": "Бас",
+        "branch_frame": 1108,
+        "label_frame": 1012,
+        "full_frame": 1020,
+        "lead_frames": 96
+      },
+      {
+        "name": "Пульс",
+        "branch_frame": 1097,
+        "label_frame": 1021,
+        "full_frame": 1029,
+        "lead_frames": 76
+      },
+      {
+        "name": "Удары",
+        "branch_frame": 1102,
+        "label_frame": 1008,
+        "full_frame": 1016,
+        "lead_frames": 94
+      },
+      {
+        "name": "Тема",
+        "branch_frame": 1107,
+        "label_frame": 1016,
+        "full_frame": 1025,
+        "lead_frames": 91
+      },
+      {
+        "name": "Микс",
+        "branch_frame": 1108,
+        "label_frame": 1025,
+        "full_frame": 1034,
+        "lead_frames": 83
+      },
+      {
+        "name": "Голос",
+        "branch_frame": 1100,
+        "label_frame": 1012,
+        "full_frame": 1020,
+        "lead_frames": 88
+      },
+      {
+        "name": "Текст",
+        "branch_frame": 1094,
+        "label_frame": 1021,
+        "full_frame": 1029,
+        "lead_frames": 73
+      },
+      {
+        "name": "Дубли",
+        "branch_frame": 1095,
+        "label_frame": 1008,
+        "full_frame": 1016,
+        "lead_frames": 87
+      },
+      {
+        "name": "Паузы",
+        "branch_frame": 1078,
+        "label_frame": 1016,
+        "full_frame": 1025,
+        "lead_frames": 62
+      },
+      {
+        "name": "Акцент",
+        "branch_frame": 1075,
+        "label_frame": 1025,
+        "full_frame": 1034,
+        "lead_frames": 50
+      },
+      {
+        "name": "Тембр",
+        "branch_frame": 1086,
+        "label_frame": 1012,
+        "full_frame": 1020,
+        "lead_frames": 74
+      },
+      {
+        "name": "Сборка",
+        "branch_frame": 1087,
+        "label_frame": 1021,
+        "full_frame": 1029,
+        "lead_frames": 66
+      },
+      {
+        "name": "Слои",
+        "branch_frame": 1104,
+        "label_frame": 1008,
+        "full_frame": 1016,
+        "lead_frames": 96
+      },
+      {
+        "name": "Стыки",
+        "branch_frame": 1098,
+        "label_frame": 1016,
+        "full_frame": 1025,
+        "lead_frames": 82
+      },
+      {
+        "name": "Цвет",
+        "branch_frame": 1079,
+        "label_frame": 1025,
+        "full_frame": 1034,
+        "lead_frames": 54
+      },
+      {
+        "name": "Титры",
+        "branch_frame": 1065,
+        "label_frame": 1012,
+        "full_frame": 1020,
+        "lead_frames": 53
+      },
+      {
+        "name": "Экспорт",
+        "branch_frame": 1079,
+        "label_frame": 1021,
+        "full_frame": 1029,
+        "lead_frames": 58
+      }
+    ]
+  },
+  "after_source": {
+    "origin": 25.5,
+    "speed": 390,
+    "root_terminal_frame": 1007,
+    "root_distance_frame": 1010,
+    "early": 0,
+    "largest_lead_frames": 0,
+    "largest_lead_label": null,
+    "all_tips_window": [
+      1088,
+      1175
+    ],
+    "all_tips_seconds": 2.9,
+    "all_full_window": [
+      1097,
+      1175
+    ],
+    "all_full_seconds": 2.6,
+    "labels": [
+      {
+        "name": "Бриф",
+        "branch_frame": 1028,
+        "label_frame": 1028,
+        "full_frame": 1037,
+        "lead_frames": 0
+      },
+      {
+        "name": "Сайт",
+        "branch_frame": 1029,
+        "label_frame": 1029,
+        "full_frame": 1037,
+        "lead_frames": 0
+      },
+      {
+        "name": "Идея",
+        "branch_frame": 1049,
+        "label_frame": 1049,
+        "full_frame": 1058,
+        "lead_frames": 0
+      },
+      {
+        "name": "Формат",
+        "branch_frame": 1047,
+        "label_frame": 1047,
+        "full_frame": 1056,
+        "lead_frames": 0
+      },
+      {
+        "name": "Тон",
+        "branch_frame": 1044,
+        "label_frame": 1044,
+        "full_frame": 1053,
+        "lead_frames": 0
+      },
+      {
+        "name": "Слоган",
+        "branch_frame": 1064,
+        "label_frame": 1064,
+        "full_frame": 1072,
+        "lead_frames": 0
+      },
+      {
+        "name": "Эскизы",
+        "branch_frame": 1063,
+        "label_frame": 1063,
+        "full_frame": 1072,
+        "lead_frames": 0
+      },
+      {
+        "name": "Сцены",
+        "branch_frame": 1061,
+        "label_frame": 1061,
+        "full_frame": 1069,
+        "lead_frames": 0
+      },
+      {
+        "name": "Камера",
+        "branch_frame": 1074,
+        "label_frame": 1074,
+        "full_frame": 1082,
+        "lead_frames": 0
+      },
+      {
+        "name": "Маски",
+        "branch_frame": 1075,
+        "label_frame": 1075,
+        "full_frame": 1084,
+        "lead_frames": 0
+      },
+      {
+        "name": "Кривые",
+        "branch_frame": 1088,
+        "label_frame": 1088,
+        "full_frame": 1096,
+        "lead_frames": 0
+      },
+      {
+        "name": "Свет",
+        "branch_frame": 1088,
+        "label_frame": 1088,
+        "full_frame": 1097,
+        "lead_frames": 0
+      },
+      {
+        "name": "Музыка",
+        "branch_frame": 1086,
+        "label_frame": 1086,
+        "full_frame": 1094,
+        "lead_frames": 0
+      },
+      {
+        "name": "Бас",
+        "branch_frame": 1080,
+        "label_frame": 1080,
+        "full_frame": 1088,
+        "lead_frames": 0
+      },
+      {
+        "name": "Пульс",
+        "branch_frame": 1067,
+        "label_frame": 1067,
+        "full_frame": 1075,
+        "lead_frames": 0
+      },
+      {
+        "name": "Удары",
+        "branch_frame": 1072,
+        "label_frame": 1072,
+        "full_frame": 1081,
+        "lead_frames": 0
+      },
+      {
+        "name": "Тема",
+        "branch_frame": 1078,
+        "label_frame": 1078,
+        "full_frame": 1087,
+        "lead_frames": 0
+      },
+      {
+        "name": "Микс",
+        "branch_frame": 1080,
+        "label_frame": 1080,
+        "full_frame": 1089,
+        "lead_frames": 0
+      },
+      {
+        "name": "Голос",
+        "branch_frame": 1070,
+        "label_frame": 1070,
+        "full_frame": 1079,
+        "lead_frames": 0
+      },
+      {
+        "name": "Текст",
+        "branch_frame": 1062,
+        "label_frame": 1062,
+        "full_frame": 1070,
+        "lead_frames": 0
+      },
+      {
+        "name": "Дубли",
+        "branch_frame": 1064,
+        "label_frame": 1064,
+        "full_frame": 1073,
+        "lead_frames": 0
+      },
+      {
+        "name": "Паузы",
+        "branch_frame": 1042,
+        "label_frame": 1042,
+        "full_frame": 1050,
+        "lead_frames": 0
+      },
+      {
+        "name": "Акцент",
+        "branch_frame": 1037,
+        "label_frame": 1037,
+        "full_frame": 1046,
+        "lead_frames": 0
+      },
+      {
+        "name": "Тембр",
+        "branch_frame": 1052,
+        "label_frame": 1052,
+        "full_frame": 1061,
+        "lead_frames": 0
+      },
+      {
+        "name": "Сборка",
+        "branch_frame": 1053,
+        "label_frame": 1053,
+        "full_frame": 1062,
+        "lead_frames": 0
+      },
+      {
+        "name": "Слои",
+        "branch_frame": 1075,
+        "label_frame": 1075,
+        "full_frame": 1084,
+        "lead_frames": 0
+      },
+      {
+        "name": "Стыки",
+        "branch_frame": 1067,
+        "label_frame": 1067,
+        "full_frame": 1076,
+        "lead_frames": 0
+      },
+      {
+        "name": "Цвет",
+        "branch_frame": 1043,
+        "label_frame": 1043,
+        "full_frame": 1052,
+        "lead_frames": 0
+      },
+      {
+        "name": "Титры",
+        "branch_frame": 1025,
+        "label_frame": 1025,
+        "full_frame": 1033,
+        "lead_frames": 0
+      },
+      {
+        "name": "Экспорт",
+        "branch_frame": 1043,
+        "label_frame": 1043,
+        "full_frame": 1052,
+        "lead_frames": 0
+      }
+    ]
+  }
+}

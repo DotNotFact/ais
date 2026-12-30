@@ -1,0 +1,27 @@
+{
+  "old": {
+    "file": "master.cjs",
+    "early": 30,
+    "full": 60,
+    "firstFull": 1115,
+    "edge": 68.17172925255727,
+    "collisions": 0,
+    "crossing": [
+      "Бриф",
+      "Титры",
+      "Идея",
+      "Экспорт",
+      "Камера",
+      "Голос"
+    ]
+  },
+  "candidate": {
+    "file": "master-tree.cjs",
+    "early": 0,
+    "full": 78,
+    "firstFull": 1097,
+    "edge": 53.94836962297086,
+    "collisions": 0,
+    "crossing": []
+  }
+}

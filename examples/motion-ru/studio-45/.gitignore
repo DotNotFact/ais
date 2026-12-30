@@ -1,0 +1,7 @@
+generated_images/
+*.mp4
+*.npz
+*.jpg
+*.wav
+*.m4a
+*.png
