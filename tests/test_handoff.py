@@ -66,3 +66,26 @@ class Handoff(unittest.TestCase):
         self.git("switch", "--detach", self.rev)
         with self.assertRaises(ValueError):
             handoff.evidence(self.root, future, self.path)
+
+    def test_artifact_history_and_local_changes_are_distinct(self):
+        original = handoff.evidence(self.root, self.rev, self.path)
+        self.assertEqual(original["recordedBlob"], original["headBlob"])
+        self.assertFalse(original["localChanges"])
+        self.source.write_text("changed", "utf8")
+        edited = handoff.evidence(self.root, self.rev, self.path)
+        self.assertTrue(edited["localChanges"])
+        self.assertEqual(edited["recordedBlob"], edited["headBlob"])
+        self.git("add", "docs")
+        self.commit()
+        changed = handoff.evidence(self.root, self.rev, self.path)
+        self.assertFalse(changed["localChanges"])
+        self.assertNotEqual(changed["recordedBlob"], changed["headBlob"])
+        self.source.unlink()
+        with self.assertRaises(ValueError):
+            handoff.evidence(self.root, self.rev, self.path)
+
+    def test_reject_invalid_handoff_shapes(self):
+        for state in (None, {}, "Q01", [["Q01"]], [["Q01", self.rev, self.path, None]],
+                      [["Q01", 123, self.path, "step"]]):
+            with self.subTest(state=state), self.assertRaises(ValueError):
+                handoff.report(self.root, state)

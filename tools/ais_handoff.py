@@ -45,16 +45,30 @@ def evidence(root, revision, artifact):
         raise ValueError("invalid artifact")
     sha = git(root, "rev-parse", "--verify", revision + "^{commit}")
     git(root, "merge-base", "--is-ancestor", sha, "HEAD")
-    if git(root, "cat-file", "-t", sha + ":" + artifact) != "blob":
-        raise ValueError("expected file")
+    def tracked_blob(commit):
+        entry = git(root, "ls-tree", "-z", commit, "--", artifact)
+        meta, _, name = entry.partition("\t")
+        if name != artifact + "\0" or not meta.startswith(("100644 blob ", "100755 blob ")):
+            raise ValueError(f"expected tracked file: {artifact}")
+        return meta.split()[-1]
+
+    local = root / path
+    if local.is_symlink() or not local.is_file():
+        raise ValueError(f"missing regular file: {artifact}")
     git(root, "ls-files", "--error-unmatch", "--", artifact)
-    return dict(commit=sha, artifact=artifact)
+    return dict(commit=sha, artifact=artifact,
+                recordedBlob=tracked_blob(sha), headBlob=tracked_blob("HEAD"),
+                localChanges=bool(git(root, "status", "--porcelain", "--", artifact)))
 
 
 def report(root, state, active=None):
     rows = criteria(root)
     head = git(root, "rev-parse", "HEAD")
-    for item in state:
+    if not isinstance(state, list):
+        raise ValueError("handoff must be an array")
+    for number, item in enumerate(state, 1):
+        if not (isinstance(item, list) and len(item) == 4 and all(isinstance(s, str) for s in item)):
+            raise ValueError(f"invalid handoff row {number}")
         key, rev, path, step = item
         if key not in rows or "evidence" in rows[key] or not step.strip():
             raise ValueError(f"invalid handoff row {key}")
@@ -63,10 +77,11 @@ def report(root, state, active=None):
         raise ValueError("unknown criterion")
     for row in rows.values():
         row.setdefault("next", row["check"])
+    branch = git(root, "branch", "--show-current")
+    dirty = bool(git(root, "status", "--porcelain"))
     if head != git(root, "rev-parse", "HEAD"):
         raise ValueError("HEAD changed while reading")
-    return dict(head=head, branch=git(root, "branch", "--show-current"),
-                dirty=bool(git(root, "status", "--porcelain")), upstream="not_checked",
+    return dict(head=head, branch=branch, dirty=dirty, upstream="not_checked",
                 total=len(rows), active=active,
                 tasks={active: rows[active]} if active else rows)
 
