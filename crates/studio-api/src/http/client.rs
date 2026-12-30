@@ -105,6 +105,9 @@ pub struct RemoteQueue {
 /// Статус остаётся строкой для совместимости с новыми версиями демона.
 #[derive(Debug, PartialEq, serde::Deserialize)]
 pub struct RemoteJob {
+    /// Могло отсутствовать в ответе старого демона: default (пустой vec), иначе
+    /// новый клиент ломает `make`/`ps`/`queue_status` при рассинхроне версий (ревью 30.12, P1).
+    #[serde(default)]
     pub result_ids: Vec<String>,
     pub request_id: Option<String>,
     pub retry_of: Option<String>,
@@ -457,6 +460,17 @@ mod tests {
     fn url_encode_escapes_non_id_chars() {
         assert_eq!(url_encode("8cd10000"), "8cd10000", "id как есть");
         assert_eq!(url_encode("a b&c"), "a%20b%26c");
+    }
+
+    /// Ответ старого демона может не содержать `result_ids`: `serde(default)` → пустой vec,
+    /// иначе `make`/`ps`/`queue_status` ломаются при рассинхроне версий (ревью 30.12, P1).
+    #[test]
+    fn remote_job_tolerates_missing_result_ids() {
+        let json = r#"{"id":"8cd10000","topic":"photo","status":"done","runnable":false,"files":[]}"#;
+        let job: RemoteJob =
+            serde_json::from_str(json).expect("отсутствие result_ids не должно ломать разбор");
+        assert!(job.result_ids.is_empty(), "старший демон без result_ids → пустой vec");
+        assert_eq!(job.id, "8cd10000");
     }
 
     /// Таймаут моста = `max(api, handler)` после нормализации `Limits` (≤ 0 → дефолты
