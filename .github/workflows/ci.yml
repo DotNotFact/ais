@@ -119,7 +119,9 @@ jobs:
         run: |
           python -B tools/test_portable_audit.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B tools/package_portable.py target/release target/ais-ci-win-x64.zip
+          python -B tools/package_portable.py build target/release target/ais-ci-win-x64.zip |
+            Tee-Object -FilePath target/ais-ci-pins.json
+          exit $LASTEXITCODE
 
       - name: Test (workspace)
         id: workspace_tests
@@ -128,7 +130,9 @@ jobs:
       - name: Selftest
         env:
           AIS_SELFTEST_PROFILE: github-hosted
-        run: ./harness/smoke-portable.ps1 -Archive target/ais-ci-win-x64.zip -TemporaryRoot $env:RUNNER_TEMP
+        run: |
+          ./harness/smoke-portable.ps1 -Archive target/ais-ci-win-x64.zip `
+            -Manifest target/ais-ci-pins.json -TemporaryRoot $env:RUNNER_TEMP
 
       # Задача P1.1 плана восстановления (docs/TODO_PATH.md, 09.12.2026): гейт
       # зависимостей по deny.toml (лицензии/advisories/bans/sources). Версия

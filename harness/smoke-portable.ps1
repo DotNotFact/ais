@@ -1,10 +1,14 @@
 # Run the CLI from a trusted ZIP that has already passed tools/package_portable.py.
 param(
     [Parameter(Mandatory)][string]$Archive,
+    [Parameter(Mandatory)][string]$Manifest,
     [Parameter(Mandatory)][string]$TemporaryRoot
 )
 
 $ErrorActionPreference = 'Stop'
+python -B (Join-Path $PSScriptRoot '../tools/package_portable.py') verify $Archive $Manifest
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $work = Join-Path (Resolve-Path -LiteralPath $TemporaryRoot) "ais-portable-smoke-$([guid]::NewGuid().ToString('N'))"
 $app = Join-Path $work 'app'
 $storage = Join-Path $work 'storage'

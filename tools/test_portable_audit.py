@@ -205,7 +205,8 @@ class PortableAudit(unittest.TestCase):
         self.put("ais-ui.exe", b"")
         output = self.root.parent / "ais-win-x64.zip"
         proc = subprocess.run(
-            [sys.executable, "-B", str(Path(__file__).with_name("package_portable.py")), self.root, output],
+            [sys.executable, "-B", str(Path(__file__).with_name("package_portable.py")),
+             "build", self.root, output],
             capture_output=True, timeout=15, check=False,
         )
         self.assertEqual(proc.returncode, 1, proc.stderr)
@@ -237,6 +238,23 @@ class PortableAudit(unittest.TestCase):
                 extracted.mkdir()
                 with self.assertRaisesRegex(ValueError, error):
                     packaging.verify_archive(candidate, extracted, self.manifest)
+
+    def test_refuse_replaced_release_assets(self):
+        self.put("ais.exe", b"cli")
+        ui = self.put("ais-ui.exe", b"ui")
+        output = self.root.parent / "ais-win-x64.zip"
+        report = packaging.build_package(self.root, output)
+        self.manifest.write_text(json.dumps(report), encoding="utf-8")
+        packaging.verify_package(output, self.manifest, self.root)
+
+        ui.write_bytes(b"replaced UI")
+        with self.assertRaisesRegex(ValueError, "ais-ui.exe digest mismatch"):
+            packaging.verify_package(output, self.manifest, self.root)
+
+        with ZipFile(output, "w") as unverified:
+            unverified.writestr("portable.txt", b"")
+        with self.assertRaisesRegex(ValueError, "ZIP digest mismatch"):
+            packaging.verify_package(output, self.manifest)
 
 
 if __name__ == "__main__":

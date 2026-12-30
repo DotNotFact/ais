@@ -38,17 +38,24 @@ jobs:
 
       - name: Build and verify the portable ZIP
         shell: pwsh
-        run: python -B tools/package_portable.py target/release "ais-$env:GITHUB_REF_NAME-win-x64.zip"
+        run: |
+          python -B tools/package_portable.py build target/release "ais-$env:GITHUB_REF_NAME-win-x64.zip" |
+            Tee-Object -FilePath target/ais-release-pins.json
+          exit $LASTEXITCODE
 
       - name: Smoke the verified portable ZIP
         shell: pwsh
         env:
           AIS_SELFTEST_PROFILE: github-hosted
-        run: ./harness/smoke-portable.ps1 -Archive "ais-$env:GITHUB_REF_NAME-win-x64.zip" -TemporaryRoot $env:RUNNER_TEMP
+        run: |
+          ./harness/smoke-portable.ps1 -Archive "ais-$env:GITHUB_REF_NAME-win-x64.zip" `
+            -Manifest target/ais-release-pins.json -TemporaryRoot $env:RUNNER_TEMP
 
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          python -B tools/package_portable.py verify "ais-$env:GITHUB_REF_NAME-win-x64.zip" target/ais-release-pins.json --binaries target/release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release create $env:GITHUB_REF_NAME target/release/ais.exe target/release/ais-ui.exe "ais-$env:GITHUB_REF_NAME-win-x64.zip" --verify-tag --title $env:GITHUB_REF_NAME --generate-notes

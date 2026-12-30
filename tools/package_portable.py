@@ -63,17 +63,45 @@ def build_package(binaries, output):
     return {"sha256": digest, "files": pins}
 
 
+def verify_package(archive, manifest, binaries=None):
+    _, contents = audit.read_file(manifest, audit.checked(manifest), text=True)
+    pins = audit.unique_json(contents)
+    if (not isinstance(pins, dict) or pins.keys() != {"sha256", "files"}
+            or not isinstance(pins["files"], dict) or pins["files"].keys() != FILES):
+        raise ValueError("invalid release manifest")
+
+    digest, _ = audit.read_file(archive, audit.checked(archive))
+    if digest != pins["sha256"]:
+        raise ValueError("ZIP digest mismatch")
+    if binaries is not None:
+        for name in EXECUTABLES:
+            path = binaries / name
+            digest, _ = audit.read_file(path, audit.checked(path))
+            if digest != pins["files"][name]:
+                raise ValueError(f"{name} digest mismatch")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binaries", type=Path, help="directory of trusted release binaries")
-    parser.add_argument("output", type=Path, help="output ZIP in an existing directory")
+    modes = parser.add_subparsers(dest="mode", required=True)
+    build = modes.add_parser("build", help="audit a ZIP and print its release manifest")
+    build.add_argument("binaries", type=Path, help="directory of trusted release binaries")
+    build.add_argument("output", type=Path, help="output ZIP in an existing directory")
+    verify = modes.add_parser("verify", help="compare release assets with the build manifest")
+    verify.add_argument("archive", type=Path)
+    verify.add_argument("manifest", type=Path)
+    verify.add_argument("--binaries", type=Path, help="directory of standalone release executables")
     args = parser.parse_args()
     try:
-        report = build_package(args.binaries, args.output)
+        if args.mode == "build":
+            report = build_package(args.binaries, args.output)
+            print(json.dumps(report, indent=2))
+        else:
+            verify_package(args.archive, args.manifest, args.binaries)
+            print("Verified portable release checksums")
     except (OSError, ValueError, BadZipFile) as err:
-        print(f"Portable ZIP rejected: {err}", file=sys.stderr)
+        print(f"Portable release rejected: {err}", file=sys.stderr)
         return 1
-    print(json.dumps(report, indent=2))
     return 0
 
 
