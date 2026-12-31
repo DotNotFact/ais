@@ -284,18 +284,33 @@ mod tests {
     fn desktop_http_occupied_port_keeps_profile_unchanged() {
         let root = temp();
         let path = root.join("settings.json");
+        let pending_root = root.join("pending");
         let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let original =
-            serde_json::json!({"DaemonPort":taken.local_addr().unwrap().port()}).to_string();
+        let addr = taken.local_addr().unwrap();
+        // Keep the unbound profile inside the fixture, including its initial AiRoot.
+        let original = serde_json::json!({
+            "AiRoot": pending_root,
+            "StoragePending": true,
+            "DaemonPort": addr.port(),
+        })
+        .to_string();
         fs::write(&path, &original).unwrap();
         let facade = read::open_app(&path);
-        let reason = connect(&facade, &root, true).err().unwrap();
-        assert!(
-            reason.contains(&taken.local_addr().unwrap().port().to_string()),
-            "{reason}"
-        );
-        assert_eq!(fs::read_to_string(path).unwrap(), original);
-        assert!(!facade.settings().is_bound());
+        let settings = facade.settings();
+        assert_eq!(settings.file_path(), Some(path.as_path()));
+        assert_eq!(std::path::Path::new(&settings.ai_root), pending_root);
+        assert_eq!(settings.daemon_port, addr.port());
+        assert!(!settings.is_bound());
+        assert_eq!(fs::read(&path).unwrap(), original.as_bytes(), "open_app");
+
+        let reason = connect(&facade, &root, true)
+            .err()
+            .expect("an occupied HTTP port must reject storage binding");
+        assert!(reason.contains(&addr.to_string()), "{reason}");
+        assert_eq!(fs::read(&path).unwrap(), original.as_bytes(), "connect");
+        let settings = facade.settings();
+        assert!(!settings.is_bound());
+        assert_eq!(std::path::Path::new(&settings.ai_root), pending_root);
         fs::remove_dir_all(root).unwrap();
     }
 }
