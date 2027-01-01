@@ -109,6 +109,7 @@ def inventory(root, report):
     sizes = Counter()
     groups = defaultdict(list)
     unique = {}
+    weight_ids = set()
     report.update(free_bytes=shutil.disk_usage(root).free, bytes=sizes, hardlinks=[],
                   unknown=[], duplicates=[], external_weights=[])
     for name, st in files(root, report):
@@ -119,11 +120,13 @@ def inventory(root, report):
         key = (st.st_dev, st.st_ino)
         if st.st_ino and key in unique:
             report["hardlinks"].append([unique[key], name])
-            continue
-        unique[key] = name
-        if kind == "weights":
+        else:
+            unique[key] = name
+        # A non-weight alias can be the first path in hardlinks.
+        if kind == "weights" and (not st.st_ino or key not in weight_ids):
             report["external_weights"].append(dict(path=name, bytes=st.st_size))
             groups[st.st_size].append((name, st))
+            weight_ids.add(key)
     for size, candidates in groups.items():
         if len(candidates) < 2:
             continue

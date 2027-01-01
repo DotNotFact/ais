@@ -43,33 +43,45 @@ class PortableAudit(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def test_inventory(self):
+        destination = self.root.parent / "destination"
+        destination.mkdir()
         self.put("ComfyUI/models/a.safetensors", b"first")
         self.put("models/b.gguf", b"first")
         self.put("models/c.onnx", b"other")
         self.put("ComfyUI/app.exe")
         self.put("data/projects.json")
+        self.put("profiles/personal.gguf", b"first")
         self.put("output/a.png")
+        self.put("output/draft.gguf", b"first")
         self.put("cache/a.ckpt")
-        self.put("models/odd.xyz")
-
+        self.put("models/odd.bin", b"first")
 
         def snapshot():
             return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
-                    for p in self.root.rglob("*")}
+                    for p in self.root.parent.rglob("*")}
+
         before = snapshot()
-        plan = self.audit("inventory", self.root, "--destination", self.root.parent)
+        plan = self.audit("inventory", self.root, "--destination", destination)
         self.assertGreater(plan["destination_free_bytes"], 0)
         self.audit("inventory", self.root, "--destination", self.root / "missing", status=2)
         self.assertEqual(snapshot(), before)
         self.assertGreater(plan["free_bytes"], 0)
-        self.assertEqual(plan["bytes"], dict(weights=15, engines=1, personal=1,
-                                             output=1, temporary=1, unknown=1))
-        self.assertIn("models/odd.xyz", plan["unknown"])
+        self.assertEqual(plan["bytes"], dict(weights=15, engines=1, personal=6,
+                                             output=6, temporary=1, unknown=5))
+        self.assertEqual(plan["unknown"], ["models/odd.bin"])
+        self.assertEqual(plan["errors"], [])
+        self.assertEqual(plan["links"], [])
+        self.assertEqual(plan["hardlinks"], [])
         self.assertEqual(len(plan["duplicates"]), 1)
-        self.assertEqual(plan["duplicates"][0]["sha256"], hashlib.sha256(b"first").hexdigest())
-        self.assertEqual(len(plan["duplicates"][0]["paths"]), 2)
-        self.assertEqual(len(plan["hardlinks"]), 0)
-        self.assertEqual(len(plan["external_weights"]), 3)
+        duplicate = plan["duplicates"][0]
+        self.assertEqual(duplicate["bytes"], 5)
+        self.assertEqual(duplicate["sha256"], hashlib.sha256(b"first").hexdigest())
+        self.assertCountEqual(duplicate["paths"], ["ComfyUI/models/a.safetensors", "models/b.gguf"])
+        self.assertCountEqual(plan["external_weights"], [
+            dict(path="ComfyUI/models/a.safetensors", bytes=5),
+            dict(path="models/b.gguf", bytes=5),
+            dict(path="models/c.onnx", bytes=5),
+        ])
 
     def test_hardlink_identity(self):
         st = SimpleNamespace(st_ino=8, st_dev=1, st_size=12)
@@ -79,6 +91,27 @@ class PortableAudit(unittest.TestCase):
         self.assertEqual(report["hardlinks"], [["a.gguf", "b.gguf"]])
         self.assertEqual(report["duplicates"], [])
         self.assertEqual(report["external_weights"], [dict(path="a.gguf", bytes=12)])
+
+    def test_inventory_keeps_weight_path_when_other_alias_is_seen_first(self):
+        alias = self.put("legacy.bin", b"copy")
+        duplicate = self.put("models/b.gguf", b"copy")
+        weight = duplicate.with_name("a.gguf")
+        weight_alias = duplicate.with_name("linked.gguf")
+        try:
+            os.link(alias, weight)
+            os.link(weight, weight_alias)
+        except OSError as error:
+            self.skipTest(f"hard link creation unavailable: {error.strerror}")
+
+        plan = self.audit("inventory", self.root)
+        self.assertEqual(plan["bytes"], dict(unknown=4, weights=12))
+        self.assertEqual(plan["unknown"], ["legacy.bin"])
+        self.assertEqual(plan["hardlinks"], [["legacy.bin", "models/a.gguf"],
+                                             ["legacy.bin", "models/linked.gguf"]])
+        self.assertEqual(plan["external_weights"], [dict(path="models/a.gguf", bytes=4),
+                                                     dict(path="models/b.gguf", bytes=4)])
+        self.assertEqual(plan["duplicates"], [dict(sha256=hashlib.sha256(b"copy").hexdigest(),
+                                                bytes=4, paths=["models/a.gguf", "models/b.gguf"])])
 
     def test_reparse_attribute_ignored_before_descent(self):
         self.put("loop/hidden.gguf")
@@ -115,6 +148,7 @@ class PortableAudit(unittest.TestCase):
             self.assertEqual(self.audit("inventory", self.root)["links"], ["loop"])
             self.audit("inventory", loop, status=2)
             self.audit("inventory", loop / "loop", status=2)
+            self.audit("inventory", self.root, "--destination", loop, status=2)
         finally:
             if os.name == "nt":
                 loop.rmdir()
