@@ -42,6 +42,8 @@ jobs:
           python -B -m unittest discover -s tests -p test_handoff.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -m unittest discover -s tests -p test_ais_checkpoint.py -v
+      - name: Verify the offline rewrite plan against the shipped catalog
+        run: python -B -X utf8 -m unittest discover -s tests -p test_ais_rewrite.py -v
       - name: Verify the shipped handoff against Git history
         env:
           PYTHONUTF8: "1"

@@ -6,10 +6,9 @@
 //! + «показать состав и объём» (данные плана для UI PHOTO.2).
 //!
 //! Источники данных — два (идиома `studio-market/tests/catalog_data.rs`):
-//! - РЕАЛЬНЫЙ каталог (`crates/studio-market/data/catalog.json`, PACK.1) — для
-//!   инварианта «только зависимости фото» и честного «объём неизвестен»
-//!   (PACK-INVENTORY: размеры/хеши реальных кандидатов не доказаны НИГДЕ);
-//!   данные читаются, НЕ меняются (граница раунда);
+//! - РЕАЛЬНЫЙ каталог (`crates/studio-market/data/catalog.json`) — для
+//!   инварианта «только зависимости фото», закреплённых размеров и хешей
+//!   FLUX.2 klein и неизвестного объёма Z-Image Turbo;
 //! - ФИКСТУРЫ (тестовый код, не data-файлы) с ИЗВЕСТНЫМИ размерами/хешами —
 //!   для чисел и сценариев установки; временные каталоги — идиома репозитория
 //!   (`std::env::temp_dir` + наноcекунды + тег), живые пути не мутируются,
@@ -249,39 +248,78 @@ fn photo_dependencies_only_real_catalog() {
     }
 }
 
-/// Контракт: «показать состав и объём» — РЕАЛЬНЫЙ каталог: размеры/хеши не
-/// доказаны (PACK-INVENTORY) — план честен: объём «неизвестен», состав полный.
+/// Для Z-Image Turbo в каталоге отсутствуют размеры и хеши всех компонентов.
 #[test]
 fn plan_volume_unknown_is_honest_on_real_catalog() {
     let catalog = real_catalog();
-    for kit_id in ["ais.photo.flux2-klein", "ais.photo.z-image-turbo"] {
-        let plan = plan_for_kit(&catalog, kit_id).expect("план строится");
+    let kit_id = "ais.photo.z-image-turbo";
+    let plan = plan_for_kit(&catalog, kit_id).expect("план строится");
+    assert_eq!(
+        plan.total_size_bytes, None,
+        "{kit_id}: объём не заявляется (размеры не доказаны)"
+    );
+    let mut expected_unknown: Vec<String> = plan.components.iter().map(|c| c.id.clone()).collect();
+    let mut sorted_unknown = plan.unknown_size_ids.clone();
+    expected_unknown.sort();
+    sorted_unknown.sort();
+    assert_eq!(
+        sorted_unknown, expected_unknown,
+        "{kit_id}: неизвестный объём назван по каждому компоненту"
+    );
+    for component in &plan.components {
         assert_eq!(
-            plan.total_size_bytes, None,
-            "{kit_id}: объём не заявляется (размеры не доказаны)"
+            component.sha256, None,
+            "{}: хеш реального кандидата — честное unknown",
+            component.id
         );
-        let mut expected_unknown: Vec<String> =
-            plan.components.iter().map(|c| c.id.clone()).collect();
-        let mut sorted_unknown = plan.unknown_size_ids.clone();
-        expected_unknown.sort();
-        sorted_unknown.sort();
         assert_eq!(
-            sorted_unknown, expected_unknown,
-            "{kit_id}: неизвестный объём назван по каждому компоненту"
+            component.size_bytes, None,
+            "{}: размер — unknown",
+            component.id
         );
-        for component in &plan.components {
-            assert_eq!(
-                component.sha256, None,
-                "{}: хеш реального кандидата — честное unknown",
-                component.id
-            );
-            assert_eq!(
-                component.size_bytes, None,
-                "{}: размер — unknown",
-                component.id
-            );
-        }
     }
+}
+
+/// План FLUX.2 klein переносит метаданные издателей и требует распаковки движка.
+#[test]
+fn flux2_plan_preserves_pinned_sizes_hashes_and_unpack_requirement() {
+    let catalog = real_catalog();
+    let plan = plan_for_kit(&catalog, "ais.photo.flux2-klein").expect("план строится");
+    let expected = [
+        (
+            "engine.comfyui",
+            1_925_204_508,
+            "7805f634fab51f63a238aaf0cfe2a9833bb7c86ddfc8400a60919f44460d7d65",
+        ),
+        (
+            "model.flux2-klein-4b",
+            7_751_105_712,
+            "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343",
+        ),
+        (
+            "model.qwen3-4b-text-encoder",
+            8_044_982_048,
+            "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a",
+        ),
+        (
+            "model.flux2-vae",
+            336_211_292,
+            "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+        ),
+    ];
+    assert_eq!(plan.total_size_bytes, Some(18_057_503_560));
+    assert_eq!(plan.unknown_size_ids, Vec::<String>::new());
+    assert_eq!(plan.components.len(), expected.len());
+    for (component, (id, size, hash)) in plan.components.iter().zip(expected) {
+        assert_eq!(component.id, id);
+        assert_eq!(component.size_bytes, Some(size), "{id}: размер");
+        assert_eq!(component.sha256.as_deref(), Some(hash), "{id}: SHA-256");
+    }
+    assert_eq!(
+        plan.requires_unpack()
+            .map(|component| component.id.as_str()),
+        Some("engine.comfyui")
+    );
 }
 
 /// Контракт: «объём считается» — ФИКСТУРА с известными размерами: сумма полная.

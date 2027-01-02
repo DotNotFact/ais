@@ -389,7 +389,7 @@ fn photo_show_plan_lists_composition_and_size(cx: &mut TestAppContext) {
     });
 }
 
-/// Реальный каталог: хеши/размеры кандидатов неизвестны — панель показывает
+/// Реальный каталог: хеши/размеры Z-Image Turbo неизвестны — панель показывает
 /// «хеш не проверен: неизвестен» / «размер неизвестен» / «Итог неизвестен»
 /// (решение conductora'а PHOTO.2); установка движка — честный Failed
 /// (распаковка 4.6 отложена), комплект останавливается, модели не ставятся.
@@ -415,6 +415,8 @@ fn photo_real_catalog_unverified_hash_and_engine_failure(cx: &mut TestAppContext
                 && !window.find_all("photo-kit-1").is_empty(),
             "чипы фото-комплектов"
         );
+        window.click("photo-kit-1", cx);
+        window.render_frame(cx);
         window.click("photo-show-plan", cx);
         window.render_frame(cx);
         let row0 = window
@@ -457,7 +459,7 @@ fn photo_real_catalog_unverified_hash_and_engine_failure(cx: &mut TestAppContext
         !root
             .join("AIS")
             .join("models")
-            .join("model.flux2-klein-4b")
+            .join("model.z-image-turbo-6b")
             .exists(),
         "модели не ставятся после провала движка"
     );
@@ -685,8 +687,8 @@ fn photo_install_place_error_verbatim(cx: &mut TestAppContext) {
     });
 }
 
-/// Выбор комплекта: переключение чипа сбрасывает состав (план относится к
-/// другому комплекту — честно, без молчаливой подмены).
+/// Первый комплект показывает закреплённый объём и блокировку распаковки.
+/// Переключение чипа сбрасывает состав предыдущего комплекта.
 #[gpui_kit::test]
 fn photo_kit_switch_resets_plan(cx: &mut TestAppContext) {
     let root = photo_root("kit-switch");
@@ -708,6 +710,18 @@ fn photo_kit_switch_resets_plan(cx: &mut TestAppContext) {
             first.contains("ais.photo.flux2-klein"),
             "первый комплект: {first}"
         );
+        let total = window
+            .find("photo-plan-total")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert_eq!(total, "Итого: 18057503560 байт");
+        let unpack = window
+            .find("photo-unpack-required")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(unpack.contains("ComfyUI 0.37.0 portable (Windows NVIDIA)"));
         // Переключение на второй комплект: план сброшен (состава больше нет).
         window.click("photo-kit-1", cx);
         window.render_frame(cx);
