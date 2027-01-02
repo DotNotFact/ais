@@ -1,0 +1,22 @@
+{
+  "SaveImage": {"required":{"images":"IMAGE","filename_prefix":"OUTPUT_PREFIX"},"output":["IMAGE"]},
+  "LoadImage": {"required":{"image":"INPUT_IMAGE"},"output":["IMAGE","MASK"]},
+  "PrimitiveStringMultiline": {"required":{"value":"STRING"},"output":["STRING"]},
+  "PrimitiveInt": {"required":{"value":"INT"},"output":["INT"]},
+  "KSamplerSelect": {"required":{"sampler_name":["euler"]},"output":["SAMPLER"]},
+  "SamplerCustomAdvanced": {"required":{"noise":"NOISE","guider":"GUIDER","sampler":"SAMPLER","sigmas":"SIGMAS","latent_image":"LATENT"},"output":["LATENT","LATENT"]},
+  "VAEDecode": {"required":{"samples":"LATENT","vae":"VAE"},"output":["IMAGE"]},
+  "VAEEncode": {"required":{"pixels":"IMAGE","vae":"VAE"},"output":["LATENT"]},
+  "EmptyFlux2LatentImage": {"required":{"width":"INT","height":"INT","batch_size":"INT"},"output":["LATENT"]},
+  "RandomNoise": {"required":{"noise_seed":"UINT"},"output":["NOISE"]},
+  "UNETLoader": {"required":{"unet_name":"WEIGHT","weight_dtype":["default","fp8_e4m3fn","fp8_e4m3fn_fast","fp8_e5m2"]},"output":["MODEL"]},
+  "CLIPLoader": {"required":{"clip_name":"WEIGHT","type":["flux2"]},"optional":{"device":["default","cpu"]},"output":["CLIP"]},
+  "VAELoader": {"required":{"vae_name":"WEIGHT"},"output":["VAE"]},
+  "CFGGuider": {"required":{"cfg":"FLOAT","model":"MODEL","positive":"CONDITIONING","negative":"CONDITIONING"},"output":["GUIDER"]},
+  "ConditioningZeroOut": {"required":{"conditioning":"CONDITIONING"},"output":["CONDITIONING"]},
+  "CLIPTextEncode": {"required":{"text":"STRING","clip":"CLIP"},"output":["CONDITIONING"]},
+  "Flux2Scheduler": {"required":{"steps":"INT","width":"INT","height":"INT"},"output":["SIGMAS"]},
+  "ImageScaleToTotalPixels": {"required":{"upscale_method":["nearest-exact","bilinear","area","bicubic","lanczos"],"megapixels":"FLOAT","resolution_steps":"INT","image":"IMAGE"},"output":["IMAGE"]},
+  "ReferenceLatent": {"required":{"conditioning":"CONDITIONING","latent":"LATENT"},"output":["CONDITIONING"]},
+  "GetImageSize": {"required":{"image":"IMAGE"},"output":["INT","INT","INT"]}
+}

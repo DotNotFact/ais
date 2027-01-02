@@ -18,5 +18,9 @@ serde_json = "1"
 thiserror = "2"
 studio-core = { path = "../studio-core" }
 
+[[example]]
+name = "photo_workflow"
+test = true
+
 [lints]
 workspace = true
