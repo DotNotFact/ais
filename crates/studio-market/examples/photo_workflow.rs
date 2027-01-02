@@ -52,6 +52,7 @@ impl InputKind {
                 // Weight literals are checked against the recipe separately.
                 "STRING" | "WEIGHT" => value.is_string(),
                 "INPUT_IMAGE" => value.as_str().is_some_and(|s| !s.trim().is_empty()),
+                "OUTPUT_PREFIX" => value.as_str().is_some_and(safe_output_prefix),
                 "INT" => value.as_i64().is_some(),
                 "UINT" => value.as_u64().is_some(),
                 "FLOAT" => value.is_number(),
@@ -63,6 +64,13 @@ impl InputKind {
     fn accepts_output(&self, output: &str) -> bool {
         matches!(self, Self::Type(kind) if kind == output)
     }
+}
+
+fn safe_output_prefix(prefix: &str) -> bool {
+    !prefix.contains([':', '\0'])
+        && prefix
+            .split(['/', '\\'])
+            .all(|part| !part.trim_matches([' ', '.']).is_empty())
 }
 
 #[derive(Deserialize)]
@@ -87,6 +95,7 @@ struct Report<'a> {
     invalid_weight_loaders: Vec<&'static str>,
     invalid_inputs: Vec<String>,
     invalid_links: Vec<String>,
+    invalid_edit_outputs: Vec<&'a str>,
     disconnected_nodes: Vec<&'a str>,
     cycle: bool,
     missing_model_files: Option<Vec<&'a str>>,
@@ -101,6 +110,7 @@ impl Report<'_> {
             || !self.invalid_weight_loaders.is_empty()
             || !self.invalid_inputs.is_empty()
             || !self.invalid_links.is_empty()
+            || !self.invalid_edit_outputs.is_empty()
             || !self.disconnected_nodes.is_empty()
             || self.cycle
             || self
@@ -114,6 +124,30 @@ fn node_class(node: &Value) -> Option<&str> {
     node.get("class_type")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+}
+
+fn linked_class<'a>(
+    graph: &'a Workflow,
+    node: &Value,
+    input: &str,
+    expected_class: &str,
+) -> Option<&'a Value> {
+    let [source, _slot] = node.get("inputs")?.get(input)?.as_array()?.as_slice() else {
+        return None;
+    };
+    let source_node = graph.get(source.as_str()?)?;
+    (node_class(source_node)? == expected_class).then_some(source_node)
+}
+
+fn edit_reference_for_output(graph: &Workflow, save: &Value) -> Option<()> {
+    let decoded = linked_class(graph, save, "images", "VAEDecode")?;
+    let sampler = linked_class(graph, decoded, "samples", "SamplerCustomAdvanced")?;
+    let guider = linked_class(graph, sampler, "guider", "CFGGuider")?;
+    let positive = linked_class(graph, guider, "positive", "ReferenceLatent")?;
+    let latent = linked_class(graph, positive, "latent", "VAEEncode")?;
+    let scaled = linked_class(graph, latent, "pixels", "ImageScaleToTotalPixels")?;
+    linked_class(graph, scaled, "image", "LoadImage")?;
+    Some(())
 }
 
 fn inspect_inputs<'a>(
@@ -295,6 +329,14 @@ fn inspect<'a>(
     if recipe.key == "photo-edit" {
         required.extend(EDIT_CLASSES);
         report.runtime_inputs.push("reference_image");
+        report.invalid_edit_outputs = graph
+            .iter()
+            .filter_map(|(id, node)| {
+                (node_class(node) == Some("SaveImage")
+                    && edit_reference_for_output(graph, node).is_none())
+                .then_some(id.as_str())
+            })
+            .collect();
     } else {
         for class in EDIT_CLASSES {
             if report.class_types.contains(class) {
@@ -387,6 +429,67 @@ mod tests {
             "decode": {"class_type": "VAEDecode", "inputs": {"vae": ["vae", 0], "samples": ["sample", 1]}},
             "save": {"class_type": "SaveImage", "inputs": {"filename_prefix": "test", "images": ["decode", 0]}}
         }).as_object().unwrap().clone()
+    }
+
+    fn synthetic_edit() -> Workflow {
+        let mut graph = synthetic_photo();
+        let edit_nodes = json!({
+            "image": {"class_type": "LoadImage", "inputs": {"image": "cube.png"}},
+            "scaled": {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": ["image", 0], "upscale_method": "nearest-exact", "megapixels": 1, "resolution_steps": 1}},
+            "dimensions": {"class_type": "GetImageSize", "inputs": {"image": ["scaled", 0]}},
+            "encoded": {"class_type": "VAEEncode", "inputs": {"pixels": ["scaled", 0], "vae": ["vae", 0]}},
+            "positive": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["text", 0], "latent": ["encoded", 0]}},
+            "negative": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["zero", 0], "latent": ["encoded", 0]}}
+        });
+        graph.extend(edit_nodes.as_object().unwrap().clone());
+        graph["latent"]["inputs"]["width"] = json!(["dimensions", 0]);
+        graph["latent"]["inputs"]["height"] = json!(["dimensions", 1]);
+        graph["guide"]["inputs"]["positive"] = json!(["positive", 0]);
+        graph["guide"]["inputs"]["negative"] = json!(["negative", 0]);
+        graph
+    }
+
+    #[test]
+    fn rejects_reference_image_used_only_by_negative_conditioning() {
+        let mut graph = synthetic_edit();
+        let schema = schema();
+        let recipe = recipe("photo-edit");
+        let report = inspect(&graph, &schema, &recipe, None).unwrap();
+        assert!(!report.has_blockers());
+        graph["positive"]["inputs"]["latent"] = json!(["latent", 0]);
+        let report = inspect(&graph, &schema, &recipe, None).unwrap();
+        assert!(report.has_blockers());
+        assert!(report.invalid_links.is_empty());
+        assert!(report.disconnected_nodes.is_empty());
+        assert_eq!(report.invalid_edit_outputs, ["save"]);
+    }
+
+    #[test]
+    fn rejects_output_prefixes_that_can_escape_the_output_directory() {
+        let mut graph = synthetic_photo();
+        let schema = schema();
+        let recipe = recipe("photo");
+        graph["save"]["inputs"]["filename_prefix"] = json!("photos/test");
+        assert!(
+            !inspect(&graph, &schema, &recipe, None)
+                .unwrap()
+                .has_blockers()
+        );
+        for prefix in [
+            "../outside",
+            "photos\\..\\outside",
+            "/outside",
+            "C:outside",
+            "\\outside",
+        ] {
+            graph["save"]["inputs"]["filename_prefix"] = json!(prefix);
+            let report = inspect(&graph, &schema, &recipe, None).unwrap();
+            assert!(report.has_blockers(), "{prefix}");
+            assert_eq!(
+                report.invalid_inputs,
+                ["save.filename_prefix: invalid literal"]
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 {
-  "SaveImage": {"required":{"images":"IMAGE","filename_prefix":"STRING"},"output":["IMAGE"]},
+  "SaveImage": {"required":{"images":"IMAGE","filename_prefix":"OUTPUT_PREFIX"},"output":["IMAGE"]},
   "LoadImage": {"required":{"image":"INPUT_IMAGE"},"output":["IMAGE","MASK"]},
   "PrimitiveStringMultiline": {"required":{"value":"STRING"},"output":["STRING"]},
   "PrimitiveInt": {"required":{"value":"INT"},"output":["INT"]},
