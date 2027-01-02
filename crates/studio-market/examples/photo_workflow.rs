@@ -329,6 +329,16 @@ fn inspect<'a>(
     if recipe.key == "photo-edit" {
         required.extend(EDIT_CLASSES);
         report.runtime_inputs.push("reference_image");
+        // AIS patches the first LoadImage. The kit has one reference image.
+        let image_loaders = graph
+            .values()
+            .filter(|node| node_class(node) == Some("LoadImage"))
+            .count();
+        if image_loaders > 1 {
+            report
+                .invalid_inputs
+                .push("LoadImage: expected one reference loader for photo-edit".to_owned());
+        }
         report.invalid_edit_outputs = graph
             .iter()
             .filter_map(|(id, node)| {
@@ -459,9 +469,31 @@ mod tests {
         graph["positive"]["inputs"]["latent"] = json!(["latent", 0]);
         let report = inspect(&graph, &schema, &recipe, None).unwrap();
         assert!(report.has_blockers());
-        assert!(report.invalid_links.is_empty());
-        assert!(report.disconnected_nodes.is_empty());
+        assert_eq!(report.invalid_links, [] as [String; 0]);
+        assert_eq!(report.disconnected_nodes, [] as [&str; 0]);
         assert_eq!(report.invalid_edit_outputs, ["save"]);
+    }
+
+    #[test]
+    fn rejects_a_second_reference_loader_even_when_both_are_connected() {
+        let mut graph = synthetic_edit();
+        let earlier_loader = json!({"class_type": "LoadImage", "inputs": {"image": "earlier.png"}});
+        graph = std::iter::once(("earlier".to_owned(), earlier_loader))
+            .chain(graph)
+            .collect();
+        // The size branch uses the first loader, but the edit itself uses the second.
+        graph["dimensions"]["inputs"]["image"] = json!(["earlier", 0]);
+        let schema = schema();
+        let recipe = recipe("photo-edit");
+        let report = inspect(&graph, &schema, &recipe, None).unwrap();
+        assert!(report.has_blockers());
+        assert_eq!(report.invalid_edit_outputs, [] as [&str; 0]);
+        assert_eq!(report.invalid_links, [] as [String; 0]);
+        assert_eq!(report.disconnected_nodes, [] as [&str; 0]);
+        assert_eq!(
+            report.invalid_inputs,
+            ["LoadImage: expected one reference loader for photo-edit"]
+        );
     }
 
     #[test]
