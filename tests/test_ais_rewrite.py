@@ -13,8 +13,13 @@ def answer(**changes):
                             "adapters": []}, **changes), ensure_ascii=False)
 
 
-def draft(*answers):
-    return dict(schema_version=1, kit_id=KIT, preset_version="1.0.0",
+def shipped_catalog():
+    return rw.decode((rw.DATA / "catalog.json").read_text("utf8"))
+
+
+def draft(*answers, kit_id=KIT):
+    preset_version = next(kit["version"] for kit in shipped_catalog()["kits"] if kit["id"] == kit_id)
+    return dict(schema_version=1, kit_id=kit_id, preset_version=preset_version,
                 text="Сохранить лицо", notes="Личная заметка\nВторой абзац", answers=list(answers))
 
 
@@ -24,7 +29,7 @@ def submit(request):
 
 def fixture():
     # Synthetic local adapter declarations, never used by the shipping preset.
-    catalog = rw.decode((rw.DATA / "catalog.json").read_text("utf8"))
+    catalog = shipped_catalog()
     kit = next(k for k in catalog["kits"] if k["id"] == KIT)
     for name in ("left", "right", "other"):
         kit["components"].append(dict(id=name, type="model"))
@@ -48,8 +53,7 @@ class Rewriter(unittest.TestCase):
         self.assertEqual(report["plan"], json.loads(answer()))
 
     def test_other_photo_preset_uses_only_its_own_base(self):
-        request = draft(answer(base_id="model.z-image-turbo-6b"))
-        request["kit_id"] = "ais.photo.z-image-turbo"
+        request = draft(answer(base_id="model.z-image-turbo-6b"), kit_id="ais.photo.z-image-turbo")
         self.assertEqual(submit(request)["status"], "PREVIEW_ONLY")
         request["answers"] = [answer()]
         self.assertEqual(submit(request)["status"], "CORRECTION_REQUIRED")
@@ -72,7 +76,8 @@ class Rewriter(unittest.TestCase):
 
     def test_user_links_or_stale_presets_need_manual_attention_without_retry(self):
         for field, value in [("kit_id", "invented"), ("kit_id", "ais.svg.editable"),
-                             ("preset_version", "2.0.0"), ("text", "скопировать https://site.test")]:
+                             ("preset_version", "1.0.0"), ("preset_version", "2.0.0"),
+                             ("text", "скопировать https://site.test")]:
             request = draft(answer())
             request[field] = value
             result = submit(request)
