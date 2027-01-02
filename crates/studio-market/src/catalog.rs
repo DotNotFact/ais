@@ -378,7 +378,7 @@ pub struct Catalog {
 /// «01.2.3»/«007.0.0» — ошибка; иначе запатченный номер уронит парсер сравнения
 /// версий 7.3 (обновить/откатить). Формат манифеста v2 — «1.0.0»,
 /// docs/AIS-2.0-README-2.0.md:123.
-fn is_semver(text: &str) -> bool {
+pub(crate) fn is_semver(text: &str) -> bool {
     static SEMVER_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$").unwrap_or_else(|e| {
             unreachable!(

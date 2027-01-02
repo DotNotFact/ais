@@ -7,8 +7,8 @@ use studio_core::license::license_ok;
 use thiserror::Error;
 
 use crate::{
-    Catalog, CatalogError, ComponentKind, KitComponent, UNKNOWN, selection::requirements,
-    validate_catalog,
+    Catalog, CatalogError, ComponentKind, KitComponent, UNKNOWN, catalog::is_semver,
+    selection::requirements, validate_catalog,
 };
 
 #[derive(Debug, Error)]
@@ -33,8 +33,23 @@ pub struct ReviewPlan<'a> {
     pub updated: &'a str,
     pub kits: Vec<KitPin<'a>>,
     pub steps: Vec<Step<'a>>,
+    pub missing_evidence: Vec<EvidenceLocation<'a>>,
     /// None means an exact total is unavailable, including for a missing digest.
     pub cold_bytes: Option<u64>,
+}
+
+impl ReviewPlan<'_> {
+    #[must_use]
+    pub fn has_blockers(&self) -> bool {
+        !self.missing_evidence.is_empty() || self.steps.iter().any(|step| !step.blockers.is_empty())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct EvidenceLocation<'a> {
+    pub kit_id: &'a str,
+    /// None identifies the kit's own evidence field.
+    pub component_id: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,7 +92,28 @@ fn pinned_weight(source: &str) -> bool {
     !source.contains("..") && PIN.is_match(source)
 }
 
-fn check(component: &KitComponent) -> Vec<Blocker> {
+fn pinned_source(component: &KitComponent, source: &str) -> bool {
+    match component.kind {
+        ComponentKind::Model => pinned_weight(source),
+        ComponentKind::Engine if component.id == "engine.comfyui" => {
+            let Some((tag, filename)) = source
+                .strip_prefix("https://github.com/Comfy-Org/ComfyUI/releases/download/v")
+                .and_then(|path| path.split_once('/'))
+            else {
+                return false;
+            };
+            is_semver(tag)
+                && component
+                    .version
+                    .get()
+                    .is_some_and(|version| version == tag)
+                && filename == "ComfyUI_windows_portable_nvidia.7z"
+        }
+        _ => false,
+    }
+}
+
+fn check(component: &KitComponent, source: Option<&str>) -> Vec<Blocker> {
     let mut blockers = Vec::new();
     if component.version.get().is_none_or(|v| {
         v.trim().is_empty()
@@ -91,7 +127,7 @@ fn check(component: &KitComponent) -> Vec<Blocker> {
     if component.kind != ComponentKind::Model {
         blockers.push(Blocker::ManualInstall);
     }
-    if component.source.get().is_none_or(|s| !pinned_weight(s)) {
+    if source.is_none() {
         blockers.push(Blocker::Source);
     }
     if component.size_bytes.get().is_none_or(|n| *n == 0) {
@@ -104,6 +140,10 @@ fn check(component: &KitComponent) -> Vec<Blocker> {
         blockers.push(Blocker::License);
     }
     blockers
+}
+
+fn evidence_unknown(evidence: &str) -> bool {
+    evidence.trim().eq_ignore_ascii_case(UNKNOWN)
 }
 
 /// Inspect the transitive requirements of a kit before any staging.
@@ -125,19 +165,25 @@ pub fn review_plan<'a>(catalog: &'a Catalog, id: &str) -> Result<ReviewPlan<'a>,
     let mut complete = true;
     let mut steps = Vec::new();
     for component in graph.components {
+        let source = component
+            .source
+            .get()
+            .map(String::as_str)
+            .filter(|source| pinned_source(component, source));
+        if let (Some(source), Some(digest)) = (source, component.sha256.get()) {
+            if let Some((first, _)) = sources
+                .insert(source, (&component.id, digest))
+                .filter(|(_, hash)| !hash.eq_ignore_ascii_case(digest))
+            {
+                return Err(PlanError::ConflictingSource(
+                    first.to_owned(),
+                    component.id.clone(),
+                ));
+            }
+        }
         let mut same_content_as = None;
         match (component.sha256.get(), component.size_bytes.get()) {
             (Some(digest), Some(&size)) if size > 0 => {
-                if let Some(source) = component.source.get().filter(|s| pinned_weight(s)) {
-                    if let Some((first, hash)) = sources.insert(source, (&component.id, digest)) {
-                        if !hash.eq_ignore_ascii_case(digest) {
-                            return Err(PlanError::ConflictingSource(
-                                first.to_owned(),
-                                component.id.clone(),
-                            ));
-                        }
-                    }
-                }
                 let key = digest.to_ascii_lowercase();
                 if let Some(&(first, bytes)) = files.get(&key) {
                     if size != bytes {
@@ -159,8 +205,23 @@ pub fn review_plan<'a>(catalog: &'a Catalog, id: &str) -> Result<ReviewPlan<'a>,
         steps.push(Step {
             component,
             same_content_as,
-            blockers: check(component),
+            blockers: check(component, source),
         });
+    }
+    let mut missing_evidence = Vec::new();
+    for kit in &graph.kits {
+        if evidence_unknown(&kit.evidence) {
+            missing_evidence.push(EvidenceLocation {
+                kit_id: &kit.id,
+                component_id: None,
+            });
+        }
+        missing_evidence.extend(kit.components.iter().filter_map(|component| {
+            evidence_unknown(&component.evidence).then_some(EvidenceLocation {
+                kit_id: &kit.id,
+                component_id: Some(&component.id),
+            })
+        }));
     }
     Ok(ReviewPlan {
         updated: &catalog.updated,
@@ -174,6 +235,7 @@ pub fn review_plan<'a>(catalog: &'a Catalog, id: &str) -> Result<ReviewPlan<'a>,
             })
             .collect(),
         steps,
+        missing_evidence,
         cold_bytes: complete.then_some(total),
     })
 }

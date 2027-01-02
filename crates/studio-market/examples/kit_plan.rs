@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let report = review_plan(&catalog, &id)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    if report.steps.iter().any(|step| !step.blockers.is_empty()) {
+    if report.has_blockers() {
         std::process::exit(2);
     }
     Ok(())
